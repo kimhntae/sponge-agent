@@ -1,0 +1,171 @@
+{
+  "keptSecret": "설정됨 — 그대로 두려면 Enter",
+  "typing": "(입력 중...)",
+  "notSet": "(미설정)",
+  "editHint": "[e] 수정",
+  "stepTitle": {
+    "provider": "Provider 선택",
+    "apikey": "API Key 입력",
+    "model": "모델 선택",
+    "tools": "도구 설정",
+    "channel": "채널 설정",
+    "runmode": "실행 방식",
+    "restart": "실행 방식",
+    "review": "설정 확인"
+  },
+  "welcomeHint": "Enter로 설정 시작  ·  Esc / Ctrl+C로 취소",
+  "footerHint": "↑↓ 이동  ·  Space 선택  ·  Enter 다음  ·  Esc 이전  ·  Ctrl+C 취소",
+  "applying": "Gateway 실행 방식을 적용하는 중... (최대 1분 정도)",
+  "saving": "저장 중...",
+  "saveFailed": "저장 실패: {{error}}",
+  "backHint": "Esc 눌러 이전 단계로 돌아가세요.",
+  "needsTty": "대화형 터미널이 필요합니다. 비대화형 환경에서는 환경변수로 API 키를 직접 설정하세요.\n  {{keyEnvNames}}",
+  "provider": {
+    "title": "AI 프로바이더 선택",
+    "hint": "Space로 선택/해제, Enter로 다음, Esc로 이전",
+    "claudeCodeHint": "claude 설치 필요, API 키 불필요",
+    "localServerHint": "서버 실행 필요, API 키 불필요",
+    "groups": {
+      "primary": "주요",
+      "gateway": "게이트웨이·호스팅",
+      "local": "로컬 서버"
+    }
+  },
+  "apiKey": {
+    "title": "{{name}} API 키",
+    "hint": "입력 후 Enter, Esc로 이전",
+    "replaceHint": "(바꾸려면 새 키 입력)"
+  },
+  "model": {
+    "title": "기본 모델 선택",
+    "hint": "↑↓ 이동, Enter 선택, Esc 이전",
+    "loading": "최신 모델 목록 확인 중...",
+    "currentSetting": "현재 설정",
+    "modelEmpty": "고를 모델이 없습니다 — 로컬 서버를 켜고 모델을 받은 뒤 다시 시도하세요 (Esc 이전)"
+  },
+  "tools": {
+    "title": "도구 설정",
+    "hint": "Space로 web_search 토글, Enter 다음, Esc 이전",
+    "backend": "검색 백엔드:",
+    "claudeNative": "✓ claude-native (자동 — 별도 키 불필요)",
+    "keySet": "✓ {{name}} Search (API 키 설정됨)",
+    "noBackend": "⚠ 사용 가능한 검색 백엔드 없음 — claude provider를 선택하거나 {{names}} API 키를 입력하세요([e])",
+    "advanced": "고급: 전용 검색 API 키 (선택 — claude-native를 우회하거나 보강할 때만)",
+    "keyPrompt": "{{name}} API 키 입력 후 Enter:",
+    "keyEnvHint": "(환경 변수 {{envVar}} 로도 줄 수 있음)",
+    "keyLabel": "키:"
+  },
+  "channel": {
+    "title": "채널 설정",
+    "hint": "Space로 Telegram 토글, Enter 다음, Esc 이전",
+    "cliAlways": "  [x] CLI (기본 채널 — 항상 활성화)",
+    "tokenPrompt": "Bot Token 입력 후 Enter:",
+    "tokenLabel": "토큰:"
+  },
+  "claim": {
+    "title": "Owner 등록",
+    "failed": "연결 실패: {{error}}",
+    "gatewayStuck": "Gateway 를 멈추지 못했습니다: {{error}}",
+    "backHint": "Esc 이전",
+    "retryHint": "Enter 새 코드로 다시 시도, Esc 이전",
+    "gatewayPaused": "확인하는 동안 Gateway 를 멈췄습니다. 이 단계를 떠나면 다시 켭니다.",
+    "checkingBot": "봇 정보 확인 중...",
+    "openLink": "텔레그램에서 이 링크를 여세요:",
+    "sendCode": "링크를 열 수 없으면 @{{bot}} 과의 1:1 대화에 이 코드만 보내세요:",
+    "keepSecret": "이 코드를 다른 사람에게 알려 주지 마세요. 코드 없는 글은 쓰지 않습니다.",
+    "waiting": "코드를 기다리는 중...",
+    "waitingAgain": "새 코드를 기다리는 중...",
+    "rejected": "저장하지 않았습니다. 앞의 코드는 더 쓸 수 없습니다.",
+    "backlog": "이 봇에 아직 처리하지 않은 글이나 알림이 {{n}}개 있습니다.",
+    "backlogWarning": "계속하면 그중 일부나 전부에 답하지 않습니다. 먼저 답을 받으려면 여기서 나가 Gateway 를 켜세요.",
+    "backlogWarningPaused": "계속하면 그중 일부나 전부에 답하지 않습니다. 먼저 답을 받으려면 Esc 로 나가세요 — 멈춰 둔 Gateway 가 다시 켜져 답합니다.",
+    "backlogHint": "Enter 계속, Esc 이전",
+    "confirm": {
+      "title": "Owner 확인",
+      "hint": "↑↓로 선택, Enter로 확정, Esc로 이전",
+      "question": "코드를 보낸 사람입니다. 본인이 맞나요?",
+      "idLabel": "Telegram ID:",
+      "usernameLabel": "username:",
+      "nameLabel": "이름:",
+      "noUsername": "없음",
+      "nameChanged": "이름에 보이지 않는 글자가 있거나 이름이 길어 바꿔서 보였습니다.",
+      "sameOwner": "지금 소유자와 같은 ID 입니다.",
+      "ownerChanges": "지금 소유자의 ID 는 {{id}} 입니다. \"네\"를 고르고 저장하면 위의 사람으로 바뀝니다.",
+      "warning": "소유자는 이 컴퓨터에서 명령을 실행하게 할 수 있습니다. 이름은 누구나 똑같이 쓸 수 있으니 ID 도 확인하세요.",
+      "stopFailed": "마지막 글을 처리했다고 Telegram 에 알리지 못했습니다. Gateway 가 그 글을 다시 받을 수 있습니다.",
+      "no": "아니요 — 저장하지 않고 새 코드로 다시 기다립니다",
+      "yes": "네, 본인입니다"
+    }
+  },
+  "runMode": {
+    "title": "Gateway 실행 방식",
+    "hint": "↑↓로 선택, Enter로 다음, Esc로 이전",
+    "notSelectable": "  — 선택할 수 없음",
+    "modeTitle": {
+      "service": "상시 모드 (OS 서비스)",
+      "session": "세션 모드"
+    },
+    "unavailable": {
+      "unsupported-platform": "이 플랫폼은 지원하지 않습니다 (macOS · Linux)",
+      "systemd-unreachable": "systemd 사용자 세션에 연결할 수 없습니다"
+    },
+    "session": {
+      "label": "세션 모드",
+      "description": "sponge chat을 여는 동안만 Gateway가 뜹니다. 할 일이 없으면 CLI를 닫을 때 꺼집니다.",
+      "uninstallWarning": "지금 등록된 서비스를 해제합니다 — 서비스 Gateway가 꺼지고 예약·Telegram이 멈춥니다."
+    },
+    "service": {
+      "label": "상시 모드",
+      "description": "OS 서비스로 등록해 로그인할 때 자동으로 시작합니다. 끌 때까지 켜져 있습니다 (예약·Telegram에 권장)."
+    }
+  },
+  "restart": {
+    "title": "실행 중인 Gateway",
+    "hint": "↑↓로 선택, Enter로 다음, Esc로 이전",
+    "running": "Gateway가 이미 실행 중입니다. 새 설정은 재시작해야 반영됩니다.",
+    "mayInterrupt": "재시작하면 실행 중인 작업이 끊길 수 있습니다.",
+    "restart": "재시작",
+    "keep": "그대로 두기"
+  },
+  "review": {
+    "title": "설정 확인",
+    "hint": "Enter로 저장하고 적용, Esc로 이전",
+    "ownerId": " (owner ID {{id}})",
+    "enabled": "활성화",
+    "disabled": "비활성화",
+    "backend": "백엔드:",
+    "noBackend": "없음 — claude provider 선택 또는 {{names}} 키 필요",
+    "providerLabel": "프로바이더:",
+    "defaultModelLabel": "기본 모델:",
+    "channelsLabel": "채널:",
+    "webSearchLabel": "웹 검색:",
+    "runMode": "실행 방식",
+    "willRestart": "재시작합니다",
+    "willKeep": "그대로 둡니다 (새 설정은 재시작 후 반영)",
+    "savePath": "저장 위치:"
+  },
+  "result": {
+    "saved": "✓ 설정이 저장되었습니다",
+    "applyFailed": "✗ 실행 방식을 적용하지 못했습니다 — {{detail}}",
+    "label": {
+      "runMode": "실행 방식",
+      "howToStop": "끄려면",
+      "log": "로그",
+      "bootLog": "부트 로그",
+      "retry": "다시 시도"
+    },
+    "stopService": "sponge gateway stop   (등록 해제: sponge gateway uninstall)",
+    "gateway": {
+      "stuck": "종료되지 않았습니다 (pid {{pid}})",
+      "stuckNoPid": "종료되지 않았습니다",
+      "verified": "실행 중 (pid {{pid}}) · 응답 확인됨",
+      "running": "실행 중 (pid {{pid}})",
+      "runningOldSettings": "실행 중 (pid {{pid}}) · 이전 설정으로 실행 중 — 반영하려면 sponge gateway restart",
+      "off": "꺼져 있음",
+      "offWillStart": "꺼져 있음 — sponge chat이 시작합니다",
+      "failed": "시작하지 못했습니다"
+    },
+    "startWithBefore": "",
+    "startWithAfter": " 으로 시작하세요. 🧽"
+  }
+}

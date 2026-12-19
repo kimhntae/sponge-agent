@@ -1,0 +1,13 @@
+{
+  "title": "🧹 Project check — the same thing is not repeated for {{restDays}} days",
+  "item": "• {{line}}",
+  "items": {
+    "stale_todo": "todo.md has not changed for {{days}} days — remove what is done and re-date what was postponed",
+    "top_level_file": "{{count}} file(s) directly under the project folder: {{files}} — decide whether to move them into a work folder or delete them",
+    "budget_exceeded": "{{target}} is {{size}} characters, over its budget of {{budget}} — please shorten it",
+    "template_outdated": "This project's file format is an older version (v{{manifestVersion}}, current v{{currentVersion}})",
+    "structure_over_cap": "STRUCTURE.md is over its cap ({{maxRows}} rows per table) — it needs tidying",
+    "skeleton_name_held": "{{names}} is a name a newer sponge feature uses, so that feature is off — confirming the weekly structure review's rename with /structure turns it on",
+    "user_profile_over_cap": "The user profile (USER.md) is over its cap ({{maxLines}} lines, {{maxLineChars}} characters per line), so {{droppedLines}} line(s) are not read — please shorten the file by hand"
+  }
+}

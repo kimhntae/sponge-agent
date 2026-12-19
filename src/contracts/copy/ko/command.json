@@ -1,0 +1,83 @@
+{
+  "connectFailed": "[sponge] gateway에 연결할 수 없습니다: {{wsUrl}}\n'sponge chat'으로 실행하면 gateway가 자동으로 시작됩니다.\n(개발 중 따로 띄우려면 별도 터미널에서 'pnpm gateway')\n오류: {{error}}\n",
+  "sessionInitFailed": "[sponge] Gateway 에 연결했지만 대화를 열지 못했습니다: {{error}}\n",
+  "contextBreakdown": {
+    "failed": "컨텍스트 조회 실패: {{message}}",
+    "empty": "컨텍스트가 비어 있습니다.",
+    "title": "컨텍스트 구성 (추정)",
+    "total": "합계",
+    "window": "  컨텍스트 창: {{windowTokens}} 토큰 중 {{percent}}% 사용",
+    "counts": "  도구 {{tools}}개 · 메시지 {{messages}}건",
+    "estimateNote": "  ※ 토큰은 문자 수 기반 추정치입니다 (컴팩션 판정과 같은 기준)."
+  },
+  "usage": {
+    "failed": "사용량 조회 실패: {{message}}",
+    "closeHint": "esc 또는 q 를 누르면 닫습니다",
+    "scrollHint": "↑↓ 스크롤 · esc 또는 q 를 누르면 닫습니다 ({{position}}/{{total}})",
+    "emptyHint": "대화를 나누면 모델별 사용량이 여기에 쌓입니다.",
+    "headers": {
+      "model": "모델",
+      "total": "토큰",
+      "detail": "내역"
+    },
+    "systemJobs": {
+      "title": "시스템 작업",
+      "headers": {
+        "model": "기간",
+        "total": "토큰",
+        "detail": "실행·LLM 호출"
+      },
+      "period": "최근 {{days}}일",
+      "detail": "실행 {{runs}}회 · LLM 호출 {{llmCalls}}회",
+      "failed": "시스템 작업 사용량 조회 실패: {{message}}"
+    }
+  },
+  "structure": {
+    "usage": "사용법: /structure (제안 보기) · /structure apply [번호,번호] · /structure reject · /structure undo · /structure rename <번호> <새 경로>",
+    "failed": "구조 정리 처리 실패: {{message}}"
+  },
+  "context": {
+    "usage": "사용법: /context [<key> <value> | clear]",
+    "cleared": "세션 컨텍스트를 비웠습니다.",
+    "none": "설정된 세션 컨텍스트가 없습니다.",
+    "listHeader": "세션 컨텍스트 ({{count}}건 — 이 세션에서만 유효):",
+    "valueRequired": "값이 필요합니다.",
+    "setFailed": "세션 컨텍스트 설정 실패: {{message}}",
+    "set": "세션 컨텍스트 설정: {{key}} — 다음 응답부터 반영됩니다.",
+    "failed": "세션 컨텍스트 실패: {{message}}"
+  },
+  "skills": {
+    "usage": "사용법: /skills [list | show <name> | approve <name> [--user] | new <name> | delete <name> | trash | restore <entry>]",
+    "usageNew": "사용법: /skills new <skill-name>",
+    "listActive": "활성 스킬 ({{count}}):",
+    "listNone": "활성 스킬 없음",
+    "listShared": "  · {{name}} (공용 · 읽기 전용)",
+    "listBundled": "  · {{name}} (번들 · 읽기 전용)",
+    "listPending": "승인 대기 초안 ({{count}}) — /skills approve <name> 으로 활성화:",
+    "listPendingNewer": "승인 대기 초안 ({{count}}) — 승인 기록이 더 새 sponge 가 쓴 것이라 이 버전에서는 활성화하지 않습니다:",
+    "showHeaderDraft": "--- 초안: {{name}} ---",
+    "showHeaderActive": "--- 활성 스킬: {{name}} ---",
+    "showHeaderShared": "--- 읽기 전용 (공용): {{name}} ---",
+    "showHeaderBundled": "--- 읽기 전용 (번들): {{name}} ---",
+    "approveHint": "승인: /skills approve {{name}}",
+    "draftRequested": "스킬 '{{name}}' 초안 작성을 요청했습니다. 완료되면 /skills approve {{name}} 로 활성화하세요.",
+    "trashHeader": "삭제 보관함 ({{count}}) — /skills restore <entry> 로 복구:",
+    "trashEmpty": "삭제 보관함이 비어 있습니다.",
+    "activated": "'{{name}}' 스킬을 활성화했습니다. 다음 실행부터 카탈로그에 포함됩니다.",
+    "approvedNow": "지금 승인된 스킬은 이렇습니다:",
+    "promotedToUser": " 다른 프로젝트에서도 쓸 수 있게 user 레벨로 승격했습니다.",
+    "promotionFailed": " (user 레벨 승격은 실패: {{error}})",
+    "unknownError": "알 수 없는 오류",
+    "deleted": "'{{name}}' 스킬을 삭제했습니다 (.trash 에 보관 — 복구 가능).",
+    "restored": "'{{name}}' 스킬을 복구했습니다.",
+    "failed": "스킬 명령 실패: {{message}}",
+    "draftAskTitle": "새 스킬 초안 '{{name}}' 을 승인할까요? 승인하면 다음 실행부터 모델이 이 지시를 읽습니다.",
+    "draftAskYes": "예 — 승인",
+    "draftAskNo": "아니요 — 초안으로 둔다",
+    "draftKept": "'{{name}}' 초안을 그대로 둡니다. 나중에 승인: /skills approve {{name}}",
+    "draftSessionChanged": "대화가 바뀌어 '{{name}}' 초안은 승인하지 않았습니다. 그 대화에서 승인: /skills approve {{name}}",
+    "listRecordNewer": "  ⚠ 이 프로젝트의 스킬 승인 기록은 더 새 sponge 가 쓴 것이라 이 버전에서는 바꾸지 않습니다 — 그래서 프로젝트 스킬이 모두 꺼져 있습니다(에이전트가 보지 못함). 기록은 그대로 남아 있으니 새 버전으로 다시 올리면 이어집니다.",
+    "listOffNewerRecord": "  ⚠ {{name}} — 꺼져 있음(더 새 승인 기록)",
+    "listNeedsApproval": "  ⚠ {{name}} — 승인 기록이 없어 꺼져 있음(에이전트가 보지 못함), 승인 필요: /skills approve {{name}}"
+  }
+}

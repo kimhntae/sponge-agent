@@ -1,0 +1,207 @@
+{
+  "help": "Usage: sponge <command>\n\nCommands:\n  chat              Start the Gateway automatically and connect the CLI REPL\n  setup             Run the setup wizard (API keys · models · channels · how the Gateway runs)\n  security audit    Run the security audit (fs, gateway, config and hook checks)\n                    Flags: --json, --fix\n  doctor            Find tool names removed by an upgrade that remain in scheduled instructions, skills or memory.md, and say how to fix them (read-only)\n  project new <name> [description…]\n                    Create a project at once — no questions; text after the name becomes its description\n  gateway <status|start|stop|restart>\n                    Show the Gateway's state (run mode · why it stays up), or start, stop, restart it\n  gateway <install|uninstall>\n                    Register or remove the Gateway as an OS service — always-on mode (launchd · systemd --user)\n\nEnvironment:\n  PORT               Gateway port (default: 3000)\n{{providerEnvLines}}\nConfig:\n  {{configFile}}  Config file the wizard saves\n",
+  "providerEnvLine": "{{name}} API key (used when the config file has none)",
+  "entry": {
+    "unknownCommand": "[sponge] Unknown command: {{command}}\n\n",
+    "setupNeeded": "[sponge] Setup is needed. Starting the setup wizard...\n\n",
+    "firstProject": "\n🧽 Let's create your first project.\n  [1] Light — start right away (a daily project is created for you)\n  [2] Proper — name the project, then fill in its settings in the chat\n",
+    "firstProjectChoice": "Choice (default 1): ",
+    "firstProjectInvalid": "[sponge] Enter 1 or 2 (Enter alone is 1).\n",
+    "firstProjectName": "Project name (lowercase letters and digits, single _ between them): ",
+    "firstProjectBadName": "[sponge] Invalid name — starting light.\n",
+    "firstProjectUnreadable": "[sponge] ⚠ The project list cannot be read, so the first-project question is skipped. The file was left as it is — fix it; `sponge doctor` shows details: {{path}}\n",
+    "projectCreated": "[sponge] Created project '{{id}}'.\n"
+  },
+  "chat": {
+    "starting": "[sponge] Starting the Gateway...\n"
+  },
+  "project": {
+    "usage": "Usage: sponge project new <name> [description]\n",
+    "badName": "[sponge] Invalid project name: {{name}} (lowercase letters and digits, single _ between them)\n",
+    "viaGateway": "gateway RPC",
+    "created": "[sponge] Created project '{{id}}' ({{route}}). Enter it in `sponge chat` with /project use {{id}} to fill in its settings together.\n",
+    "rpcTimeout": "gateway RPC timed out: {{method}}"
+  },
+  "setup": {
+    "cancelled": "[sponge] Setup was cancelled.\n",
+    "failed": "[sponge] Setup error: {{message}}\n",
+    "noResponse": "The Gateway did not answer within {{seconds}} seconds",
+    "stuck": "The running Gateway (pid {{pid}}) did not stop",
+    "resumeFailed": "[sponge] ⚠ Could not start the Gateway again after the owner check: {{message}}\n  To start it: sponge gateway start\n",
+    "unsupported": "This platform does not support service registration"
+  },
+  "gateway": {
+    "usage": "Usage: sponge gateway <status|start|stop|restart|install|uninstall>\n  status      Show the run mode, whether it is running, why it stays up, and the log paths\n  start       Start the Gateway (as a service if one is registered)\n  stop        Stop the running Gateway\n  restart     Confirm it has stopped, then start it again\n  install     Register the Gateway as an OS service and start it — always-on mode (macOS launchd · Linux systemd --user)\n  uninstall   Stop and remove the registered service — back to session mode\n              If another data folder's service is registered, install and uninstall say so and stop — add --force to change it anyway\n",
+    "unknownSubcommand": "[sponge] Unknown gateway subcommand: {{sub}}\n",
+    "unsupportedPlatform": "[sponge] Unsupported platform (macOS and Linux only).\n",
+    "runMode": {
+      "service": "always-on mode",
+      "session": "session mode"
+    },
+    "reason": {
+      "service": "always-on mode (OS service)",
+      "telegram": "Telegram channel",
+      "cron": {
+        "one": "{{jobs}} scheduled job",
+        "other": "{{jobs}} scheduled jobs"
+      },
+      "run": {
+        "one": "{{runs}} run in progress",
+        "other": "{{runs}} runs in progress"
+      },
+      "maintenance": {
+        "one": "{{jobs}} system job in progress",
+        "other": "{{jobs}} system jobs in progress"
+      }
+    },
+    "chatStart": {
+      "connected": "[sponge] Connected to the Gateway ({{mode}})\n",
+      "serviceStarted": "[sponge] Started the Gateway service ({{mode}})\n",
+      "sessionStarted": "[sponge] Started the Gateway ({{mode}})\n"
+    },
+    "chatExit": {
+      "stopped": "[sponge] The Gateway has stopped.\n",
+      "noReason": "[sponge] The Gateway has no reason left to stay up — it stops soon unless another CLI is attached.\n",
+      "staying": "[sponge] The Gateway stays in the background (pid {{pid}}) — because: {{reasons}} · to stop it: sponge gateway stop\n"
+    },
+    "status": {
+      "notRunning": "[sponge] Gateway: not running · {{mode}}",
+      "running": "[sponge] Gateway: running (pid {{pid}}) · {{mode}}",
+      "unobservable": "[sponge] Gateway: cannot tell — {{path}} is not readable ({{code}})",
+      "unobservableHint": "  If this ran in the shell of a sponge conversation, the data folder is sealed and the Gateway port is blocked there, so it cannot be checked from here — if that conversation is answering, the Gateway is up",
+      "foreignOnPort": "  ⚠ Another Gateway (pid {{pid}}) is answering on port {{port}} — it is not this data directory's Gateway",
+      "portTaken": "  ⚠ Port {{port}} is in use by a program that is not a Gateway",
+      "reasonsUnavailable": "  Stays up because: lookup failed (the Gateway is not answering)",
+      "responderIsForeign": "  ⚠ What answers on port {{port}} is another Gateway (pid {{pid}}) — it is not this data directory's Gateway",
+      "reasons": "  Stays up because: {{reasons}}",
+      "reasonsNone": "  Stays up because: nothing — it stops when the last CLI disconnects",
+      "systemJob": "  System job {{job}}: {{scope}} · last success {{last}} · next {{next}}{{running}}{{failing}}",
+      "systemJobProjects": {
+        "one": "{{count}} project",
+        "other": "{{count}} projects"
+      },
+      "systemJobGlobal": "global",
+      "systemJobNever": "none",
+      "systemJobNow": "now",
+      "systemJobRunning": " · running",
+      "systemJobFailing": " · failing: {{list}}",
+      "systemJobFailingEntry": "{{project}} ({{failures}} in a row)",
+      "logWriteErrors": "  ⚠ Log file writes failed {{count}} time(s) — check disk space and permissions: {{path}}",
+      "projectRegistryUnreadable": "  ⚠ The project list cannot be read — memory distillation, retention cleanup and keeping missed notifications are stopped for every project. Fix the file (it was left as it is); `sponge doctor` shows details: {{path}}",
+      "transcriptWriteErrors": "  ⚠ Conversation record writes failed {{count}} time(s) — those lines were not saved to disk. Check disk space and permissions; the log names the files: {{path}}",
+      "sessionStoreWriteErrors": "  ⚠ Session file writes failed {{count}} time(s) — conversation list and seat changes were not saved and are gone after a restart. Check disk space and permissions; the log names the files: {{path}}",
+      "profileStoreWriteErrors": "  ⚠ Model profile state writes failed {{count}} time(s) — model error counts and cooldowns were not saved and are gone after a restart. Check disk space and permissions; the log names the files: {{path}}",
+      "pollingFailed": "  ⚠ {{channel}} polling has stopped — messages are not being received. Check the log: {{path}}",
+      "pollingRestarting": "  ⚠ {{channel}} polling is reconnecting — messages may not arrive meanwhile. Check the log: {{path}}",
+      "notServiceStarted": "  ⚠ This Gateway was not started as a service, or the service definition is in an older format — update it with `sponge gateway install`",
+      "definitionStale": "  ⚠ The installed service definition differs from the one this version writes — run `sponge gateway install` again to update it: {{path}}",
+      "foreignService": "  ⚠ A service for another data folder ({{dataDir}}) is registered, so this folder is not in always-on mode — to switch it to this folder run `sponge gateway install --force` (definition: {{definitionPath}})",
+      "definition": "  Service definition: {{path}}",
+      "bootLog": "  Boot log: {{path}}",
+      "log": "  Log: {{path}}",
+      "howToStop": "  To stop it: sponge gateway stop",
+      "howToStart": "  To start it: sponge chat or sponge gateway start"
+    },
+    "failure": {
+      "foreign": "[sponge] Another Gateway (pid {{pid}}) is answering on port {{port}} — it is not this data directory's Gateway.",
+      "foreignHint": "  Stop that Gateway (kill {{pid}}) or use another port (PORT=<number>).",
+      "portTaken": "[sponge] Port {{port}} is in use by a program that is not a Gateway.\n  Stop that program or use another port (PORT=<number>). Check: lsof -i :{{port}}\n",
+      "serviceStart": "[sponge] Failed to start the service: {{error}}\n",
+      "notInstalled": "[sponge] Failed to start the service: no service is registered.\n",
+      "spawnError": "[sponge] Could not launch the Gateway: {{error}}\n",
+      "unresponsive": "[sponge] The Gateway (pid {{pid}}) is up but not answering — restart it with `sponge gateway restart`.\n  Log: {{logPath}}\n",
+      "startFailed": "[sponge] The Gateway failed to start. Check the log: {{logPath}}",
+      "bootLog": "  Boot log: {{path}}",
+      "bootLogUnavailable": "  The boot log could not be written: {{reason}}",
+      "sealedStart": "[sponge] The Gateway cannot be started from this shell — writing to the data folder was refused ({{reason}}).\n  Inside a sponge conversation's shell the data folder is sealed, so a Gateway cannot be started there. Run this from a terminal outside the conversation.",
+      "slowStart": "[sponge] The Gateway did not start within {{seconds}} seconds, and this start left nothing in the logs — the machine is probably busy and the start is slow. Try again in a moment.",
+      "loadLine": "  Current load (load average 1/5/15 min): {{load1}} · {{load5}} · {{load15}} — {{cpus}} CPUs"
+    },
+    "bootLogUnavailable": "[sponge] The boot log could not be written ({{reason}}) — the Gateway starts normally.\n",
+    "start": {
+      "serviceStarted": "[sponge] Started the Gateway service{{pid}} · {{mode}}\n",
+      "sessionStarted": "[sponge] Started the Gateway{{pid}} · {{mode}}\n  To stop it: sponge gateway stop\n",
+      "already": "[sponge] The Gateway is already running{{pid}}.",
+      "serviceDelayed": "[sponge] launchd holds back a restart within 60 seconds of the last start — waiting about {{seconds}} seconds for the Gateway.\n"
+    },
+    "stop": {
+      "stuck": "[sponge] Sent the stop signal to the Gateway (pid {{pid}}) but it has not exited yet. To force it: kill -9 {{pid}}\n",
+      "stopped": "[sponge] Stopped the Gateway (pid {{pid}}).",
+      "notRunning": "[sponge] No Gateway is running.",
+      "servicePendingStopped": [
+        "[sponge] No Gateway was running; took down the service (launchd) that was still going to start one — it will not come up.",
+        "  · To start it again: `sponge gateway start`."
+      ],
+      "servicePendingFailed": "[sponge] No Gateway is running, but the service (launchd) could not be taken down — it may still come up shortly: {{error}}\n",
+      "serviceNote": [
+        "  · Always-on mode — it starts again at the next login. To start it now, run `sponge gateway start`;",
+        "    to remove the service registration, run `sponge gateway uninstall`."
+      ],
+      "foreignStillUp": "  · Another Gateway (pid {{pid}}) is answering on port {{port}} — it is not this data directory's. To stop it: kill {{pid}}"
+    },
+    "restart": {
+      "stuck": "[sponge] The Gateway (pid {{pid}}) did not stop — not starting it again.\n"
+    },
+    "incompatible": {
+      "protocol": " (Gateway protocol {{gateway}} · this CLI {{cli}})",
+      "found": "[sponge] A Gateway of a different version is answering on port {{port}}{{protocol}} — not attaching to it.",
+      "statusFound": "  ⚠ A Gateway of a different version is answering on port {{port}}{{protocol}}",
+      "busy": "  Work is in progress, so it is left running — {{activity}}. Align them with `sponge gateway restart` once it is done.",
+      "clients": {
+        "one": "{{clients}} other connection",
+        "other": "{{clients}} other connections"
+      },
+      "unknownActivity": "  Whether work is in progress is unknown, so it is left running — check, then align them with `sponge gateway restart`.",
+      "notOurs": "  It cannot be confirmed as this data directory's Gateway, so it is not stopped — stop that Gateway or use another port (PORT=<number>). Check: lsof -i :{{port}}",
+      "idle": "  Nothing is in progress — the next `sponge chat` or `sponge gateway start` restarts it at the current version",
+      "stillIncompatible": "[sponge] The Gateway was restarted but still runs a different version{{protocol}} — if the service definition points at another install, update it with `sponge gateway install`.",
+      "restarting": "[sponge] The Gateway of a different version (pid {{pid}}) has nothing in progress — restarting it at the current version.\n",
+      "chatExit": "[sponge] The Gateway is running but runs a different version, so why it stays up is unknown — align them with `sponge gateway restart`.\n"
+    },
+    "install": {
+      "stuck": "[sponge] The running Gateway (pid {{pid}}) did not stop, so the service was not registered.\n  Stop it yourself and try again: kill {{pid}}\n",
+      "stoppedFirst": "[sponge] Stopped the running Gateway (pid {{pid}}) first — starting it again as a service.\n",
+      "failed": "[sponge] Install failed: {{error}}\n",
+      "registered": "[sponge] Registered the Gateway service: {{definitionPath}}",
+      "alwaysOn": "  · Always-on mode — the Gateway keeps running after you close the CLI.",
+      "revived": "  · The OS revives it after a crash. One stopped with `sponge gateway stop` is not revived. If a config error stops it from starting, Linux does not revive it and macOS retries only once a minute.",
+      "macLogin": "  · On macOS it starts at login (LaunchAgent — not between boot and login).",
+      "linuxLinger": "  · To start at boot without logging in, run `loginctl enable-linger $USER` once.",
+      "apiKeys": "  · API keys are not passed to the service. Only the keys `sponge setup` saved in {{configFile}} are used.",
+      "bootFailureLog": "  · Boot failure log: {{path}}",
+      "reinstall": "  · If the node path (nvm etc.) or the install location changes, or after you update sponge, run `sponge gateway install` again to update the service definition.",
+      "notResponding": "[sponge] Registered the service, but the Gateway did not answer within {{seconds}} seconds.\n  · Boot failure log: {{logPath}}\n  · To undo the registration: sponge gateway uninstall\n",
+      "foreign": "[sponge] A Gateway for another data folder is already registered as the service — left unchanged.\n  · Registered service: data folder {{dataDir}} · port {{port}}\n  · Definition file: {{definitionPath}}\n  · There is one service per account: registering here would take that service down and overwrite it with this data folder's. To replace it anyway: sponge gateway install --force\n"
+    },
+    "protectedFolderHint": "  · sponge is under a macOS protected folder ({{folder}}) — the node process started as a service may be waiting on a permission prompt you cannot see.\n    Move sponge out of the protected folder (e.g. ~/sponge) and install again, or add node under System Settings → Privacy & Security → Full Disk Access.",
+    "uninstall": {
+      "failed": "[sponge] Uninstall failed: {{error}}\n",
+      "removed": "[sponge] Removed the Gateway service: {{definitionPath}}\n",
+      "notInstalled": "[sponge] No Gateway service is registered.\n",
+      "foreign": "[sponge] The registered service is another data folder's Gateway — not removed.\n  · Registered service: data folder {{dataDir}} · port {{port}}\n  · Definition file: {{definitionPath}}\n  · To take that service down and remove its registration: sponge gateway uninstall --force\n"
+    }
+  },
+  "doctor": {
+    "shared": "shared",
+    "header": "[sponge] Checking for removed tool names — {{dataDir}}\n\n",
+    "clean": "✅ No problems — no removed tool names in scheduled instructions, skills or memory.md.\n",
+    "hit": "⚠️  {{project}} · {{location}} · line {{line}} · {{name}} → {{replacement}}\n",
+    "cronLocation": "schedule \"{{name}}\"",
+    "unreadable": "❌ {{project}} · {{location}} — could not read: {{reason}}\n",
+    "configInvalid": "❌ {{file}} · {{path}} — wrong value type; this entry is skipped (treated as off). Fix it, then restart the Gateway.\n",
+    "registryUnreadable": "❌ {{path}} is the project list. While it cannot be read, memory distillation, retention cleanup and keeping missed notifications are stopped for every project. Fix the file or restore a copy — they resume on their own once it reads.\n",
+    "footer": "\nNo files were changed. Fix them as shown above, then run this again.\n",
+    "replacements": {
+      "skill_run": "read the skill with skill_view and run the command it gives with bash (removed 2026-11-09)"
+    },
+    "browserReady": "ℹ️  Browser tools: Chrome found — {{path}}\n",
+    "browserUnavailable": "ℹ️  Browser tools: not available on this machine — {{reason}}\n",
+    "browserReasons": {
+      "no-chrome": "Google Chrome is not installed",
+      "no-display": "there is no screen to show a window on (no DISPLAY or WAYLAND_DISPLAY)",
+      "unsupported-platform": "this operating system is not supported"
+    },
+    "gatewayNotices": "\nProblems the running Gateway reports:\n",
+    "gatewayUnreachable": "ℹ️  Could not ask the running Gateway (not running, or another build), so running state such as failed writes was not checked.\n"
+  }
+}

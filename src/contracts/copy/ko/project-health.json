@@ -1,0 +1,13 @@
+{
+  "title": "🧹 프로젝트 점검 — 같은 내용은 {{restDays}}일 동안 다시 알리지 않아요",
+  "item": "• {{line}}",
+  "items": {
+    "stale_todo": "todo.md 를 {{days}}일째 고치지 않았어요 — 끝난 일은 지우고 미룬 일은 날짜를 다시 적어 두세요",
+    "top_level_file": "프로젝트 폴더 바로 아래에 파일 {{count}}개가 있어요: {{files}} — 작업 폴더로 옮길지 지울지 정해 주세요",
+    "budget_exceeded": "{{target}} 가 {{size}}자로 한도 {{budget}}자를 넘었어요 — 줄여 주세요",
+    "template_outdated": "이 프로젝트의 파일 형식이 옛 버전이에요(v{{manifestVersion}}, 지금 v{{currentVersion}})",
+    "structure_over_cap": "STRUCTURE.md 가 한도(표마다 {{maxRows}}행)를 넘었어요 — 정리가 필요해요",
+    "skeleton_name_held": "{{names}} 는 새 sponge 기능이 쓰는 이름이라 그 기능이 꺼져 있어요 — 주간 구조 검토의 이름 옮기기 제안을 /structure 로 확인하면 켜져요",
+    "user_profile_over_cap": "사용자 프로필(USER.md)이 한도({{maxLines}}줄, 줄마다 {{maxLineChars}}자)를 넘어 {{droppedLines}}줄을 읽지 않았어요 — 파일을 직접 줄여 주세요"
+  }
+}

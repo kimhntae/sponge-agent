@@ -1,0 +1,75 @@
+{
+  "name": "sponge-agent",
+  "version": "0.1.0",
+  "description": "A personal AI agent that works on your own computer — from Telegram or the terminal, in the same conversation",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kimhntae/sponge-agent.git"
+  },
+  "files": [
+    "bin",
+    "src",
+    "skills",
+    "prompts",
+    "docs",
+    "tsconfig.json",
+    "CHANGELOG.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "packageManager": "pnpm@10.23.0",
+  "bin": {
+    "sponge": "./bin/sponge.js"
+  },
+  "scripts": {
+    "build": "tsc --project tsconfig.build.json",
+    "gateway": "tsx src/entrypoints/gateway/index.ts",
+    "cli": "tsx src/entrypoints/cli/index.ts",
+    "chat": "tsx src/entrypoints/sponge/index.ts chat",
+    "setup": "tsx src/entrypoints/sponge/index.ts setup",
+    "typecheck": "pnpm typecheck:src && pnpm typecheck:test",
+    "typecheck:src": "tsc --noEmit",
+    "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run --config vitest.unit.config.ts",
+    "test:watch": "vitest --config vitest.unit.config.ts",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "test:coverage": "vitest run --config vitest.unit.config.ts --coverage",
+    "test:all": "pnpm typecheck && pnpm test && pnpm test:e2e"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.91.1",
+    "@google/generative-ai": "^0.24.1",
+    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@mozilla/readability": "^0.6.0",
+    "@sinclair/typebox": "^0.34.49",
+    "croner": "^10.0.1",
+    "grammy": "1.48.0",
+    "ink": "^7.0.5",
+    "js-yaml": "^4.3.2",
+    "linkedom": "^0.18.12",
+    "minimatch": "^11.0.9",
+    "openai": "^6.37.0",
+    "react": "^19.2.6",
+    "string-width": "^8.2.1",
+    "strip-ansi": "^7.2.0",
+    "tsx": "^4.22.0",
+    "undici": "^7.30.1",
+    "wrap-ansi": "^10.0.0",
+    "ws": "^8.23.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.19.19",
+    "@types/react": "^19.2.14",
+    "@types/ws": "^8.18.1",
+    "@vitest/coverage-v8": "^4.1.12",
+    "telegram": "2.26.22",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

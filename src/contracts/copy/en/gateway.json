@@ -1,0 +1,47 @@
+{
+  "unhandledRejection": "⚠️ An internal error (unhandledRejection) occurred. The process keeps running — please check the logs.",
+  "uncaughtException": "🚨 An internal error (uncaughtException) occurred. The process keeps running — please check the logs.",
+  "crashRepeatedSuffix": " ({{count}} more of the same since the last notice)",
+  "sessionModeCronNotice": "This schedule runs only while the Gateway is up. After a restart of the computer it stays stopped until you open sponge chat again — to keep it running, use sponge gateway install.",
+  "noApiKeys": "No API keys found. Set at least one of {{keyEnvNames}}.",
+  "startFailed": "Cannot start the Gateway: {{cause}}",
+  "portInUse": "port {{port}} is already in use by another process ({{code}})",
+  "portNoPermission": "no permission to open port {{port}} ({{code}})",
+  "portOpenFailed": "could not open port {{port}} ({{detail}})",
+  "pidFileWriteFailed": "could not write the pid file ({{detail}})",
+  "channelReceiveFailed": "⚠️ {{channel}} polling has stopped — it could not reconnect, so messages are not being received. Fix the cause, then restart the Gateway (sponge gateway restart). Check the log: {{path}}",
+  "exposedWithoutToken": "Gateway is bound to a non-loopback address but no authToken is set — remote clients will be rejected. Set gateway.authToken (or SPONGE_GATEWAY_TOKEN) to allow authenticated remote access.",
+  "projectRegistryUnreadable": "⚠️ The project list ({{path}}) cannot be read, so memory distillation, retention cleanup and keeping missed notifications have stopped for every project. The file was left as it is — fix it (or restore a copy) and they resume on their own. `sponge doctor` shows the details.",
+  "newerFormatFiles": "\u26a0\ufe0f {{count}} file(s) were written by a newer sponge, and this version does not understand all of them, so they are kept read-only. They are not moved or rewritten, so what they hold stays as it is \u2014 but changes that would be saved to them (schedules, the conversation list, \u2026) are not saved. Upgrade again and everything carries on.\n{{files}}",
+  "newerFormatSkillsOff": " — skill approval record: every skill of that project is off in this version, and approving, deleting or restoring skills is refused (it carries on in the newer version)",
+  "unknownFieldsFiles": "⚠️ {{count}} file(s) have fields this version does not know — a newer sponge wrote them, or they were edited by hand. They are kept read-only and are not moved or rewritten, so what they hold stays as it is — but changes that would be saved to them (schedules, the conversation list, …) are not saved.\n{{files}}",
+  "olderFormatFiles": "⚠️ {{count}} file(s) are in an older format and could not be moved forward — the originals are left as they are and kept read-only. What they hold stays as it is — but changes that would be saved to them (schedules, the conversation list, …) are not saved. Why they could not be moved is in the Gateway log.\n{{files}}",
+  "userStoreDamage": {
+    "corrupt": "⚠️ [{{project}}] The {{store}} file was damaged, so it started over empty and what it held is not shown now. The original was kept in {{path}}",
+    "unreadable": "⚠️ [{{project}}] The {{store}} file cannot be read, so it is treated as empty. The file ({{path}}) was left as it is — check its permissions or state. You will be told at every start until it can be read",
+    "quarantineFailed": "⚠️ [{{project}}] The {{store}} file is damaged but could not be moved aside, so it was left where it is ({{path}}). To keep the original, nothing is saved to it until it is fixed — check the folder's permissions or move the file yourself. You will be told at every start until it is fixed",
+    "rejected": "⚠️ [{{project}}] {{count}} saved conversation(s) could not be read, so they do not show in the conversation list. They stay as they are in {{path}}",
+    "stores": {
+      "rollbackCandidates": "rollback candidates (pre-write originals)",
+      "conversationList": "conversation list",
+      "structureReview": "structure review record"
+    }
+  },
+  "statusNotices": {
+    "buildIdentityUnreadable": "  ⚠ This Gateway could not read its own build, so it does not restart by itself when the code changes. For a git checkout inside a protected folder (Documents, Desktop, …) the service may not be able to read that folder's .git — the Gateway log (build.identity_unreadable) has the details: {{path}}",
+    "cronLastRunWriteErrors": "  ⚠ Schedule last-run record writes failed {{count}} time(s) — at the next start a schedule that already ran may be seen as missed or told again. Check disk space and permissions; the log names the files: {{path}}",
+    "systemJobStateWriteErrors": "  ⚠ System job state writes failed {{count}} time(s) — the last run and failure count of memory distillation and the structure review were not saved, so after a restart a job may run again or its failure notice may come late. Check disk space and permissions; the log names the files: {{path}}",
+    "missedInboxWriteErrors": "  ⚠ Missed-notification inbox writes failed {{count}} time(s) — notifications meant to be kept while no window was open were lost. Check disk space and permissions; the log names the files: {{path}}",
+    "firstWriteFailure": "⚠️ Writes to the {{store}} are failing, so changes are not reaching the disk. `sponge gateway status` shows how many; the log ({{path}}) names the files. Check disk space and permissions. This is sent once while the Gateway runs",
+    "stores": {
+      "gatewayLog": "Gateway log",
+      "transcript": "conversation records",
+      "sessionStore": "session files",
+      "profileStore": "model profile state",
+      "cronLastRun": "schedule last-run records",
+      "systemJobState": "system job state",
+      "missedInbox": "missed-notification inbox"
+    },
+    "reported": "  {{text}} — reported since this Gateway started"
+  }
+}

@@ -1,0 +1,288 @@
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { GENERIC_CREDENTIAL_PATTERNS, scanForCredentials, CREDENTIAL_PATTERNS, maskCredentials } from "../../../src/core/security/credential-patterns.js";
+
+describe("자격증명 스캔", () => {
+  it("깨끗한 텍스트 → undefined 반환", () => {
+    expect(scanForCredentials("hello world, no secrets here")).toBeUndefined();
+  });
+
+  it("sk-ant- 접두사 감지 → anthropic_api_key", () => {
+    expect(scanForCredentials("key=sk-ant-api03-abcdefghijklmnopqrstu")).toBe("anthropic_api_key");
+  });
+
+  it("sk-<20자> 감지 → openai_api_key", () => {
+    expect(scanForCredentials("Authorization: sk-abcdefghijklmnopqrst")).toBe("openai_api_key");
+  });
+
+  it("AKIA<16자> 감지 → aws_access_key", () => {
+    expect(scanForCredentials("access key: AKIAIOSFODNN7EXAMPLE")).toBe("aws_access_key");
+  });
+
+  it("Bearer <20자> 감지 → bearer_token", () => {
+    expect(scanForCredentials("Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9")).toBe("bearer_token");
+  });
+
+  it("GitHub 토큰 감지 (WARN-S2)", () => {
+    expect(scanForCredentials("token ghp_" + "a".repeat(36))).toBe("github_token");
+    expect(scanForCredentials("github_pat_" + "A1b2".repeat(8))).toBe("github_token");
+  });
+
+  it("Google API key 감지 (WARN-S2)", () => {
+    expect(scanForCredentials("key=AIza" + "aB3".repeat(12))).toBe("google_api_key");
+  });
+
+  it("Slack / GitLab 토큰 감지 (WARN-S2)", () => {
+    expect(scanForCredentials("xoxb-1234567890-abcdefghijk")).toBe("slack_token");
+    expect(scanForCredentials("glpat-abcdefghij1234567890")).toBe("gitlab_token");
+  });
+
+  it("PEM 개인키 블록 감지 (WARN-S2)", () => {
+    expect(scanForCredentials("-----BEGIN RSA PRIVATE KEY-----\nMIIE...")).toBe("private_key");
+    expect(scanForCredentials("-----BEGIN OPENSSH PRIVATE KEY-----")).toBe("private_key");
+  });
+
+  it("여러 패턴 일치 시 첫 번째 패턴 이름 반환", () => {
+    // anthropic_api_key pattern comes first in the list
+    const text = "sk-ant-api03-abcdefghijklmnopqrstu and AKIAIOSFODNN7EXAMPLE";
+    expect(scanForCredentials(text)).toBe("anthropic_api_key");
+  });
+
+  it("sk- 뒤 20자 미만 → undefined (너무 짧음)", () => {
+    expect(scanForCredentials("token sk-short123")).toBeUndefined();
+  });
+
+  it("10,000자 초과 텍스트 앞부분 스캔 — 앞 9000자에 자격증명 → 감지", () => {
+    const prefix = "a".repeat(8_990);
+    const text = prefix + "sk-ant-api03-abcdefghijklmnopqrstu" + "b".repeat(5_000);
+    expect(scanForCredentials(text)).toBe("anthropic_api_key");
+  });
+
+  it("10,000자 이후 스캔 안 함 — 10,001번째 자격증명 → undefined", () => {
+    const prefix = "a".repeat(10_001);
+    const text = prefix + "sk-ant-api03-abcdefghijklmnopqrstu";
+    expect(scanForCredentials(text)).toBeUndefined();
+  });
+});
+
+describe("CREDENTIAL_PATTERNS 상수", () => {
+  it("정확히 12개 항목 (기존 9개 + T-137 업체 3개)", () => {
+    expect(CREDENTIAL_PATTERNS).toHaveLength(12);
+  });
+
+  it("모든 패턴은 비전역 RegExp (g 플래그 없음 — 반복 .test() 안전)", () => {
+    for (const { pattern } of CREDENTIAL_PATTERNS) {
+      expect(pattern.flags).not.toContain("g");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// maskCredentials — 툴 결과에서 자격증명을 지우고 계속 진행하기 위한 치환 함수.
+//
+// `scanForCredentials`(탐지 후 throw용)와 의미가 다르다. 두 함수가 같은
+// CREDENTIAL_PATTERNS를 공유하므로 목록이 갈리지 않는다.
+// ---------------------------------------------------------------------------
+describe("maskCredentials", () => {
+  it("자격증명이 없으면 원문 그대로, patterns는 빈 배열", () => {
+    const r = maskCredentials("완전히 평범한 툴 결과입니다");
+    expect(r.masked).toBe("완전히 평범한 툴 결과입니다");
+    expect(r.patterns).toEqual([]);
+    expect(r.count).toBe(0);
+  });
+
+  it("패턴명을 붙여 치환한다", () => {
+    const r = maskCredentials("key=AKIAIOSFODNN7EXAMPLE 끝");
+    expect(r.masked).toBe("key=[REDACTED:aws_access_key] 끝");
+    expect(r.patterns).toEqual(["aws_access_key"]);
+    expect(r.count).toBe(1);
+  });
+
+  // G2 — `g` 플래그가 없는 공유 정규식을 그냥 replace에 쓰면 첫 매칭만 지워진다.
+  it("같은 종류가 여러 개면 전부 치환한다", () => {
+    const r = maskCredentials("A AKIAIOSFODNN7EXAMPLE B AKIA1234567890ABCDEF C");
+    expect(r.masked).not.toContain("AKIA");
+    expect(r.count).toBe(2);
+    expect(r.patterns).toEqual(["aws_access_key"]);
+  });
+
+  it("서로 다른 종류가 섞여 있어도 전부 치환한다", () => {
+    const r = maskCredentials(
+      "aws=AKIAIOSFODNN7EXAMPLE gh=ghp_abcdefghijklmnopqrstuvwxyz012345",
+    );
+    expect(r.masked).toContain("[REDACTED:aws_access_key]");
+    expect(r.masked).toContain("[REDACTED:github_token]");
+    expect(r.patterns).toHaveLength(2);
+    expect(r.count).toBe(2);
+  });
+
+  // G3 — 자격증명 외의 내용은 그대로 남아야 한다. 토큰을 받아 쓰는 스킬이 깨지면 안 된다.
+  it("자격증명 외의 내용은 보존한다", () => {
+    const r = maskCredentials('{"token":"ghp_abcdefghijklmnopqrstuvwxyz012345","expires_in":3600}');
+    expect(r.masked).toContain('"expires_in":3600');
+    expect(r.masked).not.toContain("ghp_");
+  });
+
+  it("PEM 개인키 블록 헤더를 치환한다", () => {
+    const r = maskCredentials("-----BEGIN RSA PRIVATE KEY-----\nMIIE...");
+    expect(r.masked).toContain("[REDACTED:private_key]");
+  });
+
+  // ★ 공유 정규식에 `g`를 붙였다면 lastIndex가 남아 scanForCredentials가 호출마다
+  // 다른 답을 낸다. 이 테스트가 그 회귀를 고정한다.
+  it("공유 정규식 상태를 오염시키지 않는다 (scanForCredentials 반복 호출 안정)", () => {
+    const text = "AKIAIOSFODNN7EXAMPLE AKIA1234567890ABCDEF";
+    maskCredentials(text);
+    maskCredentials(text);
+    expect(scanForCredentials(text)).toBe("aws_access_key");
+    expect(scanForCredentials(text)).toBe("aws_access_key");
+    expect(scanForCredentials(text)).toBe("aws_access_key");
+  });
+
+  // 길이 가드는 탐지에만 있다 — 마스킹은 전체를 본다(그래야 뒤쪽이 안 샌다).
+  it("10k 뒤의 자격증명도 치환한다", () => {
+    const text = `${"x".repeat(20_000)} AKIAIOSFODNN7EXAMPLE`;
+    const r = maskCredentials(text);
+    expect(r.masked).not.toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(r.count).toBe(1);
+  });
+});
+
+describe("T-130 자격증명 패턴 (보안 회귀)", () => {
+  const baseline = JSON.parse(
+    readFileSync(resolve(import.meta.dirname, "../../fixtures/provider-layer-baseline.json"), "utf8"),
+  ) as { credentialPatterns: { name: string; source: string; flags: string }[] };
+  const shape = (p: { name: string; pattern: RegExp }) => ({ name: p.name, source: p.pattern.source, flags: p.pattern.flags });
+  const providerNames = ["anthropic_api_key", "openai_api_key", "google_api_key"];
+  const vendorNames = ["openrouter_api_key", "groq_api_key", "fireworks_api_key"];
+
+  it("C-13 provider 키 샘플이 각 이름으로 탐지된다", () => {
+    expect(scanForCredentials("sk-ant-api03-abcdefghijklmnopqrstu")).toBe("anthropic_api_key");
+    expect(scanForCredentials("sk-abcdefghijklmnopqrst")).toBe("openai_api_key");
+    expect(scanForCredentials(`AIza${"a".repeat(35)}`)).toBe("google_api_key");
+  });
+
+  it("C-14 범용 분리: provider 이름 3개 없음, 나머지 6개가 기준값 상대 순서, 전체 = provider 3 + 업체 3 + 범용", () => {
+    for (const name of providerNames) expect(GENERIC_CREDENTIAL_PATTERNS.map((p) => p.name)).not.toContain(name);
+    const rest = baseline.credentialPatterns.filter((b) => !providerNames.includes(b.name));
+    expect(rest).toHaveLength(6);
+    expect(GENERIC_CREDENTIAL_PATTERNS.map(shape)).toEqual(rest);
+    expect(CREDENTIAL_PATTERNS.map((p) => p.name)).toEqual([
+      ...providerNames,
+      ...vendorNames,
+      ...rest.map((r) => r.name),
+    ]);
+    for (const name of vendorNames) expect(GENERIC_CREDENTIAL_PATTERNS.map((p) => p.name)).not.toContain(name);
+  });
+});
+
+describe("T-137 업체 키 패턴 (P1–P6)", () => {
+  const alnum = (n: number) => "aB3dE5fG7h".repeat(Math.ceil(n / 10)).slice(0, n);
+
+  it("P1 openrouter 키는 openrouter_api_key 로만 잡힌다 (openai_api_key 아님)", () => {
+    const key = `sk-or-v1-${alnum(64)}`;
+    expect(scanForCredentials(key)).toBe("openrouter_api_key");
+    expect(maskCredentials(key).patterns).toEqual(["openrouter_api_key"]);
+  });
+
+  it("P2 groq 키", () => {
+    expect(scanForCredentials(`gsk_${alnum(52)}`)).toBe("groq_api_key");
+  });
+
+  it("P3 fireworks 키", () => {
+    expect(scanForCredentials(`fw_${alnum(24)}`)).toBe("fireworks_api_key");
+  });
+
+  it("P4 DeepSeek 모양 sk- 키는 기존대로 openai_api_key", () => {
+    expect(scanForCredentials(`sk-${alnum(32)}`)).toBe("openai_api_key");
+  });
+
+  it("P6 오탐: fw_config, gsk_ 뒤 19자, 40자 hex 커밋 해시는 잡지 않는다", () => {
+    expect(scanForCredentials("import fw_config from './x'")).toBeUndefined();
+    expect(scanForCredentials(`gsk_${alnum(19)}`)).toBeUndefined();
+    expect(scanForCredentials("commit 3f786850e387550fdab836ed7e6dc881de23001b")).toBeUndefined();
+  });
+});
+
+describe("openai 키의 지금 형식 (K1–K11)", () => {
+  // 전부 지어낸 글자다. 비밀 검사에 걸리지 않게 키 모양은 조각을 이어 만든다.
+  const SK = "sk" + "-";
+  const TASK = "ta" + SK;
+  const PREFIXES = ["proj", "svcacct", "admin"] as const;
+  const MARK = "[REDACTED:openai_api_key]";
+  const body = (n: number) => "aB3-x_9Z".repeat(Math.ceil(n / 8)).slice(0, n);
+  const untouched = (text: string) => {
+    expect(scanForCredentials(text), text).toBeUndefined();
+    expect(maskCredentials(text), text).toEqual({ masked: text, patterns: [], count: 0 });
+  };
+
+  it.each(PREFIXES.flatMap((prefix) => [48, 74, 156].map((n) => [prefix, n] as const)))(
+    "K1 %s 몸통 %i자 — 감지되고 키의 일부가 남지 않는다",
+    (prefix, n) => {
+      const text = `key=${SK}${prefix}-${body(n)} 끝`;
+      expect(scanForCredentials(text)).toBe("openai_api_key");
+      expect(maskCredentials(text)).toEqual({ masked: `key=${MARK} 끝`, patterns: ["openai_api_key"], count: 1 });
+    },
+  );
+
+  it.each(PREFIXES)("K2 %s 몸통 40자는 잡고 39자는 잡지 않는다", (prefix) => {
+    expect(scanForCredentials(`${SK}${prefix}-${body(40)}`)).toBe("openai_api_key");
+    untouched(`${SK}${prefix}-${body(39)}`);
+  });
+
+  it("K3 JSON 글의 \\n 바로 뒤에 온 키도 가린다", () => {
+    const text = JSON.stringify({ out: `x\n${SK}proj-${body(100)}` });
+    expect(maskCredentials(text).masked).toBe(`{"out":"x\\n${MARK}"}`);
+  });
+
+  it("K4 새 형식과 옛 형식이 섞여 있어도 모두 가린다", () => {
+    const text = [`${SK}proj-${body(156)}`, `${SK}svcacct-${body(74)}`, `${SK}${"aB3dE5fG7h".repeat(4)}`].join(" ");
+    expect(maskCredentials(text)).toEqual({ masked: [MARK, MARK, MARK].join(" "), patterns: ["openai_api_key"], count: 3 });
+  });
+
+  it("K5 대문자·숫자가 몸통 뒤쪽에만 있어도 통째로 가린다", () => {
+    expect(maskCredentials(`${SK}proj-${"a".repeat(100)}A1${"b".repeat(20)}`).masked).toBe(MARK);
+  });
+
+  it.each([
+    ["anthropic_api_key", `${SK}ant-api03-${body(80)}`],
+    ["openrouter_api_key", `${SK}or-v1-${"aB3dE5fG7h".repeat(7).slice(0, 64)}`],
+  ])("K6 %s 는 자기 이름으로만 잡힌다", (name, key) => {
+    expect(scanForCredentials(key)).toBe(name);
+    expect(maskCredentials(key).patterns).toEqual([name]);
+  });
+
+  it.each([
+    `${TASK}admin-dashboard-settings-page.tsx`,
+    `${TASK}admin-dashboard-settings-page-redesign-2026-12-19-final.tsx`,
+    `${TASK}proj-README-2026-12-19.md`,
+  ])("K7 파일 이름은 가리지 않는다: %s", (name) => untouched(name));
+
+  it.each([
+    ["소문자만", "ab-c_d"],
+    ["숫자 없음", "aB-c_D"],
+    ["대문자 없음", "ab-1_2"],
+  ])("K8 몸통이 길어도 %s이면 잡지 않는다", (_label, seed) => untouched(`${SK}proj-${seed.repeat(10)}`));
+
+  it("K9 모르는 접두사는 잡지 않는다", () => untouched(`${SK}other-${body(60)}`));
+
+  it("K10 옛 형식의 경계는 그대로다", () => {
+    expect(scanForCredentials(SK + "a".repeat(20))).toBe("openai_api_key");
+    untouched(SK + "a".repeat(19));
+    expect(scanForCredentials(`${TASK}${"aB3dE5fG7h".repeat(2)}`)).toBe("openai_api_key");
+  });
+
+  // 가림에는 길이 제한이 없다. lookahead 의 200자 제한이 빠지면 이 입력이 길이의 제곱으로 느려진다.
+  it.each([
+    ["접두사 반복", `${SK}proj-`, 0],
+    ["접두사와 대문자 반복", `${SK}proj-A`, undefined],
+    ["옛 형식보다 한 자 짧은 글 반복", `${SK}${"a".repeat(19)} `, 0],
+  ])("K11 큰 입력(%s)에서 느려지지 않는다", (_label, seed, count) => {
+    const text = seed.repeat(Math.ceil((256 * 1024) / seed.length));
+    const startedAt = performance.now();
+    const result = maskCredentials(text);
+    expect(performance.now() - startedAt).toBeLessThan(3_000);
+    if (count !== undefined) expect(result.count).toBe(count);
+  });
+});

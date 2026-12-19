@@ -1,0 +1,16 @@
+{
+  "invalidName": "스킬 이름이 올바르지 않습니다 (소문자·숫자·'-'·'_'만, 최대 64자).",
+  "notFound": "해당 이름의 초안이나 스킬을 찾을 수 없습니다.",
+  "parseFailed": "초안의 frontmatter를 읽을 수 없습니다 (name·description 필요).",
+  "malformedMetadata": "metadata 줄을 해석할 수 없어 활성화를 거부했습니다 ({{reason}}). 이 줄이 스킬의 실행 요건(requires)을 정하므로, 깨진 채로 활성화하면 요건 검사 없이 노출됩니다.",
+  "injection": "인젝션 시그니처가 감지되어 활성화를 거부했습니다: {{signatureIds}}",
+  "io": "파일 작업에 실패했습니다: {{message}}",
+  "approvalRecordNewer": "이 프로젝트의 스킬 승인 기록은 더 새 sponge 가 쓴 것이라 이 버전에서는 바꾸지 않습니다 — 아무 스킬도 옮기거나 바꾸지 않았고, 이 버전에서는 프로젝트 스킬이 꺼져 있습니다. 기록은 그대로 남아 있으니 새 버전으로 다시 올리면 이어집니다. 기록 파일은 그대로 두세요.",
+  "metadataReason": {
+    "empty": "값이 비어 있음",
+    "invalid_json": "JSON 형식 오류",
+    "not_an_object": "JSON 객체가 아님",
+    "schema_mismatch": "sponge 안의 키·타입이 올바르지 않음 (requires 는 bins·env 문자열 배열)",
+    "foreign_gate": "게이트 선언(requires 등)은 \"sponge\" 키 아래에 적어야 함"
+  }
+}

@@ -1,0 +1,28 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`정책 판정 매트릭스 (조립 회귀 방지) > 실존 도구 × isOwner × 신뢰 좌표 전 조합의 판정이 고정된다 1`] = `
+"bash       | owner=true  | trust=owner-only/live-owner        | allow
+bash       | owner=true  | trust=owner-only/deferred-owner    | allow
+bash       | owner=true  | trust=third-party/third-party      | deny/trust-clamp
+bash       | owner=true  | trust=(unset)                      | deny/trust-clamp
+bash       | owner=false | trust=owner-only/live-owner        | allow
+bash       | owner=false | trust=owner-only/deferred-owner    | allow
+bash       | owner=false | trust=third-party/third-party      | deny/trust-clamp
+bash       | owner=false | trust=(unset)                      | deny/trust-clamp
+web_fetch  | owner=true  | trust=owner-only/live-owner        | allow
+web_fetch  | owner=true  | trust=owner-only/deferred-owner    | allow
+web_fetch  | owner=true  | trust=third-party/third-party      | allow
+web_fetch  | owner=true  | trust=(unset)                      | allow
+web_fetch  | owner=false | trust=owner-only/live-owner        | allow
+web_fetch  | owner=false | trust=owner-only/deferred-owner    | allow
+web_fetch  | owner=false | trust=third-party/third-party      | allow
+web_fetch  | owner=false | trust=(unset)                      | allow
+web_search | owner=true  | trust=owner-only/live-owner        | allow
+web_search | owner=true  | trust=owner-only/deferred-owner    | allow
+web_search | owner=true  | trust=third-party/third-party      | allow
+web_search | owner=true  | trust=(unset)                      | allow
+web_search | owner=false | trust=owner-only/live-owner        | allow
+web_search | owner=false | trust=owner-only/deferred-owner    | allow
+web_search | owner=false | trust=third-party/third-party      | allow
+web_search | owner=false | trust=(unset)                      | allow"
+`;

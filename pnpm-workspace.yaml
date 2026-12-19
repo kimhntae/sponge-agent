@@ -1,0 +1,15 @@
+ignoredBuiltDependencies:
+  - esbuild
+
+# Security floors for transitive dependencies (pnpm audit high, 2026-10-24).
+# zod: GHSA-mrhx-c7xc-m3w5 — floored as a direct dependency in package.json (it is a peer of both SDKs; overrides do not reach auto-installed peers)
+# body-parser: GHSA-27r3-jxmh-p828 (via @modelcontextprotocol/sdk > express)
+overrides:
+  body-parser@>=2.0.0 <2.4.0: ^2.4.0
+  # T-255 (pnpm audit, 2026-10-29) — all via @modelcontextprotocol/sdk
+  ip-address@<=10.7.3: ^10.7.5
+  fast-uri@<3.1.9: ^3.1.9
+  qs@<=6.16.0: ^6.16.1
+  # T-1383 (pnpm audit, 2026-11-18) — hono and @hono/node-server via @modelcontextprotocol/sdk
+  hono@<4.13.16: ^4.13.16
+  '@hono/node-server@>=2.0.0 <2.1.6': ^2.1.6

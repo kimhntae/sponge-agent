@@ -1,0 +1,24 @@
+{
+  "usage": {
+    "none": "아직 기록된 사용량이 없습니다.",
+    "title": "이 세션 토큰 사용량 (실측)",
+    "projectTitle": "프로젝트 {{project}} 토큰 사용량 (실측)",
+    "detail": "입력 {{input}} · 출력 {{output}} · 캐시 읽기 {{cacheRead}} · 캐시 쓰기 {{cacheWrite}}",
+    "total": "합계"
+  },
+  "contextSection": {
+    "runtimePrompt": "런타임 프롬프트",
+    "skillsPrompt": "스킬 메타데이터",
+    "userProfile": "사용자 프로필 (USER.md)",
+    "projectMd": "PROJECT.md",
+    "structureMd": "STRUCTURE.md",
+    "memoryMd": "memory.md",
+    "dailySummary": "일일 요약",
+    "dailyLogs": "일일 로그",
+    "todoMd": "todo.md",
+    "browserSites": "브라우저 사이트 기록",
+    "projectHealth": "project_health 신호",
+    "tools": "도구 정의",
+    "history": "메시지 히스토리"
+  }
+}

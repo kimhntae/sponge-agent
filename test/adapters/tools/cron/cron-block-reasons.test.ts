@@ -1,0 +1,93 @@
+/**
+ * `cron_create` 사전 점검 경고의 도구별 사유 — 경고 줄이 `bash — 스킬·지시 파일 쓰기` 꼴로 도구마다 사유를 단다.
+ * 사용자 알림은 표시 언어로, 모델 결과는 언어 설정과 무관하게 영어로.
+ * run 20261025_cron-check-bash-gate §5 CB-60·CB-61·CB-62 (D7).
+ */
+import { describe, expect, it, vi } from "vitest";
+import { createCronTools } from "../../../../src/adapters/tools/cron/index.js";
+import { cronToolText, renderBlockedTools } from "../../../../src/adapters/tools/cron/cron-tool-text.js";
+import { CATALOGS } from "../../../../src/contracts/copy/catalogs.js";
+import { MODEL_COPY } from "../../../../src/contracts/model-copy/catalog.js";
+import { CRON_BLOCK_REASONS, type CronDryRunReport } from "../../../../src/contracts/cron/dry-run.js";
+import type { CronRegistrar } from "../../../../src/contracts/cron/registrar.js";
+import { okDryRunReport } from "../../../helpers/passing-dry-run.js";
+import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
+
+const createCronToolRegistry = (deps: Parameters<typeof createCronTools>[0]) =>
+  new CompositeToolRegistry(createCronTools(deps));
+
+const SIGNAL = new AbortController().signal;
+const HANGUL = /[가-힣]/;
+
+async function register(locale: "ko" | "en", report: CronDryRunReport) {
+  const addJob = vi.fn<CronRegistrar["addJob"]>(() => ({ ok: true }));
+  const registrar: CronRegistrar = { addJob, updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob: () => ({ ok: true }) as const, listJobs: () => [] };
+  const notice = vi.fn();
+  const registry = createCronToolRegistry({
+    locale,
+    registrar,
+    getSessionKey: () => "project:p1:cron:job-1",
+    now: () => new Date("2026-09-06T12:00:00Z"),
+    dryRun: { inspect: async () => report },
+    getNotice: () => notice,
+  });
+  const out = (await registry.executeTool("cron_create", { when: "0 9 * * *", prompt: "tidy" }, SIGNAL)) as string;
+  const userText = String(notice.mock.calls.find(([kind]) => kind === "cron_dry_run")?.[1] ?? "");
+  return { out, userText, addJob };
+}
+
+describe("cron_create — 도구별 막힘 사유 (CB-60~CB-62)", () => {
+  it("CB-60 CLI(ko) 사용자 알림 — 경고 줄에 `bash — 스킬·지시 파일 쓰기`", async () => {
+    const report = okDryRunReport({ blockedTools: [{ tool: "bash", reasons: ["instruction-write"] }] });
+    const { userText, addJob } = await register("ko", report);
+    expect(addJob).toHaveBeenCalledTimes(1); // 경고는 등록을 막지 않는다
+    expect(userText).toContain(`bash — ${CATALOGS.ko.cronTool.blockReasons["instruction-write"]}`);
+    expect(userText).toContain("bash — 스킬·지시 파일 쓰기");
+    expect(userText).toContain(cronToolText("ko").blocked("bash — 스킬·지시 파일 쓰기"));
+  });
+
+  it("CB-61 모델 결과(en) — 도구 2개가 `bash — <en>, write_file — <en>` 꼴, 한글 없음, ko 설정에서도 같다", async () => {
+    const report = okDryRunReport({
+      blockedTools: [
+        { tool: "bash", reasons: ["instruction-write"] },
+        { tool: "write_file", reasons: ["personal", "policy"] },
+      ],
+    });
+    const words = MODEL_COPY.results.cronPrecheck.blockReasons;
+    const expected = `bash — ${words["instruction-write"]}, write_file — ${words.personal} · ${words.policy}`;
+    for (const locale of ["ko", "en"] as const) {
+      const { out } = await register(locale, report);
+      expect(out).toContain(expected);
+      expect(out).not.toMatch(HANGUL);
+    }
+  });
+
+  it("CB-61b renderBlockedTools — 사유는 받은 순서, 여러 사유는 ` · `, 도구는 `, `", () => {
+    const en = cronToolText("en");
+    expect(
+      renderBlockedTools(en, [
+        { tool: "a", reasons: ["outside-path"] },
+        { tool: "b", reasons: ["personal", "scheduled-tool"] },
+      ]),
+    ).toBe(
+      `a — ${en.blockReasons["outside-path"]}, b — ${en.blockReasons["personal"]} · ${en.blockReasons["scheduled-tool"]}`,
+    );
+  });
+
+  it("CB-62 ko·en cron-tool.json blockReasons 와 model-copy results.cronPrecheck.blockReasons 는 CronBlockReason 6키 정확히 (T-1179 — skill-command 사유 삭제, T-1472 — browser-site 추가)", () => {
+    const want = [...CRON_BLOCK_REASONS].sort();
+    expect(want).toHaveLength(6);
+    expect(want).not.toContain("skill-command");
+    for (const [label, words] of [
+      ["ko", CATALOGS.ko.cronTool.blockReasons],
+      ["en", CATALOGS.en.cronTool.blockReasons],
+      ["model", MODEL_COPY.results.cronPrecheck.blockReasons],
+    ] as const) {
+      expect(Object.keys(words).sort(), label).toEqual(want);
+      for (const value of Object.values(words)) expect(typeof value === "string" && value.length > 0, label).toBe(true);
+    }
+    for (const value of Object.values(CATALOGS.en.cronTool.blockReasons)) expect(value).not.toMatch(HANGUL);
+    for (const value of Object.values(MODEL_COPY.results.cronPrecheck.blockReasons)) expect(value).not.toMatch(HANGUL);
+    for (const value of Object.values(CATALOGS.ko.cronTool.blockReasons)) expect(value).toMatch(HANGUL);
+  });
+});

@@ -1,0 +1,294 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 G-N1 install 기동 뒤 무응답 1`] = `
+{
+  "calls": [
+    "install",
+    "wait-up:15000",
+  ],
+  "code": 1,
+  "stderr": "[sponge] 서비스를 등록했지만 Gateway가 15초 안에 응답하지 않았습니다.
+  · 부트 실패 로그: /home/u/.sponge/logs/daemon.log
+  · 등록을 되돌리려면: sponge gateway uninstall
+",
+  "stdout": "[sponge] Gateway 서비스를 등록했습니다: /home/u/Library/LaunchAgents/com.sponge.gateway.plist
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 G-N2 install 보호 폴더 · 무응답 1`] = `
+{
+  "calls": [
+    "install",
+    "wait-up:15000",
+  ],
+  "code": 1,
+  "stderr": "[sponge] 서비스를 등록했지만 Gateway가 15초 안에 응답하지 않았습니다.
+  · 부트 실패 로그: /Users/u/.sponge/logs/daemon.log
+  · 등록을 되돌리려면: sponge gateway uninstall
+  · sponge가 macOS 보호 폴더(/Users/u/Documents) 아래에 있습니다 — 서비스로 뜬 node가 보이지 않는 권한 창에서 멈췄을 수 있습니다.
+    sponge를 보호 폴더 밖(예: ~/sponge)으로 옮겨 다시 설치하거나, 시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에 node를 추가하세요.
+",
+  "stdout": "[sponge] Gateway 서비스를 등록했습니다: /home/u/Library/LaunchAgents/com.sponge.gateway.plist
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 install Linux 성공 1`] = `
+{
+  "calls": [
+    "install",
+    "wait-up:15000",
+  ],
+  "code": 0,
+  "stderr": "",
+  "stdout": "[sponge] Gateway 서비스를 등록했습니다: /home/u/Library/LaunchAgents/com.sponge.gateway.plist
+  · 상시 모드입니다 — CLI를 닫아도 Gateway가 꺼지지 않습니다.
+  · 비정상 종료 시 OS가 되살립니다. \`sponge gateway stop\`으로 끈 것은 되살리지 않습니다. 설정 오류로 뜨지 못하면 Linux는 되살리지 않고 macOS는 1분에 한 번만 다시 시도합니다.
+  · 로그인 없이 부팅 시 시작하려면 \`loginctl enable-linger $USER\`를 한 번 실행하세요.
+  · API 키는 서비스에 전달되지 않습니다. \`sponge setup\`이 저장한 /home/u/.sponge/config/sponge.config.json의 키만 쓰입니다.
+  · 부트 실패 로그: /home/u/.sponge/logs/daemon.log
+  · node 경로(nvm 등)나 설치 위치가 바뀌거나 sponge를 업데이트하면 \`sponge gateway install\`을 다시 실행해 서비스 정의를 갱신하세요.
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 install macOS 성공 1`] = `
+{
+  "calls": [
+    "install",
+    "wait-up:15000",
+  ],
+  "code": 0,
+  "stderr": "",
+  "stdout": "[sponge] Gateway 서비스를 등록했습니다: /home/u/Library/LaunchAgents/com.sponge.gateway.plist
+  · 상시 모드입니다 — CLI를 닫아도 Gateway가 꺼지지 않습니다.
+  · 비정상 종료 시 OS가 되살립니다. \`sponge gateway stop\`으로 끈 것은 되살리지 않습니다. 설정 오류로 뜨지 못하면 Linux는 되살리지 않고 macOS는 1분에 한 번만 다시 시도합니다.
+  · macOS는 로그인 시 자동 시작됩니다 (LaunchAgent — 부팅 후 로그인 전에는 뜨지 않음).
+  · API 키는 서비스에 전달되지 않습니다. \`sponge setup\`이 저장한 /home/u/.sponge/config/sponge.config.json의 키만 쓰입니다.
+  · 부트 실패 로그: /home/u/.sponge/logs/daemon.log
+  · node 경로(nvm 등)나 설치 위치가 바뀌거나 sponge를 업데이트하면 \`sponge gateway install\`을 다시 실행해 서비스 정의를 갱신하세요.
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 install 매니저 실패 1`] = `
+{
+  "calls": [],
+  "code": 1,
+  "stderr": "[sponge] 설치 실패: boom
+",
+  "stdout": "",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 install 미지원 플랫폼 1`] = `
+{
+  "calls": [],
+  "code": 1,
+  "stderr": "[sponge] 지원하지 않는 플랫폼입니다 (macOS · Linux만 지원).
+",
+  "stdout": "",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 install 실행 중인 세션 Gateway를 먼저 내린다 1`] = `
+{
+  "calls": [
+    "sigterm:41",
+    "wait-stopped:41:7000",
+    "install",
+    "wait-up:15000",
+  ],
+  "code": 0,
+  "stderr": "",
+  "stdout": "[sponge] 실행 중이던 Gateway(pid 41)를 먼저 종료했습니다 — 서비스로 다시 띄웁니다.
+[sponge] Gateway 서비스를 등록했습니다: /home/u/Library/LaunchAgents/com.sponge.gateway.plist
+  · 상시 모드입니다 — CLI를 닫아도 Gateway가 꺼지지 않습니다.
+  · 비정상 종료 시 OS가 되살립니다. \`sponge gateway stop\`으로 끈 것은 되살리지 않습니다. 설정 오류로 뜨지 못하면 Linux는 되살리지 않고 macOS는 1분에 한 번만 다시 시도합니다.
+  · macOS는 로그인 시 자동 시작됩니다 (LaunchAgent — 부팅 후 로그인 전에는 뜨지 않음).
+  · API 키는 서비스에 전달되지 않습니다. \`sponge setup\`이 저장한 /home/u/.sponge/config/sponge.config.json의 키만 쓰입니다.
+  · 부트 실패 로그: /home/u/.sponge/logs/daemon.log
+  · node 경로(nvm 등)나 설치 위치가 바뀌거나 sponge를 업데이트하면 \`sponge gateway install\`을 다시 실행해 서비스 정의를 갱신하세요.
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 install 종료 못 함 1`] = `
+{
+  "calls": [
+    "sigterm:41",
+    "wait-stopped:41:7000",
+  ],
+  "code": 1,
+  "stderr": "[sponge] 실행 중인 Gateway(pid 41)가 종료되지 않아 서비스를 등록하지 않았습니다.
+  직접 종료한 뒤 다시 시도하세요: kill 41
+",
+  "stdout": "",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 restart 꺼져 있음 1`] = `
+{
+  "calls": [
+    "spawn",
+  ],
+  "code": 0,
+  "stderr": "",
+  "stdout": "[sponge] Gateway를 시작했습니다 (pid 200) · 세션 모드
+  끄려면: sponge gateway stop
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 restart 상시 재시작 1`] = `
+{
+  "calls": [
+    "sigterm:41",
+    "wait-stopped:41:7000",
+    "service-start",
+  ],
+  "code": 0,
+  "stderr": "",
+  "stdout": "[sponge] Gateway 종료 (pid 41).
+[sponge] Gateway 서비스를 시작했습니다 (pid 200) · 상시 모드
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 restart 실행 중 → 성공 1`] = `
+{
+  "calls": [
+    "sigterm:41",
+    "wait-stopped:41:7000",
+    "spawn",
+  ],
+  "code": 0,
+  "stderr": "",
+  "stdout": "[sponge] Gateway 종료 (pid 41).
+[sponge] Gateway를 시작했습니다 (pid 200) · 세션 모드
+  끄려면: sponge gateway stop
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 restart 응답 없음 1`] = `
+{
+  "calls": [
+    "sigterm:41",
+    "wait-stopped:41:7000",
+    "spawn",
+    "kill",
+  ],
+  "code": 1,
+  "stderr": "[sponge] Gateway 시작에 실패했습니다. 로그를 확인하세요: /home/u/.sponge/gateway.log
+  부트 로그: /home/u/.sponge/gateway-boot.log
+",
+  "stdout": "[sponge] Gateway 종료 (pid 41).
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 restart 종료 못 함 1`] = `
+{
+  "calls": [
+    "sigterm:41",
+    "wait-stopped:41:7000",
+  ],
+  "code": 1,
+  "stderr": "[sponge] Gateway(pid 41)가 종료되지 않았습니다 — 다시 시작하지 않습니다.
+",
+  "stdout": "",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 start 기동 뒤 무응답 1`] = `
+{
+  "calls": [
+    "spawn",
+    "kill",
+  ],
+  "code": 1,
+  "stderr": "[sponge] Gateway 시작에 실패했습니다. 로그를 확인하세요: /home/u/.sponge/gateway.log
+  부트 로그: /home/u/.sponge/gateway-boot.log
+",
+  "stdout": "",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 start 꺼짐 → 기동 성공 1`] = `
+{
+  "calls": [
+    "spawn",
+  ],
+  "code": 0,
+  "stderr": "",
+  "stdout": "[sponge] Gateway를 시작했습니다 (pid 200) · 세션 모드
+  끄려면: sponge gateway stop
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 start 상시 서비스 시작 1`] = `
+{
+  "calls": [
+    "service-start",
+  ],
+  "code": 0,
+  "stderr": "",
+  "stdout": "[sponge] Gateway 서비스를 시작했습니다 (pid 200) · 상시 모드
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 start 서비스 시작 실패 1`] = `
+{
+  "calls": [],
+  "code": 1,
+  "stderr": "[sponge] 서비스 시작 실패: boom
+",
+  "stdout": "",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 start 이미 실행 중 1`] = `
+{
+  "calls": [],
+  "code": 0,
+  "stderr": "",
+  "stdout": "[sponge] Gateway가 이미 실행 중입니다 (pid 41).
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 uninstall 등록 없음 1`] = `
+{
+  "calls": [],
+  "code": 0,
+  "stderr": "",
+  "stdout": "[sponge] 등록된 Gateway 서비스가 없습니다.
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 uninstall 성공 1`] = `
+{
+  "calls": [
+    "uninstall",
+  ],
+  "code": 0,
+  "stderr": "",
+  "stdout": "[sponge] Gateway 서비스를 제거했습니다: /p
+",
+}
+`;
+
+exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 uninstall 실패 1`] = `
+{
+  "calls": [],
+  "code": 1,
+  "stderr": "[sponge] 제거 실패: boom
+",
+  "stdout": "",
+}
+`;

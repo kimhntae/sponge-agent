@@ -1,0 +1,5 @@
+{
+  "failureAlertProject": "⚠️ {{project}} 프로젝트의 \"{{job}}\" 시스템 작업이 {{failures}}번 연속 실패했습니다 (마지막 사유: {{reason}}). 자동으로 다시 시도하니 손으로 고칠 것은 없습니다.",
+  "failureAlertGlobal": "⚠️ \"{{job}}\" 전역 시스템 작업이 {{failures}}번 연속 실패했습니다 (마지막 사유: {{reason}}). 자동으로 다시 시도하니 손으로 고칠 것은 없습니다.",
+  "unknownReason": "알 수 없음"
+}

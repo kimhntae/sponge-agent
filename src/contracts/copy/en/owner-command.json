@@ -1,0 +1,167 @@
+{
+  "unavailable": {
+    "grants": "Approval management is not available on this gateway.",
+    "bypass": "bypass is not available on this gateway.",
+    "structure": "Structure tidy-up is not available on this gateway.",
+    "project": "Project commands are not available on this gateway.",
+    "skills": "Skill commands are not available on this gateway.",
+    "browser": "Browser commands are not available on this gateway."
+  },
+  "grants": {
+    "usage": "Usage: /grants  or  /grants revoke <number>",
+    "ownerDmOnly": "The approval list is shown only in the owner's 1:1 chat — use /grants in a DM.",
+    "revoked": "Revoked: [{{scope}}] {{path}}",
+    "notFound": "There is no approval #{{n}} — check the list again with /grants.",
+    "saveFailed": "The approval record could not be saved.",
+    "scope": {
+      "persistent": "always",
+      "session": "session"
+    }
+  },
+  "bypass": {
+    "usage": "Usage: /bypass  or  /bypass on|off",
+    "ownerDmOnly": "bypass can be turned on only in the owner's 1:1 chat — use /bypass in a DM.",
+    "cliOnly": "bypass can only be turned on in a CLI session.",
+    "ownerOnly": "bypass can only be turned on in an owner session.",
+    "state": "bypass: {{state}}",
+    "turnedOn": "bypass on — this session reads and writes folders outside the home without asking.\nStill blocked: sponge internals, other projects, credentials, deleting a whole system or home top-level folder, dangerous commands (rm -rf, sudo, and the like).\nStill asked: persistence paths such as shell startup files, git config and hooks, LaunchAgents, and crontab.\nIt turns off with /bypass off, a session reset, or a restart.",
+    "turnedOff": "bypass off — outside access asks for approval again.",
+    "stateWord": {
+      "on": "on",
+      "off": "off"
+    }
+  },
+  "structure": {
+    "ownerDmOnly": "The structure proposal is shown only in the owner's 1:1 chat — use /structure in a DM.",
+    "ownerSessionOnly": "Structure commands work only in the owner's own CLI session or 1:1 chat.",
+    "notProjectSession": "This is not a project session, so there is no structure to tidy up.",
+    "unknownProject": "The project is not registered."
+  },
+  "project": {
+    "usage": "Usage: /project [list | use <name> | new <name> [description] | delete [<name>]]",
+    "ownerDmOnly": "Project commands work only in the owner's 1:1 chat — use /project in a DM.",
+    "otherChannel": "A project bound to another channel's chat cannot be changed from here.",
+    "none": "No projects registered. /project new <name>",
+    "unreadable": "⚠️ The project list (projects.json) cannot be read, so no projects can be shown. The file was left as it is — fix it or restore a copy. `sponge doctor` shows the details.",
+    "switched": "Moved to project '{{name}}'. This conversation picks up where the {{name}} conversation left off.",
+    "switchedFrom": "Moved to project '{{name}}'. This conversation picks up where the {{name}} conversation left off. The {{previous}} conversation stays as it was.",
+    "created": "Created project '{{name}}'. This conversation now continues in {{name}}; its history and files are kept separately.",
+    "createdFrom": "Created project '{{name}}'. This conversation now continues in {{name}}; its history and files are kept apart from {{previous}}. To go back: /project use {{previous}}",
+    "createdDetached": "Created project '{{name}}'. This conversation stays where it is — to enter it: /project use {{name}}",
+    "drafting": "Drafting the project settings…",
+    "deleted": "Deleted project '{{name}}' — nothing was erased; its files were moved to the archive: {{archivedTo}}\nThe name can be used again.",
+    "switchFirstHint": " — switch to another project first (/project use <name>, or /project new <name> if there is none)",
+    "createHint": " — to create it, run /project new {{name}}",
+    "failed": "Project command failed: {{reason}}{{hint}}",
+    "reasons": {
+      "notFound": "there is no project named '{{name}}'",
+      "inUse": "'{{name}}' is the project this chat is using, so it cannot be deleted",
+      "openElsewhere": "another CLI window has '{{name}}' open — close that window or switch it to another project, then try again",
+      "unconfirmed": "'{{name}}' was not deleted because the deletion was not confirmed — run /project delete {{name}} again",
+      "busyRun": "a conversation is running in '{{name}}' — try again when it ends",
+      "busyJob": "a scheduled job is running in '{{name}}' — try again when it ends",
+      "exists": "a project named '{{name}}' already exists",
+      "reserved": "'{{name}}' is a reserved name and cannot be used for a project",
+      "invalidName": "'{{name}}' cannot be a project name — use only lowercase letters and digits, with a single _ between them (up to 64 characters)",
+      "invalidNameTry": "'{{name}}' cannot be a project name — use only lowercase letters and digits, with a single _ between them (up to 64 characters). Try: {{suggestion}}",
+      "leftover": "folders are still left at the name '{{name}}' — move or remove them first: {{dirs}}"
+    },
+    "deletedNoArchive": "Deleted project '{{name}}' — the name can be used again.",
+    "table": {
+      "name": "Name",
+      "description": "About",
+      "lastActive": "Last chat",
+      "jobs": "Jobs",
+      "topic": "Topic"
+    },
+    "age": {
+      "now": "now",
+      "minutes": "{{n}}m ago",
+      "hours": "{{n}}h ago",
+      "days": "{{n}}d ago",
+      "none": "—"
+    },
+    "tableFooter": "Switch with /project, delete with /project delete",
+    "pickTitle": "Pick a project to switch to",
+    "pickHint": "Create: /project new <name> · Delete: /project delete",
+    "deletePick": "Pick a project to delete:",
+    "deleteCurrentExcluded": "'{{name}}', which this chat is using, is not listed — switch to another project first to delete it.",
+    "deleteOpenElsewhereExcluded": "Projects another CLI window has open are not listed either: {{names}} — close that window or switch it to another project first to delete them.",
+    "deleteNone": "There is no project you can delete.",
+    "deleteConfirm": "Delete project '{{name}}'?\nNothing is erased: its files are moved to the archive ({{archiveDir}}). The name can be used again.",
+    "deleteConfirmNoPath": "Delete project '{{name}}'?\nNothing is erased: its files are moved to the archive. The name can be used again.",
+    "deleteYes": "Yes",
+    "deleteNo": "No",
+    "deleteCancelled": "Deletion cancelled — nothing was deleted.",
+    "deleteExpired": "This confirmation has expired — start again with /project delete."
+  },
+  "skills": {
+    "usage": "Usage: /skills [list | show <name> | approve <name>]\nDeleting, the trash, restoring and user-level promotion (--user) are done with /skills in the CLI.",
+    "ownerDmOnly": "Skill commands work only in the owner's 1:1 chat — use /skills in a DM.",
+    "listActive": "Active skills ({{count}}):",
+    "listNone": "No active skills",
+    "listShared": "  · {{name}} (shared · read-only)",
+    "listBundled": "  · {{name}} (bundled · read-only)",
+    "listPending": "Drafts awaiting approval ({{count}}) — activate with /skills approve <name>:",
+    "listPendingNewer": "Drafts awaiting approval ({{count}}) — the approval record was written by a newer sponge, so this version does not activate them:",
+    "showHeader": "--- {{kind}}: {{name}} ---",
+    "approveHint": "Approve: /skills approve {{name}}",
+    "approved": "Activated skill '{{name}}'. It is in the catalog from the next run.",
+    "approvedNow": "Approved skills now:",
+    "showKind": {
+      "draft": "Draft",
+      "active": "Active skill",
+      "shared": "Read-only (shared)",
+      "bundled": "Read-only (bundled)"
+    },
+    "listRecordNewer": "  ⚠ This project's skill approval record was written by a newer sponge, so this version does not change it — project skills are all off (the agent does not see them). The record is kept as it is; run the newer version again and everything carries on.",
+    "listOffNewerRecord": "  ⚠ {{name}} — off (newer approval record)",
+    "listNeedsApproval": "  ⚠ {{name}} — not approved, so it is off (the agent does not see it); approve it: /skills approve {{name}}"
+  },
+  "browser": {
+    "usage": "Usage: /browser login <address>  or  /browser clear  or  /browser history",
+    "ownerDmOnly": "Browser commands work only in the owner's 1:1 chat — use /browser in your DM.",
+    "ownerSessionOnly": "Browser commands work only in the owner's own CLI session or 1:1 chat.",
+    "notProjectSession": "This is not a project session, so there is no project browser.",
+    "loginOpened": "🌐 Opened a login window in the project browser — {{site}}\nThe window appears on the screen of the computer sponge runs on. Log in there yourself, then close the window.\nThe login stays in this project's browser only, and the agent needs a \"logged-in window\" approval per site to use it. To erase it: /browser clear.",
+    "refusedAddress": "This address cannot be opened: {{url}} — only http and https web addresses (not this computer or the private network).",
+    "unavailableHere": "The project browser cannot be used on this computer: {{reason}}",
+    "loginFailed": "Could not open the login window: {{detail}}",
+    "cleared": "Erased this project browser's login state — the browser was closed and its profile folder removed. Site approvals stay (/grants).",
+    "clearFailed": "Could not erase the login state: {{detail}}",
+    "historyEmpty": "This project browser has no visit history yet.",
+    "historyHeader": "🌐 Visit history of this project browser — latest {{count}}, newest first (host and path, nothing after a question mark)",
+    "visit": {
+      "window": {
+        "anonymous": "anonymous window",
+        "logged-in": "logged-in window",
+        "login": "login window (/browser login)"
+      },
+      "run": {
+        "conversation": "conversation",
+        "scheduled": "scheduled run",
+        "user": "user"
+      },
+      "opened": "✓ opened",
+      "blocked": "⛔ blocked",
+      "pressed": {
+        "asked": "👆 pressed (approved)",
+        "session": "👆 pressed (not asked — session allowed)"
+      },
+      "reason": {
+        "other-site": "site not approved",
+        "inner": "address inside this computer or network",
+        "new-tab-form": "form sent to a new tab",
+        "inner-address": "address inside this computer or network",
+        "third-party": "third-party conversation",
+        "scheduled-logged-in": "logged-in window in a scheduled run",
+        "scheduled-not-persistent": "scheduled run — no lasting approval",
+        "no-surface": "no approval window",
+        "user-denied": "denied by the user",
+        "approval-unavailable": "approval window unavailable",
+        "scheduled-page-limit": "scheduled run page limit"
+      },
+      "noAddress": "(not a web address)"
+    }
+  }
+}

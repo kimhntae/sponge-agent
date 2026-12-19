@@ -1,0 +1,6 @@
+{
+  "providerRequired": "최소 하나의 AI 프로바이더를 선택하세요.",
+  "apiKeyRequired": "API 키를 입력하세요.",
+  "modelRequired": "모델을 선택하세요.",
+  "channelTokenRequired": "{{channel}} Bot Token을 입력하세요."
+}

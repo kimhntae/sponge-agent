@@ -1,0 +1,16 @@
+{
+  "invalidName": "The skill name is not valid (lowercase letters, digits, '-' and '_' only, up to 64 characters).",
+  "notFound": "No draft or skill with that name was found.",
+  "parseFailed": "The draft's frontmatter could not be read (name and description are required).",
+  "malformedMetadata": "Activation was refused because the metadata line could not be read ({{reason}}). That line sets the skill's run requirements (requires), so activating it broken would expose the skill without the requirement check.",
+  "injection": "Activation was refused because injection signatures were detected: {{signatureIds}}",
+  "io": "A file operation failed: {{message}}",
+  "approvalRecordNewer": "This project's skill approval record was written by a newer sponge, so this version does not change it — no skill was moved or changed, and project skills are off in this version. The record is kept as it is; run the newer version again and everything carries on. Leave the record file as it is.",
+  "metadataReason": {
+    "empty": "the value is empty",
+    "invalid_json": "not valid JSON",
+    "not_an_object": "not a JSON object",
+    "schema_mismatch": "wrong keys or types under sponge (requires takes bins and env as string arrays)",
+    "foreign_gate": "gate declarations (such as requires) must be under the \"sponge\" key"
+  }
+}

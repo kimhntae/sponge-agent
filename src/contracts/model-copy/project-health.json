@@ -1,0 +1,17 @@
+{
+  "structureReverted": "{{shared:structureCap}} The last STRUCTURE.md edit went over that cap and was reverted — it did not take effect",
+  "structureMissing": "STRUCTURE.md is missing — recreate the work folder tables",
+  "lostRequiredHeadings": "{{file}} lost required headings: {{missing}}",
+  "structureOverCapAtLoad": "{{shared:structureCap}} It is over the cap now — tell the user and suggest tidying it",
+  "structureOverCapAfterWrite": "{{shared:structureCap}} It is over its cap now",
+  "unlistedFolders": "folders missing from the STRUCTURE.md table: {{folders}} — add one row for each",
+  "topLevelFiles": "files directly under the project folder: {{files}} — {{shared:filesInFolders}} Ask the user before moving them",
+  "budgetExceeded": "{{target}} {{size}} chars > budget {{budget}}",
+  "staleTodo": "todo.md untouched for {{days}} days",
+  "identityEmpty": "PROJECT.md has no purpose yet (the text under ## Identity is empty). This is required, not optional tidying: in your first answer (1) guess the purpose from the user's request, even from a weak hint, and write one line under ## Identity with a file tool, (2) open your answer with one line saying what you wrote and that they can correct it, (3) then do the requested task in the same turn without asking whether to start. Never leave Identity empty once the user has asked for something. Ask what the project is for only when the message holds no task",
+  "templateOutdated": "manifest v{{manifestVersion}} < current v{{currentVersion}}",
+  "skeletonNameHeld": "{{names}} directly under the project folder is the user's own, but a newer sponge uses that name — the sponge feature that uses it is off in this project. Tell the user: the weekly structure review proposes moving it to another name, and confirming that with /structure turns the feature on (/structure rename picks a different name)",
+  "userProfileOverCap": "the user profile (USER.md) is over its cap ({{maxLines}} lines, {{maxLineChars}} characters per line): {{droppedLines}} line(s) are not loaded — tell the user to shorten the file by hand, it cannot be fixed with tools",
+  "writeGuardLostRequiredHeadings": "{{file}} lost required headings: {{missing}}",
+  "writeGuardBudgetExceeded": "{{target}} {{size}} chars > budget {{budget}}"
+}

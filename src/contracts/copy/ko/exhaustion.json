@@ -1,0 +1,3 @@
+{
+  "allFailed": "{{count}}개 후보 전부 실패 — 마지막: {{lastModel}} ({{lastReason}}). 시도: {{trace}}"
+}

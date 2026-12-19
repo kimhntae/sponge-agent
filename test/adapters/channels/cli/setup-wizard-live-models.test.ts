@@ -1,0 +1,97 @@
+/**
+ * T-130 C-41 — the wizard asks the injected `fetchLiveModels` for the model step's candidates; without one it
+ * must still reach the model step (built-in list) rather than stall. The real WizardApp runs on a fake terminal.
+ */
+import React from "react";
+import { render } from "ink";
+import { describe, expect, it, vi } from "vitest";
+import { PassThrough } from "node:stream";
+import { WizardApp } from "../../../../src/adapters/channels/cli/setup-wizard.js";
+import { setupText } from "../../../../src/adapters/channels/cli/components/setup/setup-text.js";
+import type { SetupEnvironment } from "../../../../src/core/setup/run-mode.js";
+import { prefillFromRaw } from "../../../helpers/wizard-prefill.js";
+import { telegramSetupDescriptor } from "../../../../src/adapters/channels/telegram/setup-descriptor.js";
+import { IDLE_CLAIM_PAUSE } from "../../../helpers/setup-gateway-port.js";
+
+const noop = () => {};
+const env: SetupEnvironment = { installed: false, gatewayRunning: false, service: { available: true } };
+const ENTER = "\r";
+const SPACE = " ";
+
+function fakeTerminal() {
+  const stdout = new PassThrough() as PassThrough & { columns: number; rows: number; isTTY: boolean };
+  stdout.columns = 100;
+  stdout.rows = 40;
+  stdout.isTTY = true;
+  let last = "";
+  stdout.on("data", (chunk: Buffer) => {
+    last = chunk.toString();
+  });
+  const stdin = new PassThrough() as PassThrough & {
+    isTTY: boolean;
+    setRawMode: (on: boolean) => void;
+    ref: () => void;
+    unref: () => void;
+  };
+  stdin.isTTY = true;
+  stdin.setRawMode = noop;
+  stdin.ref = noop;
+  stdin.unref = noop;
+  return { stdout, stdin, frame: () => last, press: (keys: string) => stdin.write(keys) };
+}
+
+async function toModelStep(fetchLiveModels: unknown) {
+  const terminal = fakeTerminal();
+  const app = render(
+    React.createElement(WizardApp, {
+      onDone: noop,
+      onAbort: noop,
+      configPath: "/tmp/does-not-matter/sponge.config.json",
+      environment: env,
+      gateway: { probe: async () => env, apply: vi.fn(), ...IDLE_CLAIM_PAUSE },
+      prefill: prefillFromRaw({}, telegramSetupDescriptor),
+      channelSetup: telegramSetupDescriptor,
+      // These cases never reach the owner-claim step; a call would mean the test left its path.
+      createClaimBot: () => {
+        throw new Error("claim step not expected");
+      },
+      randomBytes: (size: number) => new Uint8Array(size),
+      defaultLanguage: "en",
+      fetchLiveModels: fetchLiveModels as never,
+    }),
+    { stdout: terminal.stdout as never, stdin: terminal.stdin as never, debug: true, exitOnCtrlC: false, patchConsole: false },
+  );
+  const en = setupText("en");
+  await vi.waitFor(() => expect(terminal.frame()).toContain("(●) English"));
+  terminal.press(ENTER);
+  await vi.waitFor(() => expect(terminal.frame()).toContain(en.welcomeHint));
+  terminal.press(ENTER);
+  await vi.waitFor(() => expect(terminal.frame()).toContain(en.provider.title));
+  // claudecode (the first row) needs no API key, so the next step is the model step.
+  terminal.press(SPACE);
+  await vi.waitFor(() => expect(terminal.frame()).toContain("[x]"));
+  terminal.press(ENTER);
+  return { ...terminal, app, en };
+}
+
+describe("WizardApp — fetchLiveModels 주입 (C-41)", () => {
+  it("C-41 주입된 fetchLiveModels 를 모델 단계에서 1회 이상 부른다", async () => {
+    const fetchLiveModels = vi.fn(async (_params: unknown) => []);
+    const wizard = await toModelStep(fetchLiveModels);
+    try {
+      await vi.waitFor(() => expect(fetchLiveModels).toHaveBeenCalled());
+      expect(fetchLiveModels.mock.calls[0]![0]).toMatchObject({ selectedProviders: new Set(["claudecode"]) });
+    } finally {
+      wizard.app.unmount();
+    }
+  });
+
+  it("C-41 주입이 없어도 위저드가 멈추지 않고 모델 단계(정적 후보)에 도달한다", async () => {
+    const wizard = await toModelStep(undefined);
+    try {
+      await vi.waitFor(() => expect(wizard.frame()).toContain(wizard.en.model.title));
+    } finally {
+      wizard.app.unmount();
+    }
+  });
+});

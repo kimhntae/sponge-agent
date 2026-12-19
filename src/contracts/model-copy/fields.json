@@ -1,0 +1,141 @@
+{
+  "bash": {
+    "command": "The shell command to run",
+    "timeout": "Timeout in ms (default 30000)"
+  },
+  "web_fetch": {
+    "url": "HTTP or HTTPS URL to fetch.",
+    "extractMode": "Extraction mode: \"markdown\" (default) or \"text\".",
+    "maxChars": "Maximum characters to return (truncates when exceeded)."
+  },
+  "web_search": {
+    "query": "Search query string.",
+    "count": "Number of results to return (1-10).",
+    "allowed_domains": "Only include results from these domains.",
+    "blocked_domains": "Exclude results from these domains.",
+    "freshness": "Filter by discovery time: pd/pw/pm/py or YYYY-MM-DDtoYYYY-MM-DD.",
+    "country": "2-letter country code for region-specific results (e.g. 'US', 'DE').",
+    "search_lang": "ISO language code for search results (e.g. 'en', 'de').",
+    "ui_lang": "ISO language code for UI elements."
+  },
+  "glob": {
+    "pattern": "Glob pattern to match against file paths, e.g. '**/*.ts' or 'src/**/index.*'.",
+    "path": "Directory to search in. Defaults to the working directory.",
+    "limit": "Maximum number of paths to return."
+  },
+  "grep": {
+    "pattern": "Regular expression to search for in file contents.",
+    "path": "Directory to search in. Defaults to the working directory.",
+    "glob": "Only search files whose relative path matches this glob.",
+    "ignore_case": "Case-insensitive search.",
+    "limit": "Maximum matching lines to return."
+  },
+  "read_file": {
+    "path": "File path to read. Relative paths resolve against the working directory.",
+    "offset": "1-based line number to start reading from.",
+    "limit": "Maximum number of lines to read."
+  },
+  "write_file": {
+    "path": "File path to write. Relative paths resolve against the working directory.",
+    "content": "Full content to write. Replaces the file entirely."
+  },
+  "edit_file": {
+    "path": "File path to edit. Relative paths resolve against the working directory.",
+    "old_string": "Exact text to replace. Must appear exactly once unless replace_all is true.",
+    "new_string": "Replacement text.",
+    "replace_all": "Replace every occurrence instead of requiring exactly one."
+  },
+  "delete_file": {
+    "path": "Path to delete. Relative paths resolve against the working directory.",
+    "recursive": "Required to delete a directory and everything under it."
+  },
+  "move_file": {
+    "from": "Path of the file to move. Relative paths resolve against the working directory.",
+    "to": "New path, including the file name. Nothing may exist there yet. Relative paths resolve against the working directory."
+  },
+  "cron_create": {
+    "when": "A cron expression (e.g. '0 9 * * *') for a recurring schedule, or an ISO 8601 datetime (e.g. '2026-09-07T09:00:00Z') for a one-shot.",
+    "prompt": "The message to deliver to yourself when the schedule fires.",
+    "name": "A short name for the job (a few words, e.g. 'Morning news briefing'). It heads every delivered result and is the job's name in {{tool:cron_list}}, so the user can tell jobs apart. If omitted, the first sentence of prompt is used, cut at a word boundary.",
+    "recurring": "Whether the job repeats. Default: inferred — true for a cron expression, false for a datetime. Set false with a cron expression to fire only at its next occurrence.",
+    "watch": "Recurring jobs only. Paths relative to the shared zone (e.g. 'daily/out' for <shared zone>/daily/out). When nothing under them was written since the last successful run, that run is skipped without you being called. Use it to subscribe to another project's shared folder."
+  },
+  "cron_update": {
+    "id": "The job id, as shown by {{tool:cron_list}}.",
+    "sameAsCreate": "Same as in {{tool:cron_create}}."
+  },
+  "cron_delete": {
+    "id": "The job id, as shown by {{tool:cron_list}}."
+  },
+  "cron_list": {
+    "id": "Optional. A job id from the list. When given, returns that one job in detail: the list fields plus its full prompt, recurring, watch, origin, and timeoutSeconds/model when set."
+  },
+  "user_profile_update": {
+    "slot": "Which line to change: name, language_tone, timezone, ok_without_asking, always_ask, or free (one of the free lines).",
+    "value": "The new content, one line, in the user's own words. For a fixed slot an empty string clears it. Not used with action=remove.",
+    "action": "slot=free only: add a line, replace a line, or remove a line.",
+    "line": "slot=free with action=replace or remove: the number of the free line, counted from 1."
+  },
+  "skill_status": {
+    "name": "Skill name exactly as listed in <available_skills>."
+  },
+  "skill_view": {
+    "name": "Skill name exactly as listed in <available_skills>."
+  },
+  "skill_write": {
+    "name": "Skill name — lowercase letters, digits, '-' and '_' only (e.g. deploy-check).",
+    "description": "One line describing WHEN to use this skill. Shown in the skill catalog.",
+    "body": "Markdown instructions — the concrete steps and caveats of the task."
+  },
+  "telegram_react": {
+    "emoji": "Reaction emoji. Must be one of the supported Telegram reactions."
+  },
+  "telegram_edit_message": {
+    "text": "New content that fully replaces what you already said in this turn."
+  },
+  "project_create": {
+    "name": "The new project's name, as the user gave it.",
+    "purpose": "Optional: one line on what the project is for, in the user's own words. Leave it out when they did not say."
+  },
+  "project_delete": {
+    "name": "The name of the project to delete, exactly as {{tool:project_list}} shows it."
+  },
+  "tool_output": {
+    "ref": "The id after \"ref\" on the cut history line, such as 2a0a6e23#3.",
+    "part": "Which side of the tool call to read: \"result\" (default) or \"input\".",
+    "offset": "Character position to start from (default 0); use the next offset a previous piece gave.",
+    "limit": "How many characters to return (default and maximum 10000)."
+  },
+  "browser_open": {
+    "url": "The http or https address to open.",
+    "window": "Which window: \"anonymous\" (default — no login, nothing kept) or \"logged-in\" (the project's browser where the user logged in by hand with /browser login). Use \"logged-in\" only for pages of the user's own account they asked for."
+  },
+  "browser_read": {
+    "maxChars": "Maximum characters of page text to return (default 12000)."
+  },
+  "browser_click": {
+    "element": "Element number from the latest page read.",
+    "leavesTrace": "Set true when this press does something that stays on the site — paying, ordering, booking, posting, sending, deleting, changing a setting. In the logged-in window that always opens an approval window; leave it out for presses that only move or show things."
+  },
+  "browser_type": {
+    "element": "Element number from the latest page read.",
+    "text": "The text to type; it replaces what the field holds.",
+    "submit": "Press Enter after typing (submits most search boxes)."
+  },
+  "browser_scroll": {
+    "direction": "\"down\" or \"up\" — one screen."
+  },
+  "browser_screenshot": {
+    "screens": "How many screens to show, going down from where the page is now (default 1). The next call goes on from there.",
+    "images": "[\"all\"] shows the page's large images small and numbered; then pass numbers (\"13\", or \"13.2\" for its part 2) to see those large.",
+    "keep": "Set true only when the user asked to keep or save the screenshot as a file: the full-size PNG then goes into the project folder and its path comes back. Leave it out to just look at the page."
+  },
+  "browser_responses": {
+    "response": "Response number from the list; when given, its body is saved to a file."
+  },
+  "send_file": {
+    "path": "Path of a file inside the project folder, relative to it or absolute. Leave it out to send the latest screenshot.",
+    "last_screenshot": "Set true to send the latest picture taken of this project's browser instead of a file.",
+    "caption": "Short text shown with the file."
+  }
+}

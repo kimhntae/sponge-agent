@@ -1,0 +1,14 @@
+{
+  "session": {
+    "channelOwnedKey": "This session key belongs to another channel's session — a CLI/WS connection cannot attach to it.",
+    "projectDeleted": "The project '{{name}}' was deleted — the message was not run. Pick another project with /project use <name> and send it again.",
+    "missedFileTerminal": "📎 {{path}} — a terminal cannot receive files, so it was not sent."
+  },
+  "context": {
+    "unavailable": "Session context is not available.",
+    "notOwnerSession": "Session context cannot be set in a shared session (owner 1:1 sessions only).",
+    "invalidKey": "A key must be 1 to {{maxKeyLength}} characters of letters, digits, hyphens and underscores.",
+    "emptyValue": "The value is empty.",
+    "budgetExceeded": "This exceeds the session context budget of {{budgetChars}} characters ({{size}} after this request). Clear it with /context clear or shorten the value."
+  }
+}

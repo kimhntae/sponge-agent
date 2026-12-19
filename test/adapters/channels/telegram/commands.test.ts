@@ -1,0 +1,120 @@
+import { describe, expect, it } from "vitest";
+import {
+  TELEGRAM_CONVERSATION_COMMANDS,
+  TELEGRAM_OWNER_COMMANDS,
+  TELEGRAM_OWNER_SERVICE_COMMANDS,
+  telegramCommandMenu,
+  telegramOwnerCommands,
+} from "../../../../src/adapters/channels/telegram/commands.js";
+import { telegramText } from "../../../../src/adapters/channels/telegram/telegram-text.js";
+import { isOwnerCommandName } from "../../../../src/adapters/channels/telegram/owner-command-handler.js";
+import { parseOwnerCommand, parseSkillsCommand } from "../../../../src/core/commands/owner-command-parse.js";
+import { ALL_CHANNEL_DESCRIPTORS, CHANNEL_DESCRIPTORS } from "../../../../src/adapters/channels/descriptors.js";
+
+describe("Telegram 소유자 명령 원본 하나 — 처리와 프롬프트가 같은 목록을 읽는다 (T-1403)", () => {
+  it("T1 어댑터 직접 처리 = stop·resume, 서비스 = project·skills·grants·bypass·structure·browser, 합친 목록은 둘의 합(중복 없음)", () => {
+    expect([...TELEGRAM_CONVERSATION_COMMANDS].sort()).toEqual(["resume", "stop"]);
+    expect([...TELEGRAM_OWNER_SERVICE_COMMANDS].sort()).toEqual(["browser", "bypass", "grants", "project", "skills", "structure"]);
+    expect([...TELEGRAM_OWNER_COMMANDS].sort()).toEqual(
+      [...TELEGRAM_CONVERSATION_COMMANDS, ...TELEGRAM_OWNER_SERVICE_COMMANDS].sort(),
+    );
+    expect(new Set(TELEGRAM_OWNER_COMMANDS).size).toBe(TELEGRAM_OWNER_COMMANDS.length);
+  });
+
+  it("T2 핸들러는 서비스 명령만 소유자 명령으로 받는다 — stop·resume 는 어댑터 몫, 목록 밖 이름은 아니다", () => {
+    for (const name of TELEGRAM_OWNER_SERVICE_COMMANDS) expect(isOwnerCommandName(name), name).toBe(true);
+    for (const name of ["stop", "resume", "model", "help", ""]) expect(isOwnerCommandName(name), name).toBe(false);
+  });
+
+  it("T4 Telegram 서술자는 같은 목록을 영어 뜻과 함께 싣고, 모든 원격 서술자의 명령마다 뜻이 있다 (T-1443)", () => {
+    const commands = CHANNEL_DESCRIPTORS.telegram.ownerCommands;
+    expect(commands.map((command) => command.name)).toEqual(TELEGRAM_OWNER_COMMANDS);
+    const en = telegramText("en").commands;
+    for (const command of commands) {
+      expect(command.description, command.name).toBe(en[command.name as keyof typeof en]);
+    }
+    for (const descriptor of ALL_CHANNEL_DESCRIPTORS) {
+      expect(descriptor.ownerCommands.length, descriptor.channelType).toBeGreaterThan(0);
+      for (const command of descriptor.ownerCommands) expect(command.description.trim(), command.name).not.toBe("");
+    }
+  });
+
+  it("T4 뜻 하나가 빠진 목록은 컴파일되지 않는다", () => {
+    const { stop: _stop, ...missingStop } = telegramText("en").commands;
+    // @ts-expect-error -- every Telegram owner command needs a meaning
+    expect(() => telegramOwnerCommands(missingStop)).not.toThrow();
+  });
+});
+
+describe("Telegram `/` 메뉴 — 같은 원본에서 파생 (T-1448)", () => {
+  it("T-1448 이름은 소유자 명령 목록 순서 그대로, 뜻은 넘긴 원본 그대로다(사본 없음)", () => {
+    const en = telegramText("en").commands;
+    const menu = telegramCommandMenu(en);
+    expect(menu.map((entry) => entry.command)).toEqual([...TELEGRAM_OWNER_COMMANDS]);
+    for (const entry of menu) expect(entry.description).toBe(en[entry.command as keyof typeof en]);
+    const changed = telegramCommandMenu({ ...en, stop: "changed meaning" });
+    expect(changed.find((entry) => entry.command === "stop")?.description).toBe("changed meaning");
+  });
+
+  it.each(["ko", "en"] as const)("T-1448 %s 원본은 Telegram 한도(이름 1~32자 a-z0-9_, 뜻 1~256자, 100개 이하)를 지킨다", (locale) => {
+    const menu = telegramCommandMenu(telegramText(locale).commands);
+    expect(menu.length).toBeLessThanOrEqual(100);
+    for (const entry of menu) {
+      expect(entry.command, entry.command).toMatch(/^[a-z0-9_]{1,32}$/);
+      expect(entry.description.length, entry.command).toBeGreaterThanOrEqual(1);
+      expect(entry.description.length, entry.command).toBeLessThanOrEqual(256);
+    }
+  });
+});
+
+describe("Telegram 명령 형식 — 실제로 받는 것만 (T-2104)", () => {
+  const commands = CHANNEL_DESCRIPTORS.telegram.ownerCommands;
+  const argsOf = (name: string) => commands.find((command) => command.name === name)?.args;
+
+  /** `[a|b <n> [c]]` → every way to type it, with sample values for the placeholders. */
+  function samples(form: string): string[] {
+    const body = form.startsWith("[") && form.endsWith("]") ? form.slice(1, -1) : form;
+    return body.split("|").flatMap((branch) => {
+      const optional = / \[([^\]]*)\]/.exec(branch);
+      return optional ? [branch.replace(optional[0], ""), branch.replace(optional[0], ` ${optional[1]}`)] : [branch];
+    }).map((text) => text
+      .replace("[n,n]", "1,2").replace("n,n", "1,2").replace(/<n>|<number>/g, "1")
+      .replace("<url>", "https://example.com").replace("<path>", "notes/a.md")
+      .replace(/<name>/g, "a").replace("[description]", "what it is for"));
+  }
+
+  it.each(TELEGRAM_OWNER_SERVICE_COMMANDS.map((name) => [name] as const))("G1 /%s 의 형식은 전부 문법이 받는다", (name) => {
+    const typed = samples(argsOf(name)!);
+    expect(typed.length).toBeGreaterThan(0);
+    for (const args of typed) {
+      expect(args).not.toMatch(/[<>[\]]/);
+      const parsed = name === "skills" ? parseSkillsCommand(args) : parseOwnerCommand(name, args);
+      expect(parsed.ok, `/${name} ${args}`).toBe(true);
+    }
+  });
+
+  it("G2 /skills 는 Telegram 이 받는 목록·조회·승인만", () => {
+    expect(argsOf("skills")).toBe("[list|show <name>|approve <name>]");
+  });
+
+  it("G3 서비스 명령에는 영어 형식이 있고 stop·resume 에는 없다", () => {
+    for (const name of TELEGRAM_OWNER_SERVICE_COMMANDS) {
+      expect(argsOf(name), name).toBeTruthy();
+      expect(argsOf(name), name).not.toMatch(/[ㄱ-힝]/);
+    }
+    for (const name of TELEGRAM_CONVERSATION_COMMANDS) {
+      expect("args" in commands.find((command) => command.name === name)!, name).toBe(false);
+    }
+    for (const sub of ["list", "use", "new", "delete"]) expect(argsOf("project")).toContain(sub);
+  });
+
+  it("G4 `/` 메뉴에는 형식이 실리지 않는다", () => {
+    for (const locale of ["ko", "en"] as const) {
+      for (const entry of telegramCommandMenu(telegramText(locale).commands)) {
+        expect(Object.keys(entry).sort()).toEqual(["command", "description"]);
+        const form = argsOf(entry.command);
+        if (form !== undefined) expect(entry.description).not.toContain(form);
+      }
+    }
+  });
+});

@@ -1,0 +1,9 @@
+Summarize the conversation so far in compact form. The summary is used as the context for continuing the conversation.
+Cover these points concisely:
+1. What we did so far
+2. What we are doing now
+3. The files and locations the conversation names
+4. What comes next
+Keep key decisions and code locations; leave out greetings and small talk.
+Take everything from the conversation itself, not from your own working directory or environment.
+Write the summary in the language the conversation is written in.

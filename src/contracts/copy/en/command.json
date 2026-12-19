@@ -1,0 +1,83 @@
+{
+  "connectFailed": "[sponge] Cannot connect to the gateway: {{wsUrl}}\nRun 'sponge chat' and the gateway starts automatically.\n(To run it separately during development, use 'pnpm gateway' in another terminal.)\nError: {{error}}\n",
+  "sessionInitFailed": "[sponge] Connected to the gateway, but could not open a conversation: {{error}}\n",
+  "contextBreakdown": {
+    "failed": "Context inspection failed: {{message}}",
+    "empty": "The context is empty.",
+    "title": "Context breakdown (estimated)",
+    "total": "Total",
+    "window": "  Context window: {{percent}}% of {{windowTokens}} tokens used",
+    "counts": "  {{tools}} tools · {{messages}} messages",
+    "estimateNote": "  ※ Tokens are estimated from character counts (the same basis compaction uses)."
+  },
+  "usage": {
+    "failed": "Usage lookup failed: {{message}}",
+    "closeHint": "Press esc or q to close",
+    "scrollHint": "↑↓ scroll · Press esc or q to close ({{position}}/{{total}})",
+    "emptyHint": "Usage per model accumulates here as you chat.",
+    "headers": {
+      "model": "Model",
+      "total": "Tokens",
+      "detail": "Breakdown"
+    },
+    "systemJobs": {
+      "title": "System jobs",
+      "headers": {
+        "model": "Period",
+        "total": "Tokens",
+        "detail": "Runs · LLM calls"
+      },
+      "period": "Last {{days}} days",
+      "detail": "{{runs}} runs · {{llmCalls}} LLM calls",
+      "failed": "System job usage lookup failed: {{message}}"
+    }
+  },
+  "structure": {
+    "usage": "Usage: /structure (show the proposal) · /structure apply [n,n] · /structure reject · /structure undo · /structure rename <n> <new path>",
+    "failed": "Structure command failed: {{message}}"
+  },
+  "context": {
+    "usage": "Usage: /context [<key> <value> | clear]",
+    "cleared": "Cleared the session context.",
+    "none": "No session context is set.",
+    "listHeader": "Session context ({{count}} — valid for this session only):",
+    "valueRequired": "A value is required.",
+    "setFailed": "Failed to set session context: {{message}}",
+    "set": "Session context set: {{key}} — it applies from the next reply.",
+    "failed": "Session context failed: {{message}}"
+  },
+  "skills": {
+    "usage": "Usage: /skills [list | show <name> | approve <name> [--user] | new <name> | delete <name> | trash | restore <entry>]",
+    "usageNew": "Usage: /skills new <skill-name>",
+    "listActive": "Active skills ({{count}}):",
+    "listNone": "No active skills",
+    "listShared": "  · {{name}} (shared · read-only)",
+    "listBundled": "  · {{name}} (bundled · read-only)",
+    "listPending": "Drafts awaiting approval ({{count}}) — activate with /skills approve <name>:",
+    "listPendingNewer": "Drafts awaiting approval ({{count}}) — the approval record was written by a newer sponge, so this version does not activate them:",
+    "showHeaderDraft": "--- Draft: {{name}} ---",
+    "showHeaderActive": "--- Active skill: {{name}} ---",
+    "showHeaderShared": "--- Read-only (shared): {{name}} ---",
+    "showHeaderBundled": "--- Read-only (bundled): {{name}} ---",
+    "approveHint": "Approve: /skills approve {{name}}",
+    "draftRequested": "Asked for a draft of skill '{{name}}'. When it is done, activate it with /skills approve {{name}}.",
+    "trashHeader": "Trash ({{count}}) — restore with /skills restore <entry>:",
+    "trashEmpty": "The trash is empty.",
+    "activated": "Activated skill '{{name}}'. It is in the catalog from the next run.",
+    "approvedNow": "Approved skills now:",
+    "promotedToUser": " Promoted it to the user level so other projects can use it too.",
+    "promotionFailed": " (promotion to the user level failed: {{error}})",
+    "unknownError": "unknown error",
+    "deleted": "Deleted skill '{{name}}' (kept in .trash — it can be restored).",
+    "restored": "Restored skill '{{name}}'.",
+    "failed": "Skill command failed: {{message}}",
+    "draftAskTitle": "Approve the new skill draft '{{name}}'? Once approved, the model reads these instructions from the next run.",
+    "draftAskYes": "Yes — approve",
+    "draftAskNo": "No — keep it as a draft",
+    "draftKept": "Kept '{{name}}' as a draft. Approve it later: /skills approve {{name}}",
+    "draftSessionChanged": "The conversation changed, so draft '{{name}}' was not approved. In that conversation: /skills approve {{name}}",
+    "listRecordNewer": "  ⚠ This project's skill approval record was written by a newer sponge, so this version does not change it — project skills are all off (the agent does not see them). The record is kept as it is; run the newer version again and everything carries on.",
+    "listOffNewerRecord": "  ⚠ {{name}} — off (newer approval record)",
+    "listNeedsApproval": "  ⚠ {{name}} — not approved, so it is off (the agent does not see it); approve it: /skills approve {{name}}"
+  }
+}

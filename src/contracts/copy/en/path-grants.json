@@ -1,0 +1,24 @@
+{
+  "none": "No approvals are granted for this project or session.",
+  "header": "Approvals (revoke: /grants revoke <number>)",
+  "scope": {
+    "persistent": "always",
+    "session": "session"
+  },
+  "mode": {
+    "read": "read",
+    "write": "write"
+  },
+  "site": "site",
+  "press": "presses",
+  "web": "web address",
+  "domain": "whole domain",
+  "window": {
+    "anonymous": "anonymous window",
+    "logged-in": "logged-in window"
+  },
+  "notApplied": {
+    "stale": "not applied — the real path changed after approval (link swapped). Revoke and approve again",
+    "sealed": "not applied — it lies in a sealed or protected area that no approval opens"
+  }
+}

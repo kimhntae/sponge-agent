@@ -1,0 +1,24 @@
+{
+  "none": "이 프로젝트·세션에 부여된 승인이 없습니다.",
+  "header": "승인 목록 (해제: /grants revoke <번호>)",
+  "scope": {
+    "persistent": "영구",
+    "session": "세션"
+  },
+  "mode": {
+    "read": "읽기",
+    "write": "쓰기"
+  },
+  "site": "사이트",
+  "press": "누르기",
+  "web": "웹 주소",
+  "domain": "도메인 전체",
+  "window": {
+    "anonymous": "익명 창",
+    "logged-in": "로그인한 창"
+  },
+  "notApplied": {
+    "stale": "적용 안 됨 — 승인 뒤 실제 경로가 바뀌었습니다(링크 교체). 철회하고 다시 승인하세요",
+    "sealed": "적용 안 됨 — 봉인·보호 구역에 걸려 승인으로 열 수 없습니다"
+  }
+}

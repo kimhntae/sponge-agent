@@ -1,0 +1,145 @@
+/**
+ * T-130 C-38 — `sponge --help` 의 provider env 줄을 기술자로 채운 결과가 리팩토링 전 렌더(기준값 `copy.help`)와
+ * 열 정렬 공백까지 글자 그대로 같다.
+ */
+import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { spongeText } from "../../../src/entrypoints/sponge/sponge-text.js";
+import { HANGUL } from "../../helpers/copy-leaves.js";
+
+const baseline = JSON.parse(
+  fs.readFileSync(path.resolve(import.meta.dirname, "../../fixtures/provider-layer-baseline.json"), "utf8"),
+) as { copy: Record<"ko" | "en", { needsTty: string; help: string }> };
+
+/**
+ * T-137 added five keyed providers after Google. Their help lines are the Google line with the env name and
+ * label swapped, so the baseline stays the reference for everything else, letter for letter.
+ */
+const T137_PROVIDERS = [
+  ["OPENROUTER_API_KEY", "OpenRouter"],
+  ["DEEPSEEK_API_KEY", "DeepSeek"],
+  ["GROQ_API_KEY", "Groq"],
+  ["TOGETHER_API_KEY", "Together AI"],
+  ["FIREWORKS_API_KEY", "Fireworks AI"],
+  // T-149 appended the two anthropic-messages vendors after them.
+  ["MINIMAX_API_KEY", "MiniMax"],
+  ["KIMI_API_KEY", "Kimi Coding"],
+] as const;
+function withT137Lines(help: string): string {
+  const lines = help.split("\n");
+  const at = lines.findIndex((l) => l.startsWith("  GOOGLE_API_KEY "));
+  expect(at).toBeGreaterThan(0);
+  const google = lines[at]!;
+  const added = T137_PROVIDERS.map(([env, label]) =>
+    google.replace("GOOGLE_API_KEY".padEnd(17), env.padEnd(17)).replace("Google ", `${label} `),
+  );
+  return [...lines.slice(0, at + 1), ...added, ...lines.slice(at + 1)].join("\n");
+}
+
+/**
+ * T-331 rewrote the `project new` line (it never ran an interview). The baseline keeps the pre-T-130 render,
+ * so the old line is swapped here — exactly once — and everything else still compares letter for letter.
+ */
+const T331_PROJECT_NEW = {
+  ko: {
+    old: "  project new <name> 인터뷰 위저드로 새 프로젝트를 만듭니다",
+    new: ["  project new <name> [설명…]", `${" ".repeat(20)}새 프로젝트를 바로 만듭니다 — 묻지 않으며, 이름 뒤 글은 설명이 됩니다`],
+  },
+  en: {
+    old: "  project new <name> Create a project with the interview wizard",
+    new: [
+      "  project new <name> [description…]",
+      `${" ".repeat(20)}Create a project at once — no questions; text after the name becomes its description`,
+    ],
+  },
+} as const;
+function withProjectNew(help: string, locale: "ko" | "en"): string {
+  const { old, new: replacement } = T331_PROJECT_NEW[locale];
+  const lines = help.split("\n");
+  // S-03: the baseline holds the old line exactly once — a changed baseline fails here, not silently.
+  expect(lines.filter((l) => l === old)).toHaveLength(1);
+  const at = lines.indexOf(old);
+  expect(at).toBeGreaterThan(0);
+  return [...lines.slice(0, at), ...replacement, ...lines.slice(at + 1)].join("\n");
+}
+
+/**
+ * T-1201 added the `doctor` line right after the `security audit` flags line. The baseline predates it, so the
+ * line is inserted here — after the flags line, which the baseline holds exactly once.
+ */
+const T1201_DOCTOR = {
+  ko: {
+    after: "                    플래그: --json, --fix",
+    line: "  doctor            옛 버전에서 없어진 도구 이름이 예약 지시문·스킬·memory.md 에 남았는지 찾아 고칠 방법을 알려 줍니다 (읽기만)",
+  },
+  en: {
+    after: "                    Flags: --json, --fix",
+    line: "  doctor            Find tool names removed by an upgrade that remain in scheduled instructions, skills or memory.md, and say how to fix them (read-only)",
+  },
+} as const;
+function withDoctor(help: string, locale: "ko" | "en"): string {
+  const { after, line } = T1201_DOCTOR[locale];
+  const lines = help.split("\n");
+  expect(lines.filter((l) => l === after)).toHaveLength(1);
+  const at = lines.indexOf(after);
+  return [...lines.slice(0, at + 1), line, ...lines.slice(at + 1)].join("\n");
+}
+
+/** The path the baseline render printed — passing it keeps the letter-for-letter comparison (T-368). */
+const BASELINE_CONFIG_FILE = "~/.sponge/config/sponge.config.json";
+
+describe("T-130 sponge 도움말 렌더", () => {
+  it("C-38 help 렌더 결과 = 기준값 copy (ko·en) + T-137 provider 5줄 + T-149 2줄 + T-331 project new 두 줄 + T-1201 doctor 한 줄", () => {
+    expect(spongeText("ko").help(BASELINE_CONFIG_FILE)).toBe(
+      withDoctor(withProjectNew(withT137Lines(baseline.copy.ko.help), "ko"), "ko"),
+    );
+    expect(spongeText("en").help(BASELINE_CONFIG_FILE)).toBe(
+      withDoctor(withProjectNew(withT137Lines(baseline.copy.en.help), "en"), "en"),
+    );
+  });
+
+  it("T-1201 C14 도움말에 doctor 명령 줄이 있다 (ko·en)", () => {
+    for (const locale of ["ko", "en"] as const) {
+      expect(spongeText(locale).help(BASELINE_CONFIG_FILE).split("\n").some((l) => l.startsWith("  doctor "))).toBe(true);
+    }
+  });
+
+  it("T-331 S-02 project new 는 인터뷰라 하지 않고, 설명 줄이 다른 명령의 설명 열(20칸)에 선다", () => {
+    for (const locale of ["ko", "en"] as const) {
+      const lines = spongeText(locale).help(BASELINE_CONFIG_FILE).split("\n");
+      expect(lines.join("\n")).not.toMatch(/인터뷰|interview/i);
+      const at = lines.findIndex((l) => l.startsWith("  project new "));
+      expect(lines[at + 1]).toMatch(/^ {20}\S/);
+    }
+    expect(HANGUL.test(spongeText("en").help(BASELINE_CONFIG_FILE))).toBe(false);
+  });
+});
+
+describe("T-368 sponge 도움말의 Config: 줄은 넘긴 설정 파일 경로를 보인다", () => {
+  it("U1 넘긴 경로가 정확히 한 번 들어가고 자리표시·고정 경로가 남지 않는다 (ko·en)", () => {
+    const file = "/tmp/x y/config/sponge.config.json";
+    for (const locale of ["ko", "en"] as const) {
+      const help = spongeText(locale).help(file);
+      expect(help.split(file)).toHaveLength(2);
+      expect(help).not.toContain("{{");
+      expect(help).not.toContain("~/.sponge");
+    }
+  });
+
+  it("U2 경로가 든 줄 말고는 기준값 경로로 그린 도움말과 같다 (provider 줄 유지)", () => {
+    const file = "/tmp/x y/config/sponge.config.json";
+    for (const locale of ["ko", "en"] as const) {
+      const moved = spongeText(locale).help(file).split("\n");
+      const base = spongeText(locale).help(BASELINE_CONFIG_FILE).split("\n");
+      expect(moved).toHaveLength(base.length);
+      expect(moved.filter((l) => !l.includes(file))).toEqual(base.filter((l) => !l.includes(BASELINE_CONFIG_FILE)));
+    }
+  });
+
+  it("U3 $ 가 든 경로도 글자 그대로 들어간다", () => {
+    const file = "/tmp/a$&b/config/sponge.config.json";
+    expect(spongeText("ko").help(file)).toContain(file);
+    expect(spongeText("en").help(file)).toContain(file);
+  });
+});

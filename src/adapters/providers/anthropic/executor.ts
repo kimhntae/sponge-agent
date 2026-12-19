@@ -1,0 +1,193 @@
+import Anthropic from "@anthropic-ai/sdk";
+import type { AttemptExecutor, AttemptInput, AttemptOutput } from "../../../contracts/execution.js";
+import { parseToolCallInput } from "../../../contracts/execution.js";
+import { collectStream } from "./streaming.js";
+import { endOfTurn } from "./stop-reason.js";
+import { buildDeps, requestSignal, resolveTools, type ApiExecutorOptions } from "../_common/api-executor.js";
+import { buildAttemptOnChunk } from "../_common/chunk-wrapper.js";
+import { runToolLoop, type ToolLoopTurn } from "../_common/run-loop.js";
+import { listToolsForModel } from "../_common/tool-executor.js";
+import { throwIfContextOverflow, ANTHROPIC_OVERFLOW_PATTERNS } from "../_common/overflow-utils.js";
+import { buildCachedSystem, applyToolCacheControl, applyConversationCacheControl } from "./cache.js";
+import { turnWithProjectContext } from "../_common/project-context-turn.js";
+
+export type AnthropicExecutorOptions = ApiExecutorOptions & {
+  /**
+   * The provider this executor speaks for — the label on usage, chunks and failures. One wire family serves
+   * several providers (`contracts/providers/descriptor.ts` `api`), so the label comes from the descriptor.
+   * Defaults to `"anthropic"`.
+   */
+  providerId?: string;
+  /** Endpoint for a provider on this wire other than the SDK's default. Unset keeps the SDK default. */
+  baseUrl?: string;
+};
+
+type MessageParam = Anthropic.Messages.MessageParam;
+
+/** Output token cap per model call. An answer that reaches it is reported as cut off (`run-loop.ts`). */
+const OUTPUT_TOKEN_LIMIT = 8192;
+
+export class AnthropicAttemptExecutor {
+  private readonly client: Anthropic;
+  private readonly providerId: string;
+
+  constructor(private readonly options: AnthropicExecutorOptions) {
+    this.client = new Anthropic({ apiKey: options.apiKey, ...(options.baseUrl ? { baseURL: options.baseUrl } : {}) });
+    this.providerId = options.providerId ?? "anthropic";
+  }
+
+  readonly execute: AttemptExecutor = async (input: AttemptInput): Promise<AttemptOutput> => {
+    const { abortSignal } = input;
+    const { logger, usageAggregator } = this.options;
+    const onChunk = buildAttemptOnChunk(input, {
+      provider: this.providerId,
+      granularity: "token",
+      model: input.model || this.options.model,
+      credentialMonitor: this.options.credentialMonitor,
+      logger,
+      usageAggregator,
+    });
+
+    // The history ends before this turn (`AttemptInput.history`), so the turn is appended exactly once. The variable
+    // context rides on this turn only, so the system prompt and the history keep the cached prefix.
+    const messages: MessageParam[] = [
+      ...input.history.map((e): MessageParam => ({ role: e.role, content: e.content })),
+      { role: "user", content: turnWithProjectContext(input.turn, input.systemContext?.variable) },
+    ];
+
+    // Fetch available tools (per-run override takes precedence)
+    const registry = resolveTools(input, this.options);
+    const toolDefs = await listToolsForModel(registry);
+    const anthropicTools: Anthropic.Messages.Tool[] = toolDefs.map((t) => ({
+      name: t.name,
+      description: t.description,
+      input_schema: t.inputSchema as Anthropic.Messages.Tool["input_schema"],
+    }));
+
+    const model = input.model || this.options.model;
+    // The system context uses only the per-run assembled result (static prompt retired, Goal 1).
+    const systemContext = input.systemContext;
+    const deps = buildDeps(this.options, model);
+    const system = buildCachedSystem(systemContext?.stable);
+    // Snapshot: the tool loop grows `messages` after this call.
+    input.onPromptSent?.({
+      kind: "messages",
+      system: (system ?? []).map((block) => block.text),
+      messages: messages.map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) })),
+    });
+
+    // Where the last tool results start in `messages`, so a step refused for its pictures can be taken back (T-1870).
+    let submittedFrom = messages.length;
+
+    return runToolLoop({
+      input,
+      deps,
+      model,
+      providerName: this.providerId,
+      usageAggregator,
+      logger,
+      warnOnMissingUsage: true,
+      pictureRefusals: this.options.pictureRefusals,
+      onChunk,
+
+      callModel: async (_turn, wrapUp, onText) => {
+        let stream: AsyncIterable<Anthropic.Messages.RawMessageStreamEvent>;
+        try {
+          stream = this.client.messages.stream({
+            model,
+            max_tokens: OUTPUT_TOKEN_LIMIT,
+            // Prompt caching: breakpoints on the stable prefix (tools + system), the end of the history (read by
+            // the next run) and the tool loop's last result. See ./cache.ts for the budget rationale.
+            system,
+            // The wrap-up request goes after the breakpoints are placed, so the last tool result keeps its marker.
+            messages: [
+              ...applyConversationCacheControl(messages, input.history.length),
+              ...(wrapUp !== undefined ? [{ role: "user" as const, content: wrapUp }] : []),
+            ],
+            tools: anthropicTools.length > 0 ? applyToolCacheControl(anthropicTools) : undefined,
+            // The tool list stays: measured, `none` still reads the whole cached prefix and a dropped list reads none.
+            ...(wrapUp !== undefined && anthropicTools.length > 0 ? { tool_choice: { type: "none" as const } } : {}),
+          }, requestSignal(input));
+        } catch (error) {
+          throwIfContextOverflow(error, ANTHROPIC_OVERFLOW_PATTERNS);
+          throw error;
+        }
+
+        let result;
+        try {
+          result = await collectStream(stream, onText, abortSignal, input.onThinkingBlock);
+        } catch (error) {
+          throwIfContextOverflow(error, ANTHROPIC_OVERFLOW_PATTERNS);
+          throw error;
+        }
+
+        // Build assistant content for the message history. The response's own reasoning blocks go first, as
+        // received: a reasoning model on a compatible server rejects or degrades the next turn without them.
+        const assistantContent: Anthropic.Messages.ContentBlockParam[] = [...result.reasoningBlocks];
+        if (result.text) {
+          assistantContent.push({ type: "text", text: result.text });
+        }
+        for (const tb of result.toolUseBlocks) {
+          // The wire needs an object here. Whether the call runs is the loop's decision (`run-loop.ts`), which
+          // refuses arguments that are not an object; the history only keeps the request well-formed.
+          const parsed = parseToolCallInput(tb.input);
+          assistantContent.push({
+            type: "tool_use",
+            id: tb.id,
+            name: tb.name,
+            input: parsed.ok ? parsed.input : {},
+          });
+        }
+        if (assistantContent.length > 0) {
+          messages.push({ role: "assistant", content: assistantContent });
+        }
+
+        const calls = result.toolUseBlocks.map((tb) => ({
+          id: tb.id,
+          name: tb.name,
+          input: tb.input,
+          ...(tb.inputError !== undefined ? { argsError: tb.inputError } : {}),
+        }));
+        const turn: ToolLoopTurn = {
+          text: result.text ?? "",
+          usage: result.usage,
+          end: endOfTurn(result.stopReason, calls),
+          wire: result.stopReason,
+        };
+        return turn;
+      },
+
+      submitToolResults: (executed, trailingText) => {
+        // A result with pictures becomes blocks: its text, then each picture after its notice (T-1481). Without pictures
+        // the content stays the plain string, so those requests are unchanged.
+        const toolResults: Anthropic.Messages.ToolResultBlockParam[] = executed.map(({ call, content, pictures }) => ({
+          type: "tool_result",
+          tool_use_id: call.id,
+          content:
+            pictures.length === 0
+              ? content
+              : [
+                  { type: "text", text: content },
+                  ...pictures.flatMap((picture): Array<Anthropic.Messages.TextBlockParam | Anthropic.Messages.ImageBlockParam> => [
+                    { type: "text", text: picture.notice },
+                    { type: "image", source: { type: "base64", media_type: picture.mimeType, data: picture.data } },
+                  ]),
+                ],
+        }));
+        submittedFrom = messages.length;
+        // The wire takes text in the same user message only after every tool_result. A server given by `baseUrl`
+        // gets none (T-2051): it may split that message into the other wire's roles on its side and refuse text
+        // after a tool result — unverified, and a refusal would fail every conversation that uses a tool.
+        const line = this.options.baseUrl ? undefined : trailingText;
+        messages.push({
+          role: "user",
+          content: line === undefined ? toolResults : [...toolResults, { type: "text", text: line }],
+        });
+      },
+
+      withdrawToolResults: () => {
+        messages.length = submittedFrom;
+      },
+    });
+  };
+}

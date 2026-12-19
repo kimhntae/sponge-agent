@@ -1,0 +1,5 @@
+{
+  "once": "once at {{when}}",
+  "recurring": "repeats on \"{{expr}}\" · next run {{when}}",
+  "noNextRun": "repeats on \"{{expr}}\" · next run unknown"
+}

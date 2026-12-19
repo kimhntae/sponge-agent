@@ -1,0 +1,202 @@
+{
+  "help": "Usage: sponge <command>\n\nCommands:\n  chat              Gateway를 자동으로 시작하고 CLI REPL에 연결합니다\n  setup             설치 위자드를 실행합니다 (API 키 · 모델 · 채널 · Gateway 실행 방식)\n  security audit    보안 감사를 실행합니다 (fs·gateway·config·hook 검사)\n                    플래그: --json, --fix\n  doctor            옛 버전에서 없어진 도구 이름이 예약 지시문·스킬·memory.md 에 남았는지 찾아 고칠 방법을 알려 줍니다 (읽기만)\n  project new <name> [설명…]\n                    새 프로젝트를 바로 만듭니다 — 묻지 않으며, 이름 뒤 글은 설명이 됩니다\n  gateway <status|start|stop|restart>\n                    Gateway 상태(실행 방식 · 남아 있는 사유)를 보거나 시작·종료·재시작합니다\n  gateway <install|uninstall>\n                    Gateway를 OS 서비스로 등록·제거합니다 — 상시 모드 (launchd · systemd --user)\n\nEnvironment:\n  PORT               Gateway 포트 (기본값: 3000)\n{{providerEnvLines}}\nConfig:\n  {{configFile}}  위자드 저장 설정 파일\n",
+  "providerEnvLine": "{{name}} API 키 (설정 파일에 없을 때)",
+  "entry": {
+    "unknownCommand": "[sponge] 알 수 없는 명령: {{command}}\n\n",
+    "setupNeeded": "[sponge] 설정이 필요합니다. 설치 위자드를 시작합니다...\n\n",
+    "firstProject": "\n🧽 첫 프로젝트를 만들어요.\n  [1] 가볍게 — 바로 시작 (일상 프로젝트 자동 생성)\n  [2] 제대로 — 이름을 정해 만들고, 대화하며 설정 채우기\n",
+    "firstProjectChoice": "선택 (기본 1): ",
+    "firstProjectInvalid": "[sponge] 1 또는 2 를 입력하세요 (Enter 는 1).\n",
+    "firstProjectName": "프로젝트 이름 (소문자·숫자, 사이에 _ 하나): ",
+    "firstProjectBadName": "[sponge] 잘못된 이름 — 가볍게 시작합니다.\n",
+    "firstProjectUnreadable": "[sponge] ⚠ 프로젝트 목록을 읽을 수 없어 첫 프로젝트 질문을 건너뜁니다. 파일은 그대로 두었습니다 — 고쳐 주세요. 자세한 내용은 `sponge doctor`: {{path}}\n",
+    "projectCreated": "[sponge] 프로젝트 '{{id}}' 생성 완료.\n"
+  },
+  "chat": {
+    "starting": "[sponge] Gateway 시작 중...\n"
+  },
+  "project": {
+    "usage": "Usage: sponge project new <이름> [설명]\n",
+    "badName": "[sponge] 잘못된 프로젝트 이름: {{name}} (소문자·숫자, 사이에 _ 하나)\n",
+    "viaGateway": "gateway RPC",
+    "created": "[sponge] '{{id}}' 프로젝트를 만들었어요 ({{route}}). `sponge chat`에서 /project use {{id}} 명령으로 들어가면 이어서 함께 채워요.\n",
+    "rpcTimeout": "gateway RPC 타임아웃: {{method}}"
+  },
+  "setup": {
+    "cancelled": "[sponge] 설정이 취소되었습니다.\n",
+    "failed": "[sponge] 설정 오류: {{message}}\n",
+    "noResponse": "Gateway가 {{seconds}}초 안에 응답하지 않았습니다",
+    "stuck": "실행 중인 Gateway(pid {{pid}})가 종료되지 않았습니다",
+    "resumeFailed": "[sponge] ⚠ owner 확인 뒤 Gateway 를 다시 켜지 못했습니다: {{message}}\n  다시 켜려면: sponge gateway start\n",
+    "unsupported": "이 플랫폼은 서비스 등록을 지원하지 않습니다"
+  },
+  "gateway": {
+    "usage": "Usage: sponge gateway <status|start|stop|restart|install|uninstall>\n  status      실행 방식·실행 여부·남아 있는 사유·로그 경로를 보여줍니다\n  start       Gateway를 시작합니다 (등록된 서비스가 있으면 서비스로)\n  stop        실행 중인 Gateway를 종료합니다\n  restart     종료를 확인한 뒤 다시 시작합니다\n  install     Gateway를 OS 서비스로 등록하고 시작합니다 — 상시 모드 (macOS launchd · Linux systemd --user)\n  uninstall   등록한 서비스를 중지하고 제거합니다 — 세션 모드로 돌아갑니다\n              다른 데이터 폴더의 서비스가 등록돼 있으면 install·uninstall 은 알리고 멈춥니다 — 그래도 바꾸려면 --force\n",
+    "unknownSubcommand": "[sponge] 알 수 없는 gateway 서브커맨드: {{sub}}\n",
+    "unsupportedPlatform": "[sponge] 지원하지 않는 플랫폼입니다 (macOS · Linux만 지원).\n",
+    "runMode": {
+      "service": "상시 모드",
+      "session": "세션 모드"
+    },
+    "reason": {
+      "service": "상시 모드 (OS 서비스)",
+      "telegram": "Telegram 채널",
+      "cron": {
+        "other": "예약 {{jobs}}건"
+      },
+      "run": {
+        "other": "실행 중인 작업 {{runs}}건"
+      },
+      "maintenance": {
+        "other": "시스템 작업 진행 중 {{jobs}}건"
+      }
+    },
+    "chatStart": {
+      "connected": "[sponge] Gateway 연결됨 ({{mode}})\n",
+      "serviceStarted": "[sponge] Gateway 서비스를 시작했습니다 ({{mode}})\n",
+      "sessionStarted": "[sponge] Gateway 시작함 ({{mode}})\n"
+    },
+    "chatExit": {
+      "stopped": "[sponge] Gateway가 종료되었습니다.\n",
+      "noReason": "[sponge] Gateway에 남은 상주 사유가 없습니다 — 붙어 있는 CLI가 없으면 곧 종료됩니다.\n",
+      "staying": "[sponge] Gateway가 백그라운드에 남아 있습니다 (pid {{pid}}) — 사유: {{reasons}} · 끄려면: sponge gateway stop\n"
+    },
+    "status": {
+      "notRunning": "[sponge] Gateway: 실행 중 아님 · {{mode}}",
+      "running": "[sponge] Gateway: 실행 중 (pid {{pid}}) · {{mode}}",
+      "unobservable": "[sponge] Gateway: 확인할 수 없음 — {{path}} 를 읽을 수 없습니다 ({{code}})",
+      "unobservableHint": "  sponge 대화의 셸 안에서 실행했다면 데이터 폴더가 봉인되고 Gateway 포트도 막혀 있어 여기서는 확인할 수 없습니다 — 그 대화가 오가고 있다면 Gateway 는 떠 있습니다",
+      "foreignOnPort": "  ⚠ 포트 {{port}}에서 다른 Gateway(pid {{pid}})가 응답하고 있습니다 — 이 데이터 디렉토리의 Gateway가 아닙니다",
+      "portTaken": "  ⚠ {{port}} 포트를 Gateway가 아닌 다른 프로그램이 쓰고 있습니다",
+      "reasonsUnavailable": "  상주 사유: 조회 실패 (Gateway가 응답하지 않습니다)",
+      "responderIsForeign": "  ⚠ 포트 {{port}}에서 응답하는 것은 다른 Gateway(pid {{pid}})입니다 — 이 데이터 디렉토리의 Gateway가 아닙니다",
+      "reasons": "  상주 사유: {{reasons}}",
+      "reasonsNone": "  상주 사유: 없음 — 마지막 CLI 연결이 끊기면 종료됩니다",
+      "systemJob": "  시스템 작업 {{job}}: {{scope}} · 마지막 성공 {{last}} · 다음 {{next}}{{running}}{{failing}}",
+      "systemJobProjects": {
+        "other": "프로젝트 {{count}}개"
+      },
+      "systemJobGlobal": "전역",
+      "systemJobNever": "없음",
+      "systemJobNow": "지금",
+      "systemJobRunning": " · 실행 중",
+      "systemJobFailing": " · 연속 실패 중: {{list}}",
+      "systemJobFailingEntry": "{{project}}({{failures}}회)",
+      "logWriteErrors": "  ⚠ 로그 파일 쓰기 실패 {{count}}회 — 디스크 공간과 권한을 확인하세요: {{path}}",
+      "projectRegistryUnreadable": "  ⚠ 프로젝트 목록을 읽을 수 없어 기억 정리(증류)·보존 정리·놓친 알림 보관이 모든 프로젝트에서 멈춰 있습니다. 파일은 그대로 두었습니다 — 고쳐 주세요. 자세한 내용은 `sponge doctor`: {{path}}",
+      "transcriptWriteErrors": "  ⚠ 대화 기록 쓰기 실패 {{count}}회 — 그 대화 내용은 디스크에 남지 않았습니다. 디스크 공간과 권한을 확인하세요. 어느 파일인지는 로그에: {{path}}",
+      "sessionStoreWriteErrors": "  ⚠ 세션 파일 쓰기 실패 {{count}}회 — 대화 목록·좌석 변경이 디스크에 남지 않아 재시작하면 사라집니다. 디스크 공간과 권한을 확인하세요. 어느 파일인지는 로그에: {{path}}",
+      "profileStoreWriteErrors": "  ⚠ 모델 프로필 상태 쓰기 실패 {{count}}회 — 모델 오류 횟수·쿨다운이 디스크에 남지 않아 재시작하면 사라집니다. 디스크 공간과 권한을 확인하세요. 어느 파일인지는 로그에: {{path}}",
+      "pollingFailed": "  ⚠ {{channel}} 폴링이 멈췄습니다 — 메시지를 받지 못합니다. 로그를 확인하세요: {{path}}",
+      "pollingRestarting": "  ⚠ {{channel}} 폴링을 다시 연결하는 중입니다 — 그동안 메시지를 받지 못할 수 있습니다. 로그를 확인하세요: {{path}}",
+      "notServiceStarted": "  ⚠ 이 Gateway는 서비스로 뜬 것이 아니거나 서비스 정의가 이전 형식입니다 — `sponge gateway install`로 갱신하세요",
+      "definitionStale": "  ⚠ 설치된 서비스 정의가 지금 버전이 쓰는 정의와 다릅니다 — `sponge gateway install` 을 다시 실행해 갱신하세요: {{path}}",
+      "foreignService": "  ⚠ 다른 데이터 폴더({{dataDir}})의 서비스가 등록돼 있어 이 폴더는 상시 모드가 아닙니다 — 이 폴더로 바꾸려면 `sponge gateway install --force` (정의: {{definitionPath}})",
+      "definition": "  서비스 정의: {{path}}",
+      "bootLog": "  부트 로그: {{path}}",
+      "log": "  로그: {{path}}",
+      "howToStop": "  끄려면: sponge gateway stop",
+      "howToStart": "  시작: sponge chat 또는 sponge gateway start"
+    },
+    "failure": {
+      "foreign": "[sponge] 포트 {{port}}에서 다른 Gateway(pid {{pid}})가 응답하고 있습니다 — 이 데이터 디렉토리의 Gateway가 아닙니다.",
+      "foreignHint": "  그 Gateway를 끄거나(kill {{pid}}) 다른 포트를 쓰세요(PORT=<번호>).",
+      "portTaken": "[sponge] {{port}} 포트를 Gateway가 아닌 다른 프로그램이 쓰고 있습니다.\n  그 프로그램을 종료하거나 다른 포트를 쓰세요(PORT=<번호>). 확인: lsof -i :{{port}}\n",
+      "serviceStart": "[sponge] 서비스 시작 실패: {{error}}\n",
+      "notInstalled": "[sponge] 서비스 시작 실패: 등록된 서비스가 없습니다.\n",
+      "spawnError": "[sponge] Gateway를 띄우지 못했습니다: {{error}}\n",
+      "unresponsive": "[sponge] Gateway(pid {{pid}})가 떠 있지만 응답하지 않습니다 — `sponge gateway restart`로 다시 시작하세요.\n  로그: {{logPath}}\n",
+      "startFailed": "[sponge] Gateway 시작에 실패했습니다. 로그를 확인하세요: {{logPath}}",
+      "bootLog": "  부트 로그: {{path}}",
+      "bootLogUnavailable": "  부트 로그를 남기지 못했습니다: {{reason}}",
+      "sealedStart": "[sponge] 이 셸에서는 Gateway 를 시작할 수 없습니다 — 데이터 폴더에 쓰기가 거부됐습니다 ({{reason}}).\n  sponge 대화의 셸 안에서는 데이터 폴더가 봉인돼 Gateway 를 띄울 수 없습니다. 대화 밖의 터미널에서 실행하세요.",
+      "slowStart": "[sponge] Gateway가 {{seconds}}초 안에 시작하지 못했습니다. 이번 시작이 로그를 하나도 남기지 않았습니다 — 기계가 바빠 시작이 늦어진 것으로 보입니다. 잠시 뒤 다시 실행하세요.",
+      "loadLine": "  지금 부하(load average 1·5·15분): {{load1}} · {{load5}} · {{load15}} — CPU {{cpus}}개"
+    },
+    "bootLogUnavailable": "[sponge] 부트 로그를 남기지 못했습니다 ({{reason}}) — Gateway는 정상적으로 시작됩니다.\n",
+    "start": {
+      "serviceStarted": "[sponge] Gateway 서비스를 시작했습니다{{pid}} · {{mode}}\n",
+      "sessionStarted": "[sponge] Gateway를 시작했습니다{{pid}} · {{mode}}\n  끄려면: sponge gateway stop\n",
+      "already": "[sponge] Gateway가 이미 실행 중입니다{{pid}}.",
+      "serviceDelayed": "[sponge] launchd 가 직전 기동 60초 안이라 Gateway 를 늦게 올립니다 — 약 {{seconds}}초 기다립니다.\n"
+    },
+    "stop": {
+      "stuck": "[sponge] Gateway(pid {{pid}})에 종료 신호를 보냈지만 아직 끝나지 않았습니다. 강제로 끝내려면: kill -9 {{pid}}\n",
+      "stopped": "[sponge] Gateway 종료 (pid {{pid}}).",
+      "notRunning": "[sponge] 실행 중인 Gateway가 없습니다.",
+      "servicePendingStopped": [
+        "[sponge] 실행 중인 Gateway는 없고, 아직 올리려던 서비스(launchd)를 내렸습니다 — 다시 뜨지 않습니다.",
+        "  · 다시 켜려면 `sponge gateway start`."
+      ],
+      "servicePendingFailed": "[sponge] 실행 중인 Gateway는 없지만 서비스(launchd)를 내리지 못했습니다 — 잠시 뒤 다시 뜰 수 있습니다: {{error}}\n",
+      "serviceNote": [
+        "  · 상시 모드입니다 — 다음 로그인 때 다시 시작됩니다. 지금 다시 켜려면 `sponge gateway start`,",
+        "    서비스 등록을 없애려면 `sponge gateway uninstall`."
+      ],
+      "foreignStillUp": "  · 포트 {{port}}에서 다른 Gateway(pid {{pid}})가 응답하고 있습니다 — 이 데이터 디렉토리의 것이 아닙니다. 끄려면: kill {{pid}}"
+    },
+    "restart": {
+      "stuck": "[sponge] Gateway(pid {{pid}})가 종료되지 않았습니다 — 다시 시작하지 않습니다.\n"
+    },
+    "incompatible": {
+      "protocol": " (Gateway 프로토콜 {{gateway}} · 이 CLI {{cli}})",
+      "found": "[sponge] 포트 {{port}}에서 버전이 다른 Gateway가 응답하고 있습니다{{protocol}} — 붙지 않습니다.",
+      "statusFound": "  ⚠ 포트 {{port}}에서 버전이 다른 Gateway가 응답하고 있습니다{{protocol}}",
+      "busy": "  진행 중인 일이 있어 그대로 둡니다 — {{activity}}. 끝난 뒤 `sponge gateway restart`로 맞추세요.",
+      "clients": {
+        "other": "다른 연결 {{clients}}개"
+      },
+      "unknownActivity": "  진행 중인 일을 알 수 없어 그대로 둡니다 — 확인한 뒤 `sponge gateway restart`로 맞추세요.",
+      "notOurs": "  이 데이터 디렉토리의 Gateway인지 확인할 수 없어 멈추지 않습니다 — 그 Gateway를 끄거나 다른 포트를 쓰세요(PORT=<번호>). 확인: lsof -i :{{port}}",
+      "idle": "  진행 중인 일이 없습니다 — 다음 `sponge chat`·`sponge gateway start`가 지금 버전으로 다시 시작합니다",
+      "stillIncompatible": "[sponge] Gateway를 다시 시작했지만 여전히 버전이 다릅니다{{protocol}} — 서비스 정의가 다른 설치를 가리키면 `sponge gateway install`로 갱신하세요.",
+      "restarting": "[sponge] 버전이 다른 Gateway(pid {{pid}})에 진행 중인 일이 없어 지금 버전으로 다시 시작합니다.\n",
+      "chatExit": "[sponge] Gateway가 실행 중이지만 버전이 달라 상주 사유를 알 수 없습니다 — `sponge gateway restart`로 맞추세요.\n"
+    },
+    "install": {
+      "stuck": "[sponge] 실행 중인 Gateway(pid {{pid}})가 종료되지 않아 서비스를 등록하지 않았습니다.\n  직접 종료한 뒤 다시 시도하세요: kill {{pid}}\n",
+      "stoppedFirst": "[sponge] 실행 중이던 Gateway(pid {{pid}})를 먼저 종료했습니다 — 서비스로 다시 띄웁니다.\n",
+      "failed": "[sponge] 설치 실패: {{error}}\n",
+      "registered": "[sponge] Gateway 서비스를 등록했습니다: {{definitionPath}}",
+      "alwaysOn": "  · 상시 모드입니다 — CLI를 닫아도 Gateway가 꺼지지 않습니다.",
+      "revived": "  · 비정상 종료 시 OS가 되살립니다. `sponge gateway stop`으로 끈 것은 되살리지 않습니다. 설정 오류로 뜨지 못하면 Linux는 되살리지 않고 macOS는 1분에 한 번만 다시 시도합니다.",
+      "macLogin": "  · macOS는 로그인 시 자동 시작됩니다 (LaunchAgent — 부팅 후 로그인 전에는 뜨지 않음).",
+      "linuxLinger": "  · 로그인 없이 부팅 시 시작하려면 `loginctl enable-linger $USER`를 한 번 실행하세요.",
+      "apiKeys": "  · API 키는 서비스에 전달되지 않습니다. `sponge setup`이 저장한 {{configFile}}의 키만 쓰입니다.",
+      "bootFailureLog": "  · 부트 실패 로그: {{path}}",
+      "reinstall": "  · node 경로(nvm 등)나 설치 위치가 바뀌거나 sponge를 업데이트하면 `sponge gateway install`을 다시 실행해 서비스 정의를 갱신하세요.",
+      "notResponding": "[sponge] 서비스를 등록했지만 Gateway가 {{seconds}}초 안에 응답하지 않았습니다.\n  · 부트 실패 로그: {{logPath}}\n  · 등록을 되돌리려면: sponge gateway uninstall\n",
+      "foreign": "[sponge] 다른 데이터 폴더의 Gateway가 이미 서비스로 등록돼 있어 바꾸지 않았습니다.\n  · 등록된 서비스: 데이터 폴더 {{dataDir}} · 포트 {{port}}\n  · 정의 파일: {{definitionPath}}\n  · 서비스는 계정에 하나뿐이라, 등록하면 그 서비스를 내리고 이 데이터 폴더의 것으로 덮어씁니다. 그래도 바꾸려면: sponge gateway install --force\n"
+    },
+    "protectedFolderHint": "  · sponge가 macOS 보호 폴더({{folder}}) 아래에 있습니다 — 서비스로 뜬 node가 보이지 않는 권한 창에서 멈췄을 수 있습니다.\n    sponge를 보호 폴더 밖(예: ~/sponge)으로 옮겨 다시 설치하거나, 시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에 node를 추가하세요.",
+    "uninstall": {
+      "failed": "[sponge] 제거 실패: {{error}}\n",
+      "removed": "[sponge] Gateway 서비스를 제거했습니다: {{definitionPath}}\n",
+      "notInstalled": "[sponge] 등록된 Gateway 서비스가 없습니다.\n",
+      "foreign": "[sponge] 등록된 서비스는 다른 데이터 폴더의 Gateway라 제거하지 않았습니다.\n  · 등록된 서비스: 데이터 폴더 {{dataDir}} · 포트 {{port}}\n  · 정의 파일: {{definitionPath}}\n  · 그 서비스를 내리고 등록을 지우려면: sponge gateway uninstall --force\n"
+    }
+  },
+  "doctor": {
+    "shared": "공용",
+    "header": "[sponge] 없어진 도구 이름 점검 — {{dataDir}}\n\n",
+    "clean": "✅ 문제 없음 — 예약 지시문·스킬·memory.md 에 없어진 도구 이름이 없습니다.\n",
+    "hit": "⚠️  {{project}} · {{location}} · {{line}}번째 줄 · {{name}} → {{replacement}}\n",
+    "cronLocation": "예약 \"{{name}}\"",
+    "unreadable": "❌ {{project}} · {{location}} — 읽지 못했습니다: {{reason}}\n",
+    "configInvalid": "❌ {{file}} · {{path}} — 값의 종류가 틀려 이 항목을 건너뜁니다(꺼진 것으로 봅니다). 고친 뒤 Gateway 를 다시 시작하세요.\n",
+    "registryUnreadable": "❌ {{path}} 는 프로젝트 목록입니다. 읽을 수 없는 동안 기억 정리(증류)·보존 정리·놓친 알림 보관이 모든 프로젝트에서 멈춰 있습니다. 파일을 고치거나 사본으로 되돌리면 저절로 다시 돕니다.\n",
+    "footer": "\n파일은 고치지 않았습니다. 위 안내대로 직접 고친 뒤 다시 실행하세요.\n",
+    "replacements": {
+      "skill_run": "skill_view 로 스킬을 읽고 적힌 명령을 bash 로 실행 (2026-11-09 에 없어짐)"
+    },
+    "browserReady": "ℹ️  브라우저 도구: Chrome 을 찾았습니다 — {{path}}\n",
+    "browserUnavailable": "ℹ️  브라우저 도구: 이 기계에서는 쓸 수 없습니다 — {{reason}}\n",
+    "browserReasons": {
+      "no-chrome": "Google Chrome 이 설치되어 있지 않습니다",
+      "no-display": "창을 띄울 화면이 없습니다(DISPLAY·WAYLAND_DISPLAY 없음)",
+      "unsupported-platform": "이 운영체제는 지원하지 않습니다"
+    },
+    "gatewayNotices": "\n실행 중인 Gateway 가 알리는 문제:\n",
+    "gatewayUnreachable": "ℹ️  실행 중인 Gateway 에 묻지 못해(꺼져 있거나 다른 빌드) 쓰기 실패 같은 실행 중 상태는 보지 않았습니다.\n"
+  }
+}
