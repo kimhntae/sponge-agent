@@ -1,0 +1,47 @@
+import { describe, expect, it, vi } from "vitest";
+
+// Moved from test/platform/models/model-fetcher-anthropic.test.ts (T-130): the listing now lives in the
+// anthropic family adapter and takes its fallback window from the descriptor (200k for anthropic).
+
+const listed = [
+  { id: "claude-sonnet-5-5", max_input_tokens: 1_000_000 },
+  { id: "claude-haiku-4-5-20251001", max_input_tokens: 200_000 },
+  { id: "claude-opus-6", max_input_tokens: null },
+  { id: "claude-future-x", max_input_tokens: null },
+  { id: "claude-fable-5-1", max_input_tokens: 1_000_000 },
+];
+
+vi.mock("@anthropic-ai/sdk", () => ({
+  default: class {
+    models = { list: async () => ({ async *[Symbol.asyncIterator]() { for (const m of listed) yield m; } }) };
+  },
+}));
+
+const { listAnthropicModels } = await import("../../../../src/adapters/providers/anthropic/models.js");
+const { providerDescriptor } = await import("../../../../src/contracts/providers/descriptor.js");
+
+const list = () =>
+  listAnthropicModels({
+    providerId: "anthropic",
+    apiKey: "k",
+    baseUrl: null,
+    fallback: [],
+    defaultContextWindow: providerDescriptor("anthropic").defaultContextWindow,
+    timeoutMs: 5_000,
+  });
+
+describe("listAnthropicModels — contextWindow", () => {
+  it("라이브 max_input_tokens가 있으면 그 값, 없으면 family 기본값, 그것도 없으면 200k", async () => {
+    const result = await list();
+    const byId = Object.fromEntries(result.map((p) => [p.model, p.contextWindow]));
+    expect(byId["claude-sonnet-5-5"]).toBe(1_000_000);
+    expect(byId["claude-haiku-4-5-20251001"]).toBe(200_000);
+    expect(byId["claude-opus-6"]).toBe(1_000_000);
+    expect(byId["claude-future-x"]).toBe(200_000);
+  });
+
+  it("fable은 목록에서 제외한다(기존 규칙)", async () => {
+    const result = await list();
+    expect(result.some((p) => p.model.includes("fable"))).toBe(false);
+  });
+});

@@ -1,0 +1,43 @@
+{
+  "owner": {
+    "context": {
+      "stable": "FIXTURE_IDENTITY 너는 sponge다.\n\n프로젝트: stocks\n\n## 작업 공간\n\n<sponge_workspace>\n프로젝트 폴더: <DATA>/projects/stocks\n</sponge_workspace>\n\n## 공용 구역\n\nFIXTURE_SHARED 공용 구역: <DATA>/shared · 이 프로젝트의 공유 폴더: <DATA>/shared/stocks\n\n## 기본 태도\n\n- FIXTURE_ATTITUDE 거부된 일은 다른 방법으로 돌아가지 않는다.\n\n<available_skills>SKILLS</available_skills>\n\n<user_profile>\n# User\n\n- Name: PROFILE-SENTINEL-7f3\n</user_profile>\n\n<project>\n# stocks\n\nPROJECT-SENTINEL-7f3\n</project>\n\n<project_structure>\n## Project folders\n\n| 주식 | 요약 | x.md |\n\n## Shared folders\n</project_structure>\n\n<project_memory>\nMEM-SENTINEL-7f3\n</project_memory>",
+      "variable": "<daily_log>\n# 2026-10-18\n\n- 09:00 [note] DAILY-SENTINEL-7f3\n</daily_log>\n\n<project_todo>\nTODO-SENTINEL-7f3\n</project_todo>"
+    },
+    "stable": {
+      "runtimePrompt": "FIXTURE_IDENTITY 너는 sponge다.\n\n프로젝트: stocks\n\n## 작업 공간\n\n<sponge_workspace>\n프로젝트 폴더: <DATA>/projects/stocks\n</sponge_workspace>\n\n## 공용 구역\n\nFIXTURE_SHARED 공용 구역: <DATA>/shared · 이 프로젝트의 공유 폴더: <DATA>/shared/stocks\n\n## 기본 태도\n\n- FIXTURE_ATTITUDE 거부된 일은 다른 방법으로 돌아가지 않는다.",
+      "skillsPrompt": "<available_skills>SKILLS</available_skills>",
+      "projectMd": "# stocks\n\nPROJECT-SENTINEL-7f3\n"
+    },
+    "personal": {
+      "userProfile": "# User\n\n- Name: PROFILE-SENTINEL-7f3",
+      "structureMd": "## Project folders\n\n| 주식 | 요약 | x.md |\n\n## Shared folders\n",
+      "memoryMd": "MEM-SENTINEL-7f3",
+      "dailyLogs": "# 2026-10-18\n\n- 09:00 [note] DAILY-SENTINEL-7f3",
+      "todoMd": "TODO-SENTINEL-7f3"
+    }
+  },
+  "scheduled": {
+    "context": {
+      "stable": "FIXTURE_IDENTITY 너는 sponge다.\n\n프로젝트: stocks\n\n## 작업 공간\n\n<sponge_workspace>\n프로젝트 폴더: <DATA>/projects/stocks\n</sponge_workspace>\n\n## 공용 구역\n\nFIXTURE_SHARED 공용 구역: <DATA>/shared · 이 프로젝트의 공유 폴더: <DATA>/shared/stocks\n\n## 기본 태도\n\n- FIXTURE_ATTITUDE 거부된 일은 다른 방법으로 돌아가지 않는다.\n\n<available_skills>SKILLS</available_skills>\n\n<project>\n# stocks\n\nPROJECT-SENTINEL-7f3\n</project>\n\n<project_structure>\n## Project folders\n\n| 주식 | 요약 | x.md |\n\n## Shared folders\n</project_structure>"
+    },
+    "stable": {
+      "runtimePrompt": "FIXTURE_IDENTITY 너는 sponge다.\n\n프로젝트: stocks\n\n## 작업 공간\n\n<sponge_workspace>\n프로젝트 폴더: <DATA>/projects/stocks\n</sponge_workspace>\n\n## 공용 구역\n\nFIXTURE_SHARED 공용 구역: <DATA>/shared · 이 프로젝트의 공유 폴더: <DATA>/shared/stocks\n\n## 기본 태도\n\n- FIXTURE_ATTITUDE 거부된 일은 다른 방법으로 돌아가지 않는다.",
+      "skillsPrompt": "<available_skills>SKILLS</available_skills>",
+      "projectMd": "# stocks\n\nPROJECT-SENTINEL-7f3\n"
+    },
+    "personal": {
+      "structureMd": "## Project folders\n\n| 주식 | 요약 | x.md |\n\n## Shared folders\n"
+    }
+  },
+  "third": {
+    "context": {
+      "stable": "FIXTURE_IDENTITY 너는 sponge다.\n\n프로젝트: stocks\n\n## 기본 태도\n\n- FIXTURE_ATTITUDE 거부된 일은 다른 방법으로 돌아가지 않는다.\n\n<available_skills>SKILLS</available_skills>\n\n<project>\n# stocks\n\nPROJECT-SENTINEL-7f3\n</project>"
+    },
+    "stable": {
+      "runtimePrompt": "FIXTURE_IDENTITY 너는 sponge다.\n\n프로젝트: stocks\n\n## 기본 태도\n\n- FIXTURE_ATTITUDE 거부된 일은 다른 방법으로 돌아가지 않는다.",
+      "skillsPrompt": "<available_skills>SKILLS</available_skills>",
+      "projectMd": "# stocks\n\nPROJECT-SENTINEL-7f3\n"
+    }
+  }
+}

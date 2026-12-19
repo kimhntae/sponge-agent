@@ -1,0 +1,58 @@
+{
+  "none": "No structure proposal is waiting.",
+  "undoHint": "The last applied tidy-up can be reverted with /structure undo.",
+  "unfinished": "An earlier application did not finish — revert it with /structure undo, then try again.",
+  "changed": "The proposal has changed — check it again below before running the command. Nothing was moved.",
+  "planFooter": "/structure apply — apply all · /structure apply 1,3 — only those numbers · /structure reject — discard · /structure rename 1 <new path> — change where it goes\nNo file is deleted. Archiving moves a file to archive/, and /structure undo reverts an application.",
+  "archive": "Archive: {{path}}",
+  "move": "Move: {{from}} → {{to}}",
+  "mkdir": "Create folder: {{path}}/",
+  "rowAdd": "Add to the STRUCTURE.md table: {{folder}}/ — {{purpose}}",
+  "rowRemove": "Remove from the STRUCTURE.md table: {{folder}}/",
+  "withReason": "{{line}} ({{reason}})",
+  "badNumbers": "Numbers go from 1 to {{count}}. Nothing was moved.",
+  "saveFailed": "The record could not be saved, so nothing was moved.",
+  "appliedTitle": "Structure changes applied — {{done}} done, {{skipped}} skipped",
+  "appliedFooter": "To revert: /structure undo",
+  "done": "done",
+  "movedTo": "done → {{dest}}",
+  "skipped": "skipped — {{why}}",
+  "failed": "failed — {{why}}",
+  "rejected": "The proposal was discarded. Nothing was moved.",
+  "nothingToUndo": "There is no application to revert.",
+  "undoneTitle": "Reverted — {{undone}}, left as is: {{skipped}}",
+  "undone": "reverted",
+  "kept": "left as is — {{why}}",
+  "usage": "Usage: /structure (show the proposal) · /structure apply [n,n] · /structure reject · /structure undo · /structure rename <n> <new path>",
+  "reasons": {
+    "changed": "it changed after the proposal",
+    "missing": "it is not there",
+    "dest_exists": "something else is already at that place",
+    "dependency": "a step it needs was not carried out",
+    "already": "already in place",
+    "cap": "the table is full",
+    "blocked": "that place cannot be written to",
+    "io": "the move failed",
+    "not_empty": "the folder is not empty"
+  },
+  "planTitle": {
+    "one": "🧹 Structure proposal, {{count}} change — nothing moves until you confirm",
+    "other": "🧹 Structure proposal, {{count}} changes — nothing moves until you confirm"
+  },
+  "notice": {
+    "one": "🧹 {{project}}: structure proposal, {{count}} change — see it with /structure",
+    "other": "🧹 {{project}}: structure proposal, {{count}} changes — see it with /structure"
+  },
+  "rowAddBare": "Add to the STRUCTURE.md table: {{folder}}/",
+  "appliedTitleAllDone": "Structure changes applied — {{done}}",
+  "undoneTitleAll": "Reverted — {{undone}}",
+  "heldMoveReason": "Your item has a name the new sponge uses — move it to turn that feature on",
+  "renamed": "The destination of {{number}} is now {{to}}. Nothing has been moved yet.",
+  "renameRefused": "The destination of {{number}} was not changed — {{why}}.",
+  "renameReasons": {
+    "not_move": "only a move can be given another destination",
+    "depended": "another item relies on where this move goes",
+    "taken": "something is already there, or another item uses that place",
+    "invalid": "that path cannot be used (a name sponge made, a dot name, outside the project, or a file directly under it)"
+  }
+}

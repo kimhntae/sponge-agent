@@ -1,0 +1,17 @@
+{
+  "reason": {
+    "refused": "읽기 거부({{code}})",
+    "notObject": "최상위 값이 객체가 아닙니다",
+    "syntax": "JSON 문법 오류",
+    "syntaxAt": "JSON 문법 오류 ({{line}}번째 줄 {{column}}번째 칸)"
+  },
+  "startRefused": "설정 파일이 손상돼 Gateway 가 시작되지 않습니다 ({{configPath}}: {{reason}}) — 손상된 설정으로는 꺼 둔 provider·Telegram 을 알 수 없어서입니다. 파일을 고친 뒤 `sponge gateway start` 하세요.",
+  "startRefusedSealed": "설정 파일을 이 셸에서는 읽을 수 없어 Gateway 가 시작되지 않습니다 ({{configPath}}: {{reason}}) — 파일은 그대로 두었습니다. sponge 대화의 셸 안이라면 데이터 폴더가 봉인돼 있어서입니다. 봉인되지 않은 터미널에서 `sponge gateway start` 하세요.",
+  "setupBlockedSealed": "설정 파일을 이 셸에서는 읽을 수 없어 설치 위자드를 시작하지 않습니다 ({{configPath}}: {{reason}}) — 파일은 그대로 두었습니다. sponge 대화의 셸 안이라면 데이터 폴더가 봉인돼 있어서입니다. 봉인되지 않은 터미널에서 다시 실행하세요.",
+  "writeRejectedSealed": "설정 파일을 이 셸에서는 읽을 수 없어 저장하지 않았습니다 ({{configPath}}: {{reason}}) — 파일은 그대로 두었습니다. sponge 대화의 셸 안이라면 데이터 폴더가 봉인돼 있어서입니다. 봉인되지 않은 터미널에서 다시 시도하세요.",
+  "setupBlocked": "설정 파일이 깨져 있어 설치 위자드를 시작하지 않습니다 ({{configPath}}: {{reason}}) — 위자드를 끝까지 채워도 저장이 거부됩니다. 파일을 고치거나 지운 뒤(원본이 필요하면 먼저 복사해 두세요) 다시 실행하세요.",
+  "writeRejected": "설정 파일이 파손되어 저장을 거부했습니다 ({{configPath}}: {{reason}}). 원본은 {{backupPath}}에 보존했습니다. 파일을 직접 고치거나 삭제한 뒤 다시 시도하세요.",
+  "writeRejectedNoBackup": "설정 파일이 파손되어 저장을 거부했습니다 ({{configPath}}: {{reason}}). 파일을 직접 고치거나 삭제한 뒤 다시 시도하세요.",
+  "setupBlockedNewer": "더 새 sponge 가 쓴 설정 파일이라 설치 위자드를 시작하지 않습니다 ({{configPath}}: 판 {{found}}, 이 버전은 {{known}}까지) — 이 버전에서는 설정을 바꾸지 않습니다. Gateway 는 이 버전이 아는 칸으로 그대로 뜹니다. 설정을 바꾸려면 새 버전으로 다시 올리세요.",
+  "writeRejectedNewer": "더 새 sponge 가 쓴 설정 파일이라 저장하지 않았습니다 ({{configPath}}: 판 {{found}}, 이 버전은 {{known}}까지) — 이 버전에서는 설정을 바꾸지 않습니다. 파일은 그대로 두었습니다. 바꾸려면 새 버전으로 다시 올리세요."
+}

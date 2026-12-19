@@ -1,0 +1,16 @@
+{
+  "nothingToCompact": "There is no conversation to compact yet",
+  "compactionNotConfigured": "Compaction is not configured",
+  "compactSkippedNoReduction": "there is nothing that compaction could trim",
+  "compactEmptySummary": "The summary came back empty, so the existing conversation was kept as it is",
+  "compactSummaryFailed": "The summary call failed ({{reason}}) — the existing conversation was kept as it is",
+  "sessionChangedDuringCompaction": "The session changed, so the compaction result was not applied",
+  "compactWaitedForRun": "Compaction waited for the run in progress in this conversation to finish",
+  "failover": "{{model}} failed ({{reason}}) → trying the next candidate",
+  "networkUnreachable": "Could not connect to the network — the model server could not be reached, so there is no answer",
+  "answerCutOffOutputLimit": "The answer was cut off at the output length limit — send \"continue\" to get the rest",
+  "answerCutOffTurnLimit": "Stopped before finishing: the tool call limit was reached — send \"continue\" to go on",
+  "answerCutOffRefusal": "The model declined to answer this request on safety grounds — rephrase it and try again",
+  "answerCutOffEmpty": "The model finished without writing an answer — ask again, or send \"continue\"",
+  "answerCutOffIncompleteStream": "The answer stopped before it was finished — send \"continue\" to get the rest"
+}

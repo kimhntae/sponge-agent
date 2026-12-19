@@ -1,0 +1,171 @@
+{
+  "keptSecret": "set — press Enter to keep it",
+  "typing": "(typing...)",
+  "notSet": "(not set)",
+  "editHint": "[e]dit",
+  "stepTitle": {
+    "provider": "Providers",
+    "apikey": "API keys",
+    "model": "Model",
+    "tools": "Tools",
+    "channel": "Channels",
+    "runmode": "Run mode",
+    "restart": "Run mode",
+    "review": "Review"
+  },
+  "welcomeHint": "Enter to start setup  ·  Esc / Ctrl+C to cancel",
+  "footerHint": "↑↓ move  ·  Space select  ·  Enter next  ·  Esc back  ·  Ctrl+C cancel",
+  "applying": "Applying how the Gateway runs... (up to about a minute)",
+  "saving": "Saving...",
+  "saveFailed": "Save failed: {{error}}",
+  "backHint": "Press Esc to go back to the previous step.",
+  "needsTty": "An interactive terminal is required. In a non-interactive environment, set the API keys as environment variables.\n  {{keyEnvNames}}",
+  "provider": {
+    "title": "Choose AI providers",
+    "hint": "Space to select or clear, Enter to continue, Esc to go back",
+    "claudeCodeHint": "needs claude installed, no API key",
+    "localServerHint": "needs the server running, no API key",
+    "groups": {
+      "primary": "Main",
+      "gateway": "Gateways & hosting",
+      "local": "Local servers"
+    }
+  },
+  "apiKey": {
+    "title": "{{name}} API Key",
+    "hint": "Type it and press Enter, Esc to go back",
+    "replaceHint": "(type a new key to replace it)"
+  },
+  "model": {
+    "title": "Choose the default model",
+    "hint": "↑↓ move, Enter select, Esc back",
+    "loading": "Checking the latest model list...",
+    "currentSetting": "current setting",
+    "modelEmpty": "No model to choose — start the local server, pull a model, then try again (Esc back)"
+  },
+  "tools": {
+    "title": "Tools",
+    "hint": "Space toggles web_search, Enter next, Esc back",
+    "backend": "Search backend:",
+    "claudeNative": "✓ claude-native (automatic — no extra key needed)",
+    "keySet": "✓ {{name}} Search (API key set)",
+    "noBackend": "⚠ No search backend available — select the claude provider or enter a {{names}} API key ([e])",
+    "advanced": "Advanced: dedicated search API key (optional — only to bypass or supplement claude-native)",
+    "keyPrompt": "Type the {{name}} API key and press Enter:",
+    "keyEnvHint": "(or set the {{envVar}} environment variable)",
+    "keyLabel": "Key:"
+  },
+  "channel": {
+    "title": "Channels",
+    "hint": "Space toggles Telegram, Enter next, Esc back",
+    "cliAlways": "  [x] CLI (default channel — always on)",
+    "tokenPrompt": "Type the Bot Token and press Enter:",
+    "tokenLabel": "Token:"
+  },
+  "claim": {
+    "title": "Register the owner",
+    "failed": "Connection failed: {{error}}",
+    "gatewayStuck": "Could not stop the Gateway: {{error}}",
+    "backHint": "Esc back",
+    "retryHint": "Enter to retry with a new code, Esc to go back",
+    "gatewayPaused": "The Gateway is stopped while you confirm. It starts again when you leave this step.",
+    "checkingBot": "Checking the bot...",
+    "openLink": "Open this link in Telegram:",
+    "sendCode": "If the link does not open, send only this code to @{{bot}} in a 1:1 chat:",
+    "keepSecret": "Do not share this code. Messages without it are not used.",
+    "waiting": "Waiting for the code...",
+    "waitingAgain": "Waiting for the new code...",
+    "rejected": "Not saved. The previous code no longer works.",
+    "backlog": "Messages or other updates this bot has not handled: {{n}}.",
+    "backlogWarning": "If you continue, some or all get no reply. To get replies first, leave setup and start the Gateway.",
+    "backlogWarningPaused": "If you go on, some or all of them will get no answer. To have them answered first, press Esc to leave — the stopped Gateway starts again and answers them.",
+    "backlogHint": "Enter to continue, Esc to go back",
+    "confirm": {
+      "title": "Confirm the owner",
+      "hint": "↑↓ to choose, Enter to confirm, Esc to go back",
+      "question": "This person sent the code. Is this you?",
+      "idLabel": "Telegram ID:",
+      "usernameLabel": "username:",
+      "nameLabel": "Name:",
+      "noUsername": "none",
+      "nameChanged": "The name is shown changed because it has hidden characters or is long.",
+      "sameOwner": "Same ID as the current owner.",
+      "ownerChanges": "The current owner's ID is {{id}}. Choosing \"Yes\" and saving replaces it with the person above.",
+      "warning": "The owner can have commands run on this computer. Anyone can copy a name, so check the ID too.",
+      "stopFailed": "Could not tell Telegram the last message was handled. The Gateway may receive it again.",
+      "no": "No — do not save; wait again with a new code",
+      "yes": "Yes, this is me"
+    }
+  },
+  "runMode": {
+    "title": "How the Gateway runs",
+    "hint": "↑↓ to choose, Enter to continue, Esc to go back",
+    "notSelectable": "  — not available",
+    "modeTitle": {
+      "service": "always-on mode (OS service)",
+      "session": "session mode"
+    },
+    "unavailable": {
+      "unsupported-platform": "This platform is not supported (macOS · Linux)",
+      "systemd-unreachable": "Cannot reach the systemd user session"
+    },
+    "session": {
+      "label": "Session mode",
+      "description": "Runs only while sponge chat is open; stops when you close the CLI with nothing left to do.",
+      "uninstallWarning": "Removes the registered service — its Gateway stops, and so do schedules and Telegram."
+    },
+    "service": {
+      "label": "Always-on mode",
+      "description": "An OS service started at login; stays on until stopped (for schedules and Telegram)."
+    }
+  },
+  "restart": {
+    "title": "Running Gateway",
+    "hint": "↑↓ to choose, Enter to continue, Esc to go back",
+    "running": "The Gateway is already running. New settings take effect after a restart.",
+    "mayInterrupt": "Restarting may interrupt work in progress.",
+    "restart": "Restart",
+    "keep": "Keep it running"
+  },
+  "review": {
+    "title": "Review",
+    "hint": "Enter to save and apply, Esc to go back",
+    "ownerId": " (owner ID {{id}})",
+    "enabled": "enabled",
+    "disabled": "disabled",
+    "backend": "backend:",
+    "noBackend": "none — select the claude provider or add a {{names}} key",
+    "providerLabel": "Provider:",
+    "defaultModelLabel": "Default model:",
+    "channelsLabel": "Channels:",
+    "webSearchLabel": "Web Search:",
+    "runMode": "Run mode",
+    "willRestart": "will restart",
+    "willKeep": "kept running (new settings apply after a restart)",
+    "savePath": "Saved to:"
+  },
+  "result": {
+    "saved": "✓ Settings saved",
+    "applyFailed": "✗ Could not apply the run mode — {{detail}}",
+    "label": {
+      "runMode": "Run mode",
+      "howToStop": "To stop",
+      "log": "Log",
+      "bootLog": "Boot log",
+      "retry": "Retry"
+    },
+    "stopService": "sponge gateway stop   (unregister: sponge gateway uninstall)",
+    "gateway": {
+      "stuck": "did not stop (pid {{pid}})",
+      "stuckNoPid": "did not stop",
+      "verified": "running (pid {{pid}}) · answering",
+      "running": "running (pid {{pid}})",
+      "runningOldSettings": "running (pid {{pid}}) · on the previous settings — apply them with sponge gateway restart",
+      "off": "off",
+      "offWillStart": "off — sponge chat starts it",
+      "failed": "failed to start"
+    },
+    "startWithBefore": "Start with ",
+    "startWithAfter": ". 🧽"
+  }
+}

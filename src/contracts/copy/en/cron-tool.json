@@ -1,0 +1,19 @@
+{
+  "checkFailed": "⚠️ The pre-check could not be run — some work may be blocked when the job fires.",
+  "checkTimedOut": "⚠️ The pre-check ran out of time and did not finish (instructions that search or read the web a lot take long to check) — some work may be blocked when the job fires.",
+  "skipped": "⚠️ Registered without the pre-check. If a tool gets blocked when the job fires, it could not be known in advance, and that responsibility is the user's.",
+  "skippedUpdate": "⚠️ Changed without the pre-check. If a tool gets blocked when the job fires, it could not be known in advance, and that responsibility is the user's.",
+  "blocked": "⚠️ Pre-check: the policy may block these tools in the scheduled run — {{tools}}. This is a pre-check result and does not guarantee the behavior when the job fires.",
+  "blockReasons": {
+    "instruction-write": "writing skill or instruction files",
+    "personal": "personal memory",
+    "outside-path": "a path outside the project",
+    "scheduled-tool": "a tool scheduled runs cannot use",
+    "browser-site": "a site not approved always, or one the browser never opens",
+    "policy": "policy"
+  },
+  "unavailable": "⚠️ Pre-check: these tools are not available in this environment (not registered — e.g. no bash), so a job that runs a skill may not work when it fires — {{tools}}. This is a pre-check result and does not guarantee the behavior when the job fires.",
+  "robotsDisallowed": "⚠️ Pre-check: the site's robots.txt asks automated visitors to stay out of these addresses this job's browser would open — {{urls}}. The job is registered; decide whether to keep it or delete it.",
+  "robotsUnchecked": "⚠️ Pre-check: the robots.txt of these addresses this job's browser would open could not be read, so whether the site keeps automated visitors out was not checked — {{urls}}. The job is registered.",
+  "persistence": "⚠️ Pre-check: this job reads text written by others and also tries to write memory or instruction files that later sessions trust — text it reads could end up there. This pre-check sees only the instruction at registration; instructions hidden in text read while the job runs are not covered. This is a pre-check result and does not guarantee the behavior when the job fires."
+}

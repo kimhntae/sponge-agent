@@ -1,0 +1,79 @@
+{
+  "approval": {
+    "denied": "Not done — the user answered no in the approval window for the path outside the project. That is their answer: do not ask again or suggest a way to open it without asking, unless they bring it up.",
+    "unanswered": "Not done — nobody answered the approval window for the path outside the project in time, so it stayed closed. Tell the user the request timed out; do not ask again or suggest a way to open it without asking, unless they bring it up.",
+    "unavailable": "{{shared:noApprovalPrompt}} A path outside the project cannot be opened.",
+    "hard": "This path (sponge internal data, credentials and the like) cannot be opened even with approval.",
+    "coversSealedWrite": "This folder holds protected entries inside it (sponge internal data, credentials, or paths the user blocked), so it cannot be written to, moved or deleted as a whole, even with approval. The folder itself is not protected data — work on the specific files you need inside it, or tell the user.",
+    "coversCarvedOutWrite": "This folder holds entries that always stay read-only (the sponge guide, the bundled skills or sponge's own files), so it cannot be moved or deleted as a whole, even with approval. Other files inside it are not affected — work on the specific files you need, or tell the user.",
+    "personalRead": "Personal memory and the user profile are given only to the owner's own live conversation, so this session cannot read them (a scheduled run does not get them either).",
+    "personalWrite": "Personal memory can be changed only in the owner's own live conversation, so this session cannot write it (a scheduled run cannot either).",
+    "instructionWrite": "This session cannot change files that later sessions follow as instructions (the project description, the folder structure, project skills).",
+    "sharedOtherWrite": "In the shared zone, this session can write only to this project's own shared folder. Other projects' folders and the top of the shared zone are read-only.",
+    "userSkillsWrite": "User skills cannot be changed directly. They change only when the user approves a skill draft.",
+    "thirdPartyOutside": "Paths outside the project folder cannot be accessed in this conversation.",
+    "degraded": "The project's approval records cannot be read, so a path outside the project cannot be opened.",
+    "unrealizable": "On this system a shell command can only be given paths outside the project that already exist, so writing a new path there from the shell cannot be approved. Use the file tools to create it, or ask the user to create it first.",
+    "shellProcWrite": "A shell command runs with its own /proc inside the sandbox, so a write under /proc cannot be approved. {{shared:noRetry}} Say what you wanted to change there.",
+    "gatewayProcessPath": "This path points at sponge's own running process (its environment, memory or open files), so file tools cannot open it, even with approval. {{shared:noRetry}} Say what you were trying to find.",
+    "unnamedPath": "This path opens a file by number or by a special system prefix instead of by its name, so it cannot be checked and cannot be opened, even with approval. Use the ordinary path of the file instead.",
+    "noBoundary": "This session has no path boundary, so the command cannot be judged and is refused.",
+    "hardDenyPath": " Refused path: {{path}}.",
+    "readOnlyGrant": "{{path}} is approved for reading only, so a write there is not opened. To write it, name the write in the command (a redirect such as `> file`) or use the file write tool — the user is then asked for a write."
+  },
+  "boundaryHint": " The work folder is {{workspaceRoot}}. Take the alternative of creating or copying the files you need inside it, and tell the user. {{shared:noWorkaround}}",
+  "deleteGuard": {
+    "prefix": "This cannot be deleted or moved away:",
+    "rules": {
+      "sandbox-root": "it is the work root itself, the folder this session is allowed to write in. Delete files inside it instead, or ask the user.",
+      "root-ancestor": "it is a parent of the work root, so removing it would remove the work root. Delete only the specific files you created, or ask the user.",
+      "critical-path": "it is a top-level entry of the system or of the user's home folder (or the home folder itself). This is never allowed, in any mode. Tell the user what you were trying to do.",
+      "git": "it is inside a .git folder, which holds repository history. Use git commands for history changes, or ask the user.",
+      "repo-doc": "it is a repository instruction file (CLAUDE.md or AGENTS.md) that other coding tools used in the same folder may read as instructions. Ask the user to change it.",
+      "managed": "it is a file sponge manages (PROJECT.md, STRUCTURE.md and similar). Editing its content is allowed; moving, renaming or deleting it is not.",
+      "personal-layer": "it is a personal-layer file (memory.md or todo.md) that sponge maintains. Edit its content instead of deleting it, or ask the user.",
+      "skill-tree": "it is inside the skill folder. {{shared:skillToolsOnly}} The user can also remove one with the skills delete command.",
+      "protected-child": "it is a protected entry directly under the work root (a managed file, the memory or skills folder, the archive folder, or repository docs). Delete files inside an open folder instead, or ask the user."
+    }
+  },
+  "workspaceRules": {
+    "dailyLogRemovalReason": "Files under memory/ (daily logs, daily summaries, distillation records) cannot be moved or deleted — sponge keeps them.",
+    "dailyLogDistillGuidance": "{{shared:distillTool}}",
+    "archiveContentRemovalReason": "Files under archive/ are what the structure review kept instead of deleting — they cannot be deleted.",
+    "archiveContentGuidance": "Move one out of archive/ with {{tool:move_file}} — a file a shell command takes out is put back; to remove one for good, tell the user.",
+    "top-level-file": "This file was refused. {{shared:filesInFolders}} If no folder fits, create the file inside a new folder and add a row for it to the STRUCTURE.md table.",
+    "top-level-file-case": "A managed file name must match in letter case too — the canonical names are {{canonicalNames}}. If you meant to edit the existing file, write again using the canonical name. If it is a new file, it cannot go directly under the project folder.",
+    "structure-cap": "{{shared:structureCap}} Content over that cannot be written — reduce the rows, or ask the user whether to merge folders.",
+    "move-into-watched": "A file cannot be moved to this path: what is written to managed files, SKILL.md, CLAUDE.md and AGENTS.md is checked first, and a moved file's content cannot be. Read the file and write its content there with {{tool:write_file}}, or move the file to another path.",
+    "reserved-removal": "Files and folders sponge created (PROJECT.md, STRUCTURE.md, todo.md, memory.md, skills/) cannot be moved, renamed or deleted. Editing their content is allowed. {{shared:skillToolsOnly}}"
+  },
+  "engine": {
+    "trustClamp": {
+      "live-owner": "This tool cannot be used in this session.",
+      "deferred-owner": "Scheduled runs cannot use tools that change what later conversations learn (skills, memory distillation, user profile) or schedule further runs.",
+      "third-party": "This session is read-only — tools that change files or schedule runs cannot be used."
+    },
+    "protectedTarget": {
+      "labels": {
+        "config": "The config file (sponge.config.json)",
+        "hooks": "The hooks directory (config/hooks/)",
+        "tool-policy": "The tool policy file (tool-policy.yaml)"
+      },
+      "reason": "{{label}} cannot be changed by the agent. Show the intended change as a unified diff, tell the user to apply it themselves, and stop. {{shared:noWorkaround}}"
+    },
+    "elevated": "Blocked: the command needs elevated privileges.",
+    "rm": "Forced or recursive deletion (rm -f/-r) cannot be run through {{tool:bash}} — use the {{tool:delete_file}} tool to delete files and directories.",
+    "personalReadScheduled": "The project's personal memory (memory.md, todo.md, daily logs) is not given to scheduled runs; it is read only in a conversation the owner is having right now.",
+    "pathBoundaryNoPaths": "Access was blocked: the path is outside the allowed work boundary.",
+    "pathBoundaryOutside": "Access was blocked: the path is outside the allowed work boundary.",
+    "pathBoundaryUnassembled": "Access was blocked: the path is outside the allowed work boundary.",
+    "injectionWrite": "Writing the managed file was blocked: untrusted content was detected.",
+    "managedNamesUnreadable": "Writing the managed file was blocked: the project's project.json could not be read, so it is unknown whether this file is the user's own. Tell the user that project.json could not be read and the write was blocked for that reason.",
+    "personalReadThirdParty": "The project's personal-layer files cannot be accessed: this session's output can reach third parties.",
+    "personalWriteNotLive": "The project's personal-layer files can be changed only in a session where the owner is talking directly.",
+    "layerDenied": "Not allowed by the tool policy ({{layer}} layer)."
+  },
+  "bashGate": {
+    "approvalError": "Denied: an error occurred while handling the approval"
+  }
+}

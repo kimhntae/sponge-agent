@@ -1,0 +1,110 @@
+# Public CI — runs on every PR and on main. Only what the published tree can run: typecheck + build, unit, e2e, dependency audit,
+# and a packaging smoke test (npm pack -> global install -> run `sponge`). Development-only jobs (commit trailers, tooling tests,
+# the macOS job) live in the development repository and are not part of this file.
+#
+# Source of truth: export-root/.github/workflows/ci.yml in the development repository; the release export spreads it to the root.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Least privilege — this workflow only reads the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  typecheck:
+    name: typecheck + build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # The pnpm version comes from `packageManager` in package.json.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22 # package.json engines: >=22.12.0
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+
+  unit:
+    name: unit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Kernel sandbox tests need bubblewrap; with the backend missing they must fail instead of skipping.
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: pnpm test
+        env:
+          SPONGE_REQUIRE_KERNEL_SANDBOX: "1"
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Scripted bash calls in e2e need the sandbox backend too: same install and AppArmor switch as the unit job.
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: pnpm test:e2e
+
+  # Known vulnerabilities in runtime (prod) dependencies — high or above fails CI.
+  audit:
+    name: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --prod --audit-level=high
+
+  # What users get from npm: pack the tarball, install it globally into an empty prefix, run the installed `sponge`.
+  # HOME points at an empty folder so the run touches no real state.
+  package:
+    name: package install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack"
+          npm pack --pack-destination "$RUNNER_TEMP/pack"
+      - name: global install into an empty prefix
+        run: npm install --global --prefix "$RUNNER_TEMP/prefix" "$RUNNER_TEMP"/pack/sponge-agent-*.tgz
+      - name: run the installed sponge
+        run: |
+          mkdir -p "$RUNNER_TEMP/home"
+          HOME="$RUNNER_TEMP/home" "$RUNNER_TEMP/prefix/bin/sponge" security audit

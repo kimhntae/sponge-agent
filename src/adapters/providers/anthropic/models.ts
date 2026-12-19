@@ -1,0 +1,39 @@
+/**
+ * adapters/providers/anthropic/models.ts
+ *
+ * Live model listing for the anthropic-messages family. The call is bounded by `input.timeoutMs` and not retried
+ * (the SDK default is two retries, which would triple the limit; see `LIST_MODELS_TIMEOUT_MS`).
+ */
+import Anthropic from "@anthropic-ai/sdk";
+import type { ModelProfileEntry } from "../../../contracts/gateway/payloads.js";
+import { defaultContextWindow } from "../../../core/models/context-window.js";
+import { failureOfError, type ListModelsInput } from "../_common/list-models.js";
+
+export async function listAnthropicModels(input: ListModelsInput): Promise<ModelProfileEntry[]> {
+  const { providerId, apiKey, baseUrl, fallback, defaultContextWindow: windowDefault, timeoutMs, onFailure } = input;
+  try {
+    const client = new Anthropic({
+      apiKey,
+      ...(baseUrl ? { baseURL: baseUrl } : {}),
+      timeout: timeoutMs,
+      maxRetries: 0,
+    });
+    const page = await client.models.list({ limit: 100 });
+    const entries: ModelProfileEntry[] = [];
+    for await (const m of page) {
+      // The fable family is moving to metered billing, so the live list also excludes it on purpose.
+      if (m.id.startsWith("claude-") && !m.id.includes("fable")) {
+        // Live max_input_tokens is the most accurate. Else the family default; else a conservative 200k.
+        const contextWindow =
+          m.max_input_tokens ?? defaultContextWindow(m.id) ?? windowDefault;
+        entries.push({ profileId: m.id, provider: providerId, model: m.id, isDefault: false, contextWindow });
+      }
+    }
+    if (entries.length > 0) return entries;
+    onFailure?.({ reason: "empty" });
+    return fallback;
+  } catch (err) {
+    onFailure?.(failureOfError(err));
+    return fallback;
+  }
+}

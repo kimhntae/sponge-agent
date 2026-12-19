@@ -1,0 +1,5 @@
+{
+  "failureAlertProject": "⚠️ The system job \"{{job}}\" of project {{project}} has failed {{failures}} times in a row (last reason: {{reason}}). It retries on its own — there is nothing to fix by hand.",
+  "failureAlertGlobal": "⚠️ The global system job \"{{job}}\" has failed {{failures}} times in a row (last reason: {{reason}}). It retries on its own — there is nothing to fix by hand.",
+  "unknownReason": "unknown"
+}

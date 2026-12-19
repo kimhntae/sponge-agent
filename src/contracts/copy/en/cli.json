@@ -1,0 +1,275 @@
+{
+  "workspaceDir": "Work folder: {{dir}}",
+  "bypassUnreadable": "Could not read the bypass state, so the status line was left as it was — check with /bypass.",
+  "projectSwitchFailed": "The server switched projects, but this window is still on the old conversation — switch again with /project.",
+  "logWriteFailed": "Could not write this window's log — check free disk space and folder permissions. Log file: {{path}}",
+  "banner": {
+    "tagline": "personal AI agent on your computer",
+    "model": "model: {{model}}"
+  },
+  "contextWarning": "⚠ Context low ({{percent}}% remaining) · Run /compact to compact & continue",
+  "confirm": {
+    "scope": {
+      "once": "Allow once",
+      "session": "Allow for this session",
+      "persistent": "Always allow (revoke with /grants)",
+      "session-folder": "Allow for this session — whole folder",
+      "persistent-folder": "Always allow — whole folder (revoke with /grants)",
+      "session-read": "Allow reading only, for this session",
+      "persistent-read": "Always allow reading only (revoke with /grants)",
+      "session-domain": "Allow for this session — whole domain",
+      "persistent-domain": "Always allow — whole domain (revoke with /grants)"
+    },
+    "folderLine": "If you pick \"whole folder\": everything under {{dir}}",
+    "mode": {
+      "read": "read",
+      "write": "write",
+      "delete": "delete"
+    },
+    "deny": "Deny",
+    "outsideTitle": "Approve access outside the project folder",
+    "toolFallback": "tool",
+    "runTitle": "Permission needed to run",
+    "profileTitle": "Approve a change to your user profile (USER.md) — it applies to every project",
+    "profileRemove": "− Line removed: {{line}}",
+    "profileAdd": "+ Line added: {{line}}",
+    "cronSchedule": "When: {{schedule}}",
+    "cronWatch": "Watching: {{paths}}",
+    "cronPrompt": "Instruction: {{prompt}}",
+    "skipDryRunTitle": "Registering this schedule. What about the pre-check? — {{project}}",
+    "skipDryRunUpdateTitle": "Changing this schedule. What about the pre-check? — {{project}}",
+    "skipDryRunNote": "The pre-check really reads the files and web pages the instruction reads, to find tools that would be blocked. Without it you cannot know in advance what gets blocked at run time, and that responsibility is yours.",
+    "skipDryRunOnce": "Register without the pre-check",
+    "skipDryRunDeny": "Run the pre-check, then register",
+    "skipDryRunUpdateOnce": "Change without the pre-check",
+    "skipDryRunUpdateDeny": "Run the pre-check, then change",
+    "rollbackTitle": "Roll back a suspicious write? — {{project}} · {{file}}",
+    "rollbackSources": "Source: a result from {{tools}} contained a suspected injection phrase",
+    "rollbackLines": "Lines that write added:",
+    "rollbackChangedSince": "This file changed again after that write — rolling back also drops those changes.",
+    "rollbackOnce": "Roll back",
+    "rollbackDeny": "Keep as is (Esc)",
+    "moreLines": {
+      "one": "… {{count}} more line",
+      "other": "… {{count}} more lines"
+    },
+    "projectCreateTitle": "Create a new project? — {{name}}",
+    "projectDeleteTitle": "Delete the project? — {{name}}",
+    "projectPurpose": "Description: {{purpose}}",
+    "projectArchive": "Its folder is moved to the archive: {{dir}}",
+    "projectKeepsHere": "This conversation stays in its current project.",
+    "projectCreateOnce": "Create",
+    "projectDeleteOnce": "Delete",
+    "projectDeny": "Cancel (Esc)",
+    "browserTitle": "Open a site in the project browser? — {{site}}",
+    "browserWindow": {
+      "anonymous": "Window: anonymous — no login, cookies are not kept",
+      "logged-in": "Window: logged in — your login on this site is used"
+    },
+    "browserDomainLine": "If you pick \"whole domain\": every site under {{domain}}",
+    "browserNote": "Links or redirects to another site are asked again.",
+    "browserActionTitle": {
+      "click": "Press this in the logged-in window? — {{site}}",
+      "type": "Type into the logged-in window? — {{site}}",
+      "submit": "Type and submit in the logged-in window? — {{site}}"
+    },
+    "browserActionFrame": "{{site}} is shown in a frame inside the {{windowSite}} page open in the window.",
+    "browserActionElement": "Target: {{kind}} \"{{label}}\"",
+    "browserActionElementNow": "Target ({{state}}): {{kind}} \"{{label}}\"",
+    "browserActionState": {
+      "on": "now on",
+      "off": "now off",
+      "mixed": "now partly on"
+    },
+    "browserActionText": "Text: {{text}}",
+    "browserActionNote": "This may leave something on the site, so it is asked each time — this allows it once only.",
+    "browserActionSessionNote": "Pick \"this session\" to stop asking about presses on this site for this session — buttons that pay or delete, buttons with no words, presses the agent marks, and typing are still asked.",
+    "browserActionWhy": {
+      "danger-word": "⚠️ Presses on this site are allowed for this session, but this button's words say it pays, deletes or the like, so it is asked.",
+      "no-text": "⚠️ Presses on this site are allowed for this session, but this button has no words to read, so it is asked.",
+      "obscured": "⚠️ Presses on this site are allowed for this session, but this button's words cannot be taken as they look — they hold unseen or look-alike characters, or are too long to read in full — so it is asked.",
+      "marked": "⚠️ Presses on this site are allowed for this session, but the agent marked this press as leaving something on the site, so it is asked."
+    },
+    "webAddressTitle": "Open an address that first appeared after web text was read? — {{site}}",
+    "webAddressScheduleTitle": "Save a schedule that opens this address? — {{site}}",
+    "webAddressLine": "Address: {{address}}",
+    "webAddressCommand": "Command: {{command}}",
+    "webAddressFrom": {
+      "page": "From: an address in the web text that was read",
+      "agent": "From: made by the agent (not in your words, a search result or the text it read)",
+      "redirect": "From: the site being opened sent the request here"
+    },
+    "webAddressScheduleNote": "If you allow it, every run of the schedule opens this address without asking.",
+    "webAddressNote": "Opening an address sends what is written in it to that site — check that it holds nothing personal. Pick \"this session\" or \"always\" to stop asking about other addresses on this site too.",
+    "webAddressDomainLine": "If you pick \"whole domain\": every site under {{domain}}",
+    "presumedWriteNote": "It is not certain this command writes — a write can be allowed only once.",
+    "onceShellNote": "Once: runs only this command in a separate shell (without your shell's environment variables)",
+    "keys": "↑↓ select  Enter confirm  Esc deny",
+    "skipDryRunKeys": "↑↓ select  Enter confirm  1·2 pick directly"
+  },
+  "modelPicker": {
+    "title": "Select a model (↑↓ move, Enter confirm)",
+    "titleCancelable": "Select a model (↑↓ move, Enter confirm, Esc cancel)"
+  },
+  "skillPicker": {
+    "title": "Select a skill (↑↓ move, Enter fills the input · opens a draft, Esc cancel)",
+    "pendingMark": "✎ draft",
+    "approvalMark": "⚠ needs approval",
+    "newerRecordMark": "⚠ off (newer approval record)"
+  },
+  "sessionPicker": {
+    "title": "Select a conversation (↑↓ move, Enter switch to it, Esc cancel)",
+    "noPreview": "(no preview)",
+    "current": "(current)"
+  },
+  "picker": {
+    "more": "… {{above}} above · {{below}} below"
+  },
+  "status": {
+    "memory": "memory",
+    "write": "write",
+    "cronRunning": "⟳ schedule running",
+    "cronIn": "⟳ schedule in {{minutes}}m",
+    "systemJobRunning": "⟳ system job running"
+  },
+  "repl": {
+    "attemptRestart": "Answering again with the next model",
+    "toolResultMissing": "(the run ended before a result arrived)",
+    "toolResultAttemptEnded": "(the attempt ended before a result arrived)",
+    "toolEarlierAttempt": "ran in an earlier attempt",
+    "toolResultConnectionLost": "(the connection dropped before a result arrived)",
+    "runConnectionLost": "The gateway connection dropped, so this response's result never arrived. The gateway may still have finished it — send it again if needed.",
+    "permissionAnsweredElsewhere": "This approval was answered in another window.",
+    "permissionTimedOut": "⌛ This approval timed out and was denied.",
+    "skipDryRunTimedOut": "⌛ No answer in time — running the pre-check and going ahead.",
+    "sessionClearedElsewhere": "Another window started a new conversation, so this window was cleared too.",
+    "sessionResumedElsewhere": "Another window went back to an earlier conversation, so this window redrew it too.",
+    "savedModelUnavailable": "The saved model ({{profileId}}) is no longer available — please choose another model.",
+    "shellBusy": "A command is already running — press Esc to stop it",
+    "shellRunning": "Running… (Esc to stop)",
+    "abortRequested": "Sent a request to stop the run.",
+    "compacting": "Compacting context…",
+    "compactAfterRun": "Context will be compacted once the run finishes.",
+    "compactDone": "[compact] Compacted the context in the same session (no summary).",
+    "compactFailed": "[compact] Context compaction failed: {{reason}}",
+    "compactFailedNoReason": "[compact] Context compaction failed.",
+    "compactSkipped": "[compact] No compaction needed — {{reason}}",
+    "compactUnresolved": "[compact] No compaction result arrived ({{reason}}). The gateway may still have finished compacting — run /compact again if needed.",
+    "sessionResetFailed": "Session reset failed — only the screen was cleared; the earlier conversation is still in context.",
+    "sessionResetReason": " ({{reason}})",
+    "sessionKeyUnresolved": "(unresolved)",
+    "unavailable": {
+      "usage": "Usage lookup is unavailable (not connected to the gateway).",
+      "context": "Session context is unavailable (not connected to the gateway).",
+      "grants": "Approval management is unavailable (not connected to the gateway).",
+      "bypass": "bypass is unavailable (not connected to the gateway).",
+      "structure": "Structure tidy-up is unavailable (not connected to the gateway).",
+      "resume": "Going back to a past conversation is unavailable (not connected to the gateway).",
+      "browser": "Browser commands are unavailable (gateway not connected)."
+    },
+    "resumeBlockedRunning": "You can't go back to a past conversation while a run is in progress — try /resume again after it ends (or after /abort).",
+    "resumeBlockedCompacting": "You can't go back to a past conversation while the context is being compacted (or a compaction is scheduled) — try /resume again once it is done.",
+    "thinking": "thinking…",
+    "face": {
+      "thinking": "thinking",
+      "writing": "writing the answer",
+      "locked": "waiting for your approval",
+      "done": "done",
+      "error": "stopped by an error"
+    }
+  },
+  "slash": {
+    "commands": {
+      "help": "Show this help",
+      "clear": "Start a new session (the earlier conversation is archived)",
+      "resume": "Pick another conversation of this project and switch to it (including ones from Telegram)",
+      "session": "Show the current session",
+      "model": "Open the model picker",
+      "project": "List, switch, create and delete projects",
+      "skills": "Skill picker (no argument), or list, show, approve, create, delete, trash, restore",
+      "abort": "Stop the run in progress",
+      "compact": "Summarize the current context with AI to compact it",
+      "usage": "Show token usage per model, what fills the context, and background job usage, full screen",
+      "context": "Temporary key-value pairs for this session",
+      "grants": "List and revoke approvals for folders outside the project",
+      "bypass": "Toggle opening outside folders without approval (owner session only)",
+      "structure": "Show, apply, discard or undo the weekly structure proposal",
+      "browser": "Open a login window in the project browser, erase its login state, or show its visit history",
+      "exit": "Quit"
+    },
+    "grantsArgs": "[revoke <number>]",
+    "typo": "There is no '/{{typed}}' command — did you mean /{{suggestion}}?",
+    "helpHeader": "Available commands:",
+    "shortcutsHeader": "Input shortcuts:",
+    "shortcutEnter": "  Enter         — send the message",
+    "shortcutShell": "  !<command>    — run a local shell command (e.g. !ls -la)",
+    "loadedSkills": "Loaded skills:",
+    "passthrough": "An unregistered /command is passed to the model as is."
+  },
+  "connection": {
+    "connectTimeout": "WS connection timed out: {{url}}",
+    "reconnected": "Reconnected to the gateway.",
+    "lost": "Lost the gateway connection — reconnecting. Anything you type meanwhile is not delivered.",
+    "gaveUp": "Could not reconnect to the gateway — please restart sponge chat.",
+    "gaveUpStderr": "[sponge] Gateway connection failed. Please restart sponge chat.",
+    "notConnected": "not connected to the gateway",
+    "messageNotSent": "Not connected to the gateway, so the message was not sent.",
+    "messageFailed": "The gateway could not process the message, so it was not run.",
+    "modelsListFailed": "Could not fetch the model list — the gateway could not process the request.",
+    "modelSetFailed": "Could not change the model — the current model stays as it was.",
+    "requestNotSent": "Not connected to the gateway, so the request ({{method}}) was not sent.",
+    "compactNotNeeded": "the context is already small enough",
+    "responseTimedOut": "the gateway did not answer in time",
+    "responseConnectionLost": "the gateway connection dropped while waiting for the answer",
+    "requestUnanswered": "No answer to the request ({{method}}) — {{reason}}.",
+    "rejoinFailed": "Reconnected, but could not rejoin the conversation — {{reason}}. Please restart sponge chat.",
+    "abortFailed": "Could not stop the run — the gateway could not handle the request.",
+    "runFailedUnknown": "unknown error"
+  },
+  "missed": {
+    "header": {
+      "one": "📬 {{count}} missed result",
+      "other": "📬 {{count}} missed results"
+    },
+    "droppedSuffix": " ({{dropped}} more before that)",
+    "kinds": {
+      "cronResult": "scheduled result",
+      "securityAlert": "security alert",
+      "notice": "notice"
+    },
+    "damage": {
+      "corruptCounted": {
+        "one": "⚠️ The missed-notification inbox was broken, so {{count}} notification was lost. The broken file was moved to {{backupPath}}.",
+        "other": "⚠️ The missed-notification inbox was broken, so {{count}} notifications were lost. The broken file was moved to {{backupPath}}."
+      },
+      "corruptSome": "⚠️ The missed-notification inbox was broken, so some notifications were lost. The broken file was moved to {{backupPath}}.",
+      "unreadable": "⚠️ The missed-notification inbox could not be read, so some notifications could not be shown. The file was left as it is — check the permissions of the state folder."
+    }
+  },
+  "resume": {
+    "empty": "There is no other conversation to switch to.",
+    "listHeader": {
+      "one": "{{count}} conversation (newest first):",
+      "other": "{{count}} conversations (newest first):"
+    },
+    "pickerNeedsTty": "The conversation picker opens only in an interactive terminal.",
+    "restored": "Switched to the conversation you picked — only the recent turns are redrawn, and the model picks up this conversation's context.",
+    "busy": "Could not go back because a run has not finished yet — your current conversation is unchanged. Try /resume again in a moment.",
+    "notFound": "That conversation was not found — the list may have changed. Your current conversation is unchanged.",
+    "alreadyHere": "This is already the current conversation — just keep typing.",
+    "failed": "Could not go back to the earlier conversation — your current conversation is unchanged: {{reason}}",
+    "historyFailed": "Could not load the list of past conversations: {{reason}}"
+  },
+  "restore": {
+    "toolCutOff": {
+      "aborted": "(cut off without a result — the run was aborted)",
+      "timeout": "(cut off without a result — the run timed out)",
+      "error": "(cut off without a result — the run failed)",
+      "other": "(cut off without a result — {{why}})"
+    },
+    "newerLinesHidden": {
+      "one": "{{count}} line written by a newer sponge is not shown in this version — upgrade sponge to see it again. If this version compacts the conversation, it will not come back even after upgrading.",
+      "other": "{{count}} lines written by a newer sponge are not shown in this version — upgrade sponge to see them again. If this version compacts the conversation, they will not come back even after upgrading."
+    }
+  }
+}

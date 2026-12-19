@@ -1,0 +1,6 @@
+{
+  "selfName": "한국어",
+  "title": "언어",
+  "hint": "↑↓로 선택, Enter로 다음, Esc로 취소",
+  "note": "화면에 보이는 문구와 답변의 언어입니다. 나중에 sponge setup에서 바꿀 수 있습니다."
+}

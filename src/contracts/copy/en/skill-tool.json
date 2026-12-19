@@ -1,0 +1,3 @@
+{
+  "draftSaved": "📝 Saved the skill draft '{{name}}' — it is not used until it is approved. Approve: /skills approve {{name}} (in the CLI or the owner's 1:1 chat)"
+}

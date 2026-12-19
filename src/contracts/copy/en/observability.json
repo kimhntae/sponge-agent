@@ -1,0 +1,24 @@
+{
+  "usage": {
+    "none": "No usage recorded yet.",
+    "title": "Token usage for this session (measured)",
+    "projectTitle": "Token usage for project {{project}} (measured)",
+    "detail": "in {{input}} · out {{output}} · cache read {{cacheRead}} · cache write {{cacheWrite}}",
+    "total": "Total"
+  },
+  "contextSection": {
+    "runtimePrompt": "Runtime prompt",
+    "skillsPrompt": "Skill metadata",
+    "userProfile": "User profile (USER.md)",
+    "projectMd": "PROJECT.md",
+    "structureMd": "STRUCTURE.md",
+    "memoryMd": "memory.md",
+    "dailySummary": "Daily summary",
+    "dailyLogs": "Daily logs",
+    "todoMd": "todo.md",
+    "browserSites": "browser site memory",
+    "projectHealth": "project_health signals",
+    "tools": "Tool definitions",
+    "history": "Message history"
+  }
+}

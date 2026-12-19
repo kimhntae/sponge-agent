@@ -1,0 +1,17 @@
+{
+  "reason": {
+    "refused": "read refused ({{code}})",
+    "notObject": "the top-level value is not an object",
+    "syntax": "JSON syntax error",
+    "syntaxAt": "JSON syntax error (line {{line}}, column {{column}})"
+  },
+  "startRefused": "The config file is corrupt, so the Gateway does not start ({{configPath}}: {{reason}}) — with a corrupt config it cannot tell which providers and Telegram you turned off. Fix the file, then run `sponge gateway start`.",
+  "startRefusedSealed": "The config file cannot be read from this shell, so the Gateway does not start ({{configPath}}: {{reason}}) — the file was left as it is. If this is the shell of a sponge conversation, the data folder is sealed there. Run `sponge gateway start` from a terminal that is not sealed.",
+  "setupBlockedSealed": "The config file cannot be read from this shell, so the setup wizard is not started ({{configPath}}: {{reason}}) — the file was left as it is. If this is the shell of a sponge conversation, the data folder is sealed there. Run this again from a terminal that is not sealed.",
+  "writeRejectedSealed": "Not saved: the config file cannot be read from this shell ({{configPath}}: {{reason}}) — the file was left as it is. If this is the shell of a sponge conversation, the data folder is sealed there. Try again from a terminal that is not sealed.",
+  "setupBlocked": "The config file is broken, so the setup wizard is not started ({{configPath}}: {{reason}}) — saving would be refused even after you complete the wizard. Fix or delete the file (copy it first if you need the original), then run this again.",
+  "writeRejected": "Saving was refused because the config file is corrupt ({{configPath}}: {{reason}}). The original was kept at {{backupPath}}. Fix or delete the file yourself, then try again.",
+  "writeRejectedNoBackup": "Saving was refused because the config file is corrupt ({{configPath}}: {{reason}}). Fix or delete the file yourself, then try again.",
+  "setupBlockedNewer": "The config file was written by a newer sponge, so the setup wizard is not started ({{configPath}}: version {{found}}, this build knows up to {{known}}) — this build does not change it. The Gateway still starts with the settings this build knows. To change the config, upgrade sponge again.",
+  "writeRejectedNewer": "Not saved: the config file was written by a newer sponge ({{configPath}}: version {{found}}, this build knows up to {{known}}) — this build does not change it. The file was left as it was. To change it, upgrade sponge again."
+}

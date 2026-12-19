@@ -1,0 +1,44 @@
+{
+  "lateness": {
+    "day": {
+      "one": "{{n}} day",
+      "other": "{{n}} days"
+    },
+    "hour": {
+      "one": "{{n}} hour",
+      "other": "{{n}} hours"
+    },
+    "minute": {
+      "one": "{{n}} minute",
+      "other": "{{n}} minutes"
+    },
+    "pair": "{{first}} {{second}}"
+  },
+  "lateHeader": "({{scheduled}} scheduled · {{fired}} ran — {{late}} late)",
+  "missedAt": "⏰ The schedule \"{{jobName}}\" passed while sponge was down (not run, as configured).",
+  "interruptedByRestart": "⏰ The schedule \"{{jobName}}\" may have been cut off by a Gateway restart while it ran (not run again).",
+  "lastRunUnreadable": "⏰ The one-time schedule \"{{jobName}}\" was not run because its last-run record could not be read, so it is unknown whether it already ran. Please check the run record file (cron-last-run.json).",
+  "alreadyRanAt":"⏰ The one-time schedule \"{{jobName}}\" already ran, so it was not run again. Please remove it from cron.jobs in the settings file.",
+  "missedDowntimeHeader": "⏰ These schedules did not run while the Gateway was down (the missed runs were not run):",
+  "missedDowntimeOne": "• \"{{jobName}}\" — {{at}}",
+  "missedDowntimeMany": "• \"{{jobName}}\" — {{count}} runs ({{first}} to {{last}})",
+  "unfinished": "⚠️ Did not finish: {{reason}}",
+  "timeoutReason": "the run time limit was exceeded",
+  "abortedReason": "aborted",
+  "finishedBashHeader": "bash runs that finished before it stopped:",
+  "finishedBashOk": "• {{command}} → succeeded (exit code 0)",
+  "finishedBashFailed": "• {{command}} → exit code {{code}}",
+  "finishedBashOmitted": "… {{count}} earlier omitted",
+  "heldNotice": "📬 [{{project}}] 1 scheduled result saved — check it with /project use {{project}} (turn on the bot's topic mode to get results in each project's topic)",
+  "heldNoticeNotice": "📬 [{{project}}] 1 notice saved — check it with /project use {{project}} (turn on the bot's topic mode to get notices in each project's topic)",
+  "rejectedJobsKept": "⚠️ [{{project}}] {{count}} saved schedule(s) could not be read, so they are not running. Their text stays as it is in {{path}}",
+  "fileCorruptKept": "⚠️ [{{project}}] The schedule file is damaged, so none of this project's schedules could be read and they are not running. The original was kept in {{path}}",
+  "fileUnreadable": "⚠️ [{{project}}] The schedule file cannot be read, so this project's schedules are not running. Check the permissions or state of {{path}}. You will be told at every start until it can be read",
+  "listUnreadable": "⚠️ The saved schedule list cannot be read, so no project's saved schedules are running. Reason: {{reason}}. Check the permissions or state of the state folder. You will be told at every start until it can be read",
+  "watchCursorCorruptKept": "⚠️ [{{project}}] The watch progress file is damaged, so the watch schedules of this project run once more. The original was kept in {{path}}",
+  "watchCursorUnreadable": "⚠️ [{{project}}] The watch progress file cannot be read, so the watch schedules of this project may run every time. Check the permissions or state of {{path}}. You will be told at every start until it can be read",
+  "emptyResult":"ℹ️ The scheduled run finished, but it had nothing to send.",
+  "noNextRun": "⚠️ The schedule \"{{jobName}}\" repeats, but its next run time cannot be computed, so it will not run. Check its cron expression and time zone.",
+  "unsubmittedAlert": "⚠️ [{{project}}] The schedule \"{{jobName}}\" could not start {{count}} times in a row (last reason: {{reason}}). It retries on its own.",
+  "unsubmittedBusyReason": "its previous run has not finished yet"
+}

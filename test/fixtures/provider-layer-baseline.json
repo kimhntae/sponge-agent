@@ -1,0 +1,537 @@
+{
+  "_note": "Frozen from main 2343743e before T-130. Do not edit (design §5-0).",
+  "credentialPatterns": [
+    {
+      "name": "anthropic_api_key",
+      "source": "sk-ant-[A-Za-z0-9_-]{20,}",
+      "flags": ""
+    },
+    {
+      "name": "openai_api_key",
+      "source": "sk-[A-Za-z0-9]{20,}",
+      "flags": ""
+    },
+    {
+      "name": "aws_access_key",
+      "source": "AKIA[0-9A-Z]{16}",
+      "flags": ""
+    },
+    {
+      "name": "bearer_token",
+      "source": "Bearer\\s+[A-Za-z0-9._\\-/+]{20,}",
+      "flags": ""
+    },
+    {
+      "name": "github_token",
+      "source": "gh[posru]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}",
+      "flags": ""
+    },
+    {
+      "name": "google_api_key",
+      "source": "AIza[0-9A-Za-z_-]{30,}",
+      "flags": ""
+    },
+    {
+      "name": "slack_token",
+      "source": "xox[baprs]-[A-Za-z0-9-]{10,}",
+      "flags": ""
+    },
+    {
+      "name": "gitlab_token",
+      "source": "glpat-[A-Za-z0-9_-]{20,}",
+      "flags": ""
+    },
+    {
+      "name": "private_key",
+      "source": "-----BEGIN(?:\\s[A-Z0-9]+)*\\sPRIVATE KEY-----",
+      "flags": ""
+    }
+  ],
+  "staticModels": {
+    "anthropic": [
+      {
+        "profileId": "claude-sonnet-5-5",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-opus-5-5",
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-sonnet-5",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-opus-5",
+        "provider": "anthropic",
+        "model": "claude-opus-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-haiku-4-5-20251001",
+        "provider": "anthropic",
+        "model": "claude-haiku-4-5-20251001",
+        "isDefault": false,
+        "contextWindow": 200000
+      }
+    ],
+    "openai": [
+      {
+        "profileId": "gpt-4o",
+        "provider": "openai",
+        "model": "gpt-4o",
+        "isDefault": false,
+        "contextWindow": 128000
+      },
+      {
+        "profileId": "gpt-4o-mini",
+        "provider": "openai",
+        "model": "gpt-4o-mini",
+        "isDefault": false,
+        "contextWindow": 128000
+      }
+    ],
+    "google": [
+      {
+        "profileId": "gemini-2.5-flash",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-2.5-pro",
+        "provider": "google",
+        "model": "gemini-2.5-pro",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-2.5-flash-lite",
+        "provider": "google",
+        "model": "gemini-2.5-flash-lite",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-3.5-flash",
+        "provider": "google",
+        "model": "gemini-3.5-flash",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-3.1-pro-preview",
+        "provider": "google",
+        "model": "gemini-3.1-pro-preview",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-3.1-flash-lite",
+        "provider": "google",
+        "model": "gemini-3.1-flash-lite",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-3-flash-preview",
+        "provider": "google",
+        "model": "gemini-3-flash-preview",
+        "isDefault": false,
+        "contextWindow": 1048576
+      }
+    ],
+    "claudecode": [
+      {
+        "profileId": "cc-sonnet",
+        "provider": "claudecode",
+        "model": "cc-sonnet",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "cc-opus",
+        "provider": "claudecode",
+        "model": "cc-opus",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "cc-haiku",
+        "provider": "claudecode",
+        "model": "cc-haiku",
+        "isDefault": false,
+        "contextWindow": 200000
+      }
+    ]
+  },
+  "staticCandidates": {
+    "all": [
+      {
+        "profileId": "claude-sonnet-5-5",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-opus-5-5",
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-sonnet-5",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-opus-5",
+        "provider": "anthropic",
+        "model": "claude-opus-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-haiku-5-5",
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-haiku-4-5-20251001",
+        "provider": "anthropic",
+        "model": "claude-haiku-4-5-20251001",
+        "isDefault": false,
+        "contextWindow": 200000
+      },
+      {
+        "profileId": "gpt-6-luna",
+        "provider": "openai",
+        "model": "gpt-6-luna",
+        "isDefault": false,
+        "contextWindow": 1050000
+      },
+      {
+        "profileId": "gpt-6.1-terra",
+        "provider": "openai",
+        "model": "gpt-6.1-terra",
+        "isDefault": false,
+        "contextWindow": 1050000
+      },
+      {
+        "profileId": "gpt-6.2-sol",
+        "provider": "openai",
+        "model": "gpt-6.2-sol",
+        "isDefault": false,
+        "contextWindow": 1050000
+      },
+      {
+        "profileId": "gpt-6.3-astra",
+        "provider": "openai",
+        "model": "gpt-6.3-astra",
+        "isDefault": false,
+        "contextWindow": 1050000
+      },
+      {
+        "profileId": "gemini-2.5-flash",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-2.5-pro",
+        "provider": "google",
+        "model": "gemini-2.5-pro",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-2.5-flash-lite",
+        "provider": "google",
+        "model": "gemini-2.5-flash-lite",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-3.5-flash",
+        "provider": "google",
+        "model": "gemini-3.5-flash",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-3.1-pro-preview",
+        "provider": "google",
+        "model": "gemini-3.1-pro-preview",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-3.1-flash-lite",
+        "provider": "google",
+        "model": "gemini-3.1-flash-lite",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-3-flash-preview",
+        "provider": "google",
+        "model": "gemini-3-flash-preview",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "cc-sonnet",
+        "provider": "claudecode",
+        "model": "cc-sonnet",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "cc-opus",
+        "provider": "claudecode",
+        "model": "cc-opus",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "cc-haiku",
+        "provider": "claudecode",
+        "model": "cc-haiku",
+        "isDefault": false,
+        "contextWindow": 1000000
+      }
+    ],
+    "anthropic": [
+      {
+        "profileId": "claude-sonnet-5-5",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-opus-5-5",
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-sonnet-5",
+        "provider": "anthropic",
+        "model": "claude-sonnet-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-opus-5",
+        "provider": "anthropic",
+        "model": "claude-opus-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-haiku-5-5",
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "claude-haiku-4-5-20251001",
+        "provider": "anthropic",
+        "model": "claude-haiku-4-5-20251001",
+        "isDefault": false,
+        "contextWindow": 200000
+      }
+    ],
+    "openai": [
+      {
+        "profileId": "gpt-6-luna",
+        "provider": "openai",
+        "model": "gpt-6-luna",
+        "isDefault": false,
+        "contextWindow": 1050000
+      },
+      {
+        "profileId": "gpt-6.1-terra",
+        "provider": "openai",
+        "model": "gpt-6.1-terra",
+        "isDefault": false,
+        "contextWindow": 1050000
+      },
+      {
+        "profileId": "gpt-6.2-sol",
+        "provider": "openai",
+        "model": "gpt-6.2-sol",
+        "isDefault": false,
+        "contextWindow": 1050000
+      },
+      {
+        "profileId": "gpt-6.3-astra",
+        "provider": "openai",
+        "model": "gpt-6.3-astra",
+        "isDefault": false,
+        "contextWindow": 1050000
+      }
+    ],
+    "google": [
+      {
+        "profileId": "gemini-2.5-flash",
+        "provider": "google",
+        "model": "gemini-2.5-flash",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-2.5-pro",
+        "provider": "google",
+        "model": "gemini-2.5-pro",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-2.5-flash-lite",
+        "provider": "google",
+        "model": "gemini-2.5-flash-lite",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-3.5-flash",
+        "provider": "google",
+        "model": "gemini-3.5-flash",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-3.1-pro-preview",
+        "provider": "google",
+        "model": "gemini-3.1-pro-preview",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-3.1-flash-lite",
+        "provider": "google",
+        "model": "gemini-3.1-flash-lite",
+        "isDefault": false,
+        "contextWindow": 1048576
+      },
+      {
+        "profileId": "gemini-3-flash-preview",
+        "provider": "google",
+        "model": "gemini-3-flash-preview",
+        "isDefault": false,
+        "contextWindow": 1048576
+      }
+    ],
+    "claudecode": [
+      {
+        "profileId": "cc-sonnet",
+        "provider": "claudecode",
+        "model": "cc-sonnet",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "cc-opus",
+        "provider": "claudecode",
+        "model": "cc-opus",
+        "isDefault": false,
+        "contextWindow": 1000000
+      },
+      {
+        "profileId": "cc-haiku",
+        "provider": "claudecode",
+        "model": "cc-haiku",
+        "isDefault": false,
+        "contextWindow": 1000000
+      }
+    ],
+    "none": []
+  },
+  "contextDefaults": {
+    "anthropic": 200000,
+    "openai": 128000,
+    "google": 1048576
+  },
+  "isCompleteSetup": {
+    "empty": false,
+    "anthropicEmptyKey": false,
+    "anthropicKey": true,
+    "googleKey": true,
+    "claudecodeOn": true,
+    "unknownOnly": false
+  },
+  "copy": {
+    "ko": {
+      "needsTty": "대화형 터미널이 필요합니다. 비대화형 환경에서는 환경변수로 API 키를 직접 설정하세요.\n  ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_API_KEY",
+      "help": "Usage: sponge <command>\n\nCommands:\n  chat              Gateway를 자동으로 시작하고 CLI REPL에 연결합니다\n  setup             설치 위자드를 실행합니다 (API 키 · 모델 · 채널 · Gateway 실행 방식)\n  security audit    보안 감사를 실행합니다 (fs·gateway·config·hook 검사)\n                    플래그: --json, --fix\n  project new <name> 인터뷰 위저드로 새 프로젝트를 만듭니다\n  gateway <status|start|stop|restart>\n                    Gateway 상태(실행 방식 · 남아 있는 사유)를 보거나 시작·종료·재시작합니다\n  gateway <install|uninstall>\n                    Gateway를 OS 서비스로 등록·제거합니다 — 상시 모드 (launchd · systemd --user)\n\nEnvironment:\n  PORT               Gateway 포트 (기본값: 3000)\n  ANTHROPIC_API_KEY  Anthropic API 키 (설정 파일에 없을 때)\n  OPENAI_API_KEY     OpenAI API 키 (설정 파일에 없을 때)\n  GOOGLE_API_KEY     Google API 키 (설정 파일에 없을 때)\n\nConfig:\n  ~/.sponge/config/sponge.config.json  위자드 저장 설정 파일\n"
+    },
+    "en": {
+      "needsTty": "An interactive terminal is required. In a non-interactive environment, set the API keys as environment variables.\n  ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_API_KEY",
+      "help": "Usage: sponge <command>\n\nCommands:\n  chat              Start the Gateway automatically and connect the CLI REPL\n  setup             Run the setup wizard (API keys · models · channels · how the Gateway runs)\n  security audit    Run the security audit (fs, gateway, config and hook checks)\n                    Flags: --json, --fix\n  project new <name> Create a project with the interview wizard\n  gateway <status|start|stop|restart>\n                    Show the Gateway's state (run mode · why it stays up), or start, stop, restart it\n  gateway <install|uninstall>\n                    Register or remove the Gateway as an OS service — always-on mode (launchd · systemd --user)\n\nEnvironment:\n  PORT               Gateway port (default: 3000)\n  ANTHROPIC_API_KEY  Anthropic API key (used when the config file has none)\n  OPENAI_API_KEY     OpenAI API key (used when the config file has none)\n  GOOGLE_API_KEY     Google API key (used when the config file has none)\n\nConfig:\n  ~/.sponge/config/sponge.config.json  Config file the wizard saves\n"
+    }
+  },
+  "wizardLabels": {
+    "providerStep": [
+      {
+        "id": "anthropic",
+        "label": "Anthropic (Claude)",
+        "hint": "sk-ant-..."
+      },
+      {
+        "id": "openai",
+        "label": "OpenAI (GPT)",
+        "hint": "sk-..."
+      },
+      {
+        "id": "google",
+        "label": "Google (Gemini)",
+        "hint": "AIza..."
+      },
+      {
+        "id": "claudecode",
+        "label": "Claude Code CLI",
+        "hint": null
+      }
+    ],
+    "apiKeyStep": [
+      {
+        "id": "anthropic",
+        "label": "Anthropic API Key"
+      },
+      {
+        "id": "openai",
+        "label": "OpenAI API Key"
+      },
+      {
+        "id": "google",
+        "label": "Google API Key"
+      },
+      {
+        "id": "claudecode",
+        "label": "Claude Code CLI"
+      }
+    ]
+  }
+}

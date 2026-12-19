@@ -1,0 +1,318 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Box, Text, useInput } from "ink";
+import { Cursor } from "../input/cursor.js";
+import { useInputHistory } from "../input/useInputHistory.js";
+import { findHighlightTokens, toRuns } from "../input/slash-highlight.js";
+import { argsHintFor, commandHintText, resolveEnterAt, useSlashTypeahead } from "../input/useSlashTypeahead.js";
+import { splitTrailingEnter } from "../input/coalesced-enter.js";
+import type { CommandDescriptor } from "../slash-handler.js";
+import { COLOR } from "../theme.js";
+import { MIN_VISIBLE_WIDTH } from "../truncate-to-width.js";
+
+type Props = {
+  onSubmit: (text: string) => void;
+  onExit: () => void;
+  isActive: boolean;
+  /** Slash command candidates for typeahead (from SlashCommandHandler.listCommands()). */
+  commands?: CommandDescriptor[];
+  /** Request from outside (the skill picker) to fill the input box. Applied only when `id` changes. */
+  prefill?: { text: string; id: number } | null;
+  /** Current terminal width for divider length. A prop so resizes re-render past React.memo. */
+  columns: number;
+  /** True while a run is active (including awaiting a reply); ESC then cancels instead of clearing. */
+  isRunning: boolean;
+  /** Called on ESC cancel, via the same path as `/abort`. */
+  onCancelRun: () => void;
+};
+
+const NO_COMMANDS: CommandDescriptor[] = [];
+const ESCAPE_DOUBLE_MS = 2000;
+/** Cells around the text of a line under the input box: the padding on both sides and the selection mark. */
+const HINT_PADDING = 2;
+const HINT_FRAME_WIDTH = HINT_PADDING * 2 + 2;
+
+export const MultilineInput = React.memo(function MultilineInput({
+  onSubmit,
+  onExit,
+  isActive,
+  commands = NO_COMMANDS,
+  prefill = null,
+  columns,
+  isRunning,
+  onCancelRun,
+}: Props): React.ReactElement {
+  const [cursor, setCursor] = useState<Cursor>(Cursor.empty());
+
+  // Never apply the same id twice, so input the user cleared does not return on re-render or remount.
+  const appliedPrefillId = useRef(0);
+  useEffect(() => {
+    if (!prefill || prefill.id === appliedPrefillId.current) return;
+    appliedPrefillId.current = prefill.id;
+    setCursor(Cursor.from(prefill.text));
+  }, [prefill]);
+
+  const history = useInputHistory();
+  // In shell mode `/…` is plain text, so a skill name in the middle is neither colored nor offered.
+  const isShell = cursor.text.startsWith("!");
+  const typeahead = useSlashTypeahead(cursor.text, commands, cursor.pos, !isShell);
+
+  // Ink registers the useInput handler once (per isActive change) and React does
+  // not refresh that handler's closure on the self-triggered re-renders of a
+  // React.memo component — so anything the handler reads straight from render
+  // scope is frozen at the first render and never updates. Every such value must
+  // be read through a ref that is reassigned on each render instead.
+  const cursorRef = useRef(cursor);
+  cursorRef.current = cursor;
+  const typeaheadRef = useRef(typeahead);
+  typeaheadRef.current = typeahead;
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const isRunningRef = useRef(isRunning);
+  isRunningRef.current = isRunning;
+  const onCancelRunRef = useRef(onCancelRun);
+  onCancelRunRef.current = onCancelRun;
+  const commandsRef = useRef(commands);
+  commandsRef.current = commands;
+  const midEnabledRef = useRef(!isShell);
+  midEnabledRef.current = !isShell;
+
+  // History navigation bookkeeping: stash the in-progress draft on first ↑.
+  const navigatingRef = useRef(false);
+  const draftRef = useRef("");
+  const lastEscapeRef = useRef(0);
+
+  const stopNavigating = () => {
+    navigatingRef.current = false;
+    historyRef.current.reset();
+  };
+
+  // Reads only refs/stable props, so it stays correct even called from the
+  // frozen useInput closure (see the memo/stale-closure note above).
+  const submitText = (text: string) => {
+    if (!text.trim()) return;
+    historyRef.current.push(text);
+    navigatingRef.current = false;
+    setCursor(Cursor.empty());
+    onSubmit(text);
+  };
+
+  // Outcome of one Enter. With candidates, confirm (built-ins run at once; skills only fill the input
+  // so the request can be extended), otherwise send the buffer. `resolveEnterAt` decides this.
+  const applyEnter = (at: Cursor, selectedIndex: number) => {
+    const outcome = resolveEnterAt(at.text, at.pos, commandsRef.current, selectedIndex, midEnabledRef.current);
+    if (outcome.kind === "fill") {
+      setCursor(Cursor.from(outcome.text, outcome.pos));
+      stopNavigating();
+      return;
+    }
+    submitText(outcome.text);
+  };
+
+  useInput(
+    (input, key) => {
+      if (key.ctrl && (input === "c" || input === "d")) {
+        onExit();
+        return;
+      }
+
+      // Shift+Enter inserts a newline and takes priority even while typeahead is open (the newline is
+      // the explicit intent, so it is not intercepted as a candidate selection).
+      if (key.return && key.shift) {
+        setCursor((c) => c.insert("\n"));
+        return;
+      }
+
+      const typeahead = typeaheadRef.current;
+      const history = historyRef.current;
+
+      // --- typeahead takes priority over history while it is open ---
+      if (typeahead.active) {
+        if (key.upArrow) { typeahead.moveUp(); return; }
+        if (key.downArrow) { typeahead.moveDown(); return; }
+        // Tab completes the highlighted command into the buffer without
+        // submitting — for adding args (e.g. "/bypass" + Tab → "/bypass on").
+        if (key.tab) {
+          const accepted = typeahead.acceptAt();
+          if (accepted != null) {
+            setCursor(Cursor.from(accepted.text, accepted.pos));
+            stopNavigating();
+          }
+          return;
+        }
+      }
+
+      // Enter always confirms + runs the highlighted suggestion directly —
+      // matching standard command-palette UX (arrow to highlight, Enter to
+      // run) rather than "autocomplete the text, then need a second Enter".
+      if (key.return) {
+        applyEnter(cursorRef.current, typeahead.selectedIndex);
+        return;
+      }
+
+      // Swallow a stray Tab when there is no suggestion to accept.
+      if (key.tab) return;
+
+      // --- history navigation (only when typeahead is closed) ---
+      if (key.upArrow) {
+        if (!navigatingRef.current) {
+          draftRef.current = cursorRef.current.text;
+          navigatingRef.current = true;
+        }
+        const previous = history.prev();
+        if (previous != null) setCursor(Cursor.from(previous));
+        return;
+      }
+      if (key.downArrow) {
+        const next = history.next();
+        if (next != null) {
+          setCursor(Cursor.from(next));
+        } else {
+          navigatingRef.current = false;
+          setCursor(Cursor.from(draftRef.current));
+        }
+        return;
+      }
+
+      // --- cursor movement ---
+      if (key.leftArrow) {
+        setCursor((c) => (key.meta || key.ctrl ? c.wordLeft() : c.left()));
+        return;
+      }
+      if (key.rightArrow) {
+        setCursor((c) => (key.meta || key.ctrl ? c.wordRight() : c.right()));
+        return;
+      }
+
+      // --- readline shortcuts ---
+      if (key.ctrl && input === "a") { setCursor((c) => c.home()); return; }
+      if (key.ctrl && input === "e") { setCursor((c) => c.end()); return; }
+      if (key.ctrl && input === "k") { setCursor((c) => c.killToEnd()); stopNavigating(); return; }
+      if (key.ctrl && input === "u") { setCursor((c) => c.killToStart()); stopNavigating(); return; }
+      if (key.ctrl && input === "w") { setCursor((c) => c.killWord()); stopNavigating(); return; }
+
+      // Alt+B / Alt+F word motion (fallback where Ctrl+←/→ is unavailable).
+      if (key.meta && input === "b") { setCursor((c) => c.wordLeft()); return; }
+      if (key.meta && input === "f") { setCursor((c) => c.wordRight()); return; }
+
+      // Escape: while running, cancels immediately (same path as /abort), with no double-press wait.
+      if (key.escape && isRunningRef.current) {
+        onCancelRunRef.current();
+        return;
+      }
+
+      // Escape (double, within 2s) clears the line.
+      if (key.escape) {
+        const now = Date.now();
+        if (now - lastEscapeRef.current < ESCAPE_DOUBLE_MS) {
+          setCursor(Cursor.empty());
+          stopNavigating();
+          lastEscapeRef.current = 0;
+        } else {
+          lastEscapeRef.current = now;
+        }
+        return;
+      }
+
+      // Backspace and Delete both delete to the left — terminals disagree on
+      // which flag the Backspace key sets, so map both for predictable editing.
+      if (key.backspace || key.delete) {
+        setCursor((c) => c.deleteLeft());
+        stopNavigating();
+        return;
+      }
+
+      if (input && !key.ctrl && !key.meta) {
+        // Text and Enter arrived as one chunk: insert the text, then apply Enter to the result.
+        // The buffer just changed, so the first candidate is selected (editing resets the selection).
+        const { text, enter } = splitTrailingEnter(input);
+        if (enter) {
+          applyEnter(cursorRef.current.insert(text), 0);
+          return;
+        }
+        setCursor((c) => c.insert(input));
+        stopNavigating();
+      }
+    },
+    { isActive },
+  );
+
+  const hasShellPrefix = cursor.text.startsWith("!");
+  const prompt = hasShellPrefix ? "! " : "❯ ";
+  const display = hasShellPrefix ? cursor.text.slice(1) : cursor.text;
+  const displayPos = hasShellPrefix ? Math.max(0, cursor.pos - 1) : cursor.pos;
+
+  const rule = "─".repeat(Math.max(0, columns));
+  const promptColor = isShell ? COLOR.shell : COLOR.brand;
+  // prompt is always 2 display columns ("❯ " / "! ") — continuation rows indent to match.
+  const continuationIndent = "  ";
+
+  // Rows are rendered one per line instead of a single <Text> carrying an embedded "\n" —
+  // Ink does not track row position across sibling <Text> nodes when an earlier sibling
+  // contains a newline, so a cursor marker placed after such a sibling sticks to the wrong
+  // row (confirmed: shift+enter inserted the newline correctly, but the inverse cursor block
+  // stayed on the first row instead of following text typed on the new row).
+  const { lines, lineIndex, column } = new Cursor(display, displayPos).lines;
+  const commandNames = useMemo(() => commands.map((c) => c.name), [commands]);
+  const skillNames = useMemo(() => commands.filter((c) => c.kind === "skill").map((c) => c.name), [commands]);
+  // In shell mode, `/…` is not a command, so it is not highlighted. Besides the leading token, a skill
+  // name in the middle is colored (the agent reads it); a built-in in the middle is not.
+  const renderLine = (line: string, i: number, cursorColumn?: number) =>
+    toRuns(
+      line,
+      isShell ? null : findHighlightTokens(line, i, commandNames, skillNames),
+      cursorColumn,
+    ).map((run, k) => {
+      const color = run.token ? COLOR.info : undefined;
+      return run.cursor
+        ? isActive
+          ? <Text key={k} inverse color={color}>{run.text}</Text>
+          : <Text key={k} color={color}>{run.text === " " ? "" : run.text}</Text>
+        : <Text key={k} color={color}>{run.text}</Text>;
+    });
+
+  const hintWidth = Math.max(MIN_VISIBLE_WIDTH, columns - HINT_FRAME_WIDTH);
+  const argsHint = argsHintFor(cursor.text, commands);
+
+  return (
+    <Box flexDirection="column">
+      {/*
+        Full-width dividers above and below, as in Claude Code. Ink's incremental re-render alone leaves
+        debris on width changes (verified). ReplApp's resize handler hard-clears and remounts <Static> on
+        such changes, so drawing at the current width here is enough.
+      */}
+      <Text dimColor>{rule}</Text>
+      {lines.map((line, i) => {
+        const linePrefix = i === 0 ? prompt : continuationIndent;
+        return (
+          <Box key={i}>
+            <Text color={i === 0 ? promptColor : undefined}>{linePrefix}</Text>
+            {renderLine(line, i, i === lineIndex ? column : undefined)}
+          </Box>
+        );
+      })}
+      <Text dimColor>{rule}</Text>
+      {argsHint !== undefined && (
+        <Box paddingX={HINT_PADDING}>
+          <Text dimColor>{`  /${argsHint.name}${commandHintText(argsHint, hintWidth)}`}</Text>
+        </Box>
+      )}
+      {typeahead.active && typeahead.suggestions.length > 0 && (
+        <Box flexDirection="column" paddingX={HINT_PADDING}>
+          {typeahead.suggestions.map((cmd, i) => (
+            // The outer Text carries no color: a color on it would be inherited by the dimmed description of the selected row.
+            <Text key={cmd.name}>
+              <Text color={i === typeahead.selectedIndex ? COLOR.brand : undefined} dimColor={i !== typeahead.selectedIndex}>
+                {i === typeahead.selectedIndex ? "❯ " : "  "}
+                /{cmd.name}
+              </Text>
+              {/* Only the selected row carries the argument form: the long ones would bury the list. */}
+              <Text dimColor>
+                {i === typeahead.selectedIndex && cmd.args !== undefined ? commandHintText(cmd, hintWidth) : `  ${cmd.description}`}
+              </Text>
+            </Text>
+          ))}
+        </Box>
+      )}
+    </Box>
+  );
+});

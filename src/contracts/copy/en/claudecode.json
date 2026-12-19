@@ -1,0 +1,14 @@
+{
+  "runFailed": "claude run failed: {{result}}",
+  "cliNotFound": "The claude CLI was not found. Check that Claude Code is installed and on PATH.",
+  "workingDirMissing": "The working folder was not found: {{dir}} — the project may have been deleted or moved. Use `/project use <name>` to switch to another project.",
+  "exitedUnexpectedly": "The claude process exited unexpectedly (code {{code}})",
+  "exitedDetail": ": {{detail}}",
+  "endedWithoutResult": "The claude process ended without a result — it is unknown whether the answer finished, so the run failed",
+  "toolsExposedInToollessRun": "The run was stopped: tools were exposed to a run declared to run without tools.",
+  "mcpNeedsAuth": "The claude CLI has cached sponge MCP as 'needs auth'. To recover, run `rm ~/.claude/mcp-needs-auth-cache.json` and try again.",
+  "mcpConnectFailed": "The run was stopped: the MCP server connection failed, so this session cannot use tools.",
+  "noSpongeTools": "This session has no sponge tools (registry not registered) — work that needs tools is stopped.",
+  "foreignToolsExposed": "The run was stopped: tools outside sponge's policy were exposed. A claude CLI upgrade may have made the block list stale.",
+  "initUnverified": "The run was stopped: the tool list could not be verified from claude's startup response (init). The claude CLI version may have changed."
+}

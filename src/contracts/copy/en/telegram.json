@@ -1,0 +1,269 @@
+{
+  "sharedSessionNotice": "🔒 This is a shared session — personal memory is not used and files are not written.",
+  "blockedChatNotice": "🔒 This bot is owner-only and does not respond in this chat. (chat ID: {{chatId}})",
+  "blockedCallback": "This bot does not respond in this chat.",
+  "handlerFailed": "⚠️ Couldn't handle what you just sent. Please try again in a moment.",
+  "approval": {
+    "buttonLabel": {
+      "once": "Once",
+      "session": "This session",
+      "persistent": "Always",
+      "session-folder": "This session · folder",
+      "persistent-folder": "Always · folder",
+      "session-read": "This session · read only",
+      "persistent-read": "Always · read only",
+      "session-domain": "This session · whole domain",
+      "persistent-domain": "Always · whole domain",
+      "deny": "Deny",
+      "unavailable": "Deny"
+    },
+    "modeLabel": {
+      "read": "read",
+      "write": "write",
+      "delete": "delete"
+    },
+    "title": "⚠️ Approve access outside the project folder — {{toolName}} · {{mode}}",
+    "profileTitle": "⚠️ Approve a change to your user profile (USER.md) — it applies to every project",
+    "profileRemove": "− Line removed: {{line}}",
+    "profileAdd": "+ Line added: {{line}}",
+    "profileHowToAnswer": "Press a button, or reply yes / no.",
+    "cronSchedule": "When: {{schedule}}",
+    "cronWatch": "Watching: {{paths}}",
+    "cronPrompt": "Instruction:\n{{prompt}}",
+    "skipDryRunTitle": "⚠️ Register this schedule without the pre-check? — {{project}}",
+    "skipDryRunUpdateTitle": "⚠️ Change this schedule without the pre-check? — {{project}}",
+    "skipDryRunNote": "The pre-check really reads the files and web pages the instruction reads, to find tools that would be blocked. Without it you cannot know in advance what gets blocked at run time, and that responsibility is yours.",
+    "skipDryRunOnce": "Register without the pre-check",
+    "skipDryRunDeny": "Run the pre-check, then register",
+    "skipDryRunHowToAnswer": "Press a button, or reply yes (skip the pre-check) / no (run it).",
+    "skipDryRunClosed": {
+      "once": "✅ Registered without the pre-check",
+      "deny": "🔎 Pre-check, then register",
+      "timeout": "⌛ Timed out — pre-check, then go ahead"
+    },
+    "rollbackTitle": "⚠️ Roll back a suspicious write? — {{project}} · {{file}}",
+    "rollbackSources": "Source: a result from {{tools}} contained a suspected injection phrase",
+    "rollbackLines": "Lines that write added:",
+    "rollbackChangedSince": "⚠️ This file changed again after that write — rolling back also drops those changes.",
+    "rollbackOnce": "Roll back",
+    "rollbackDeny": "Keep as is",
+    "rollbackHowToAnswer": "Press a button, or reply yes (roll back) / no (keep).",
+    "rollbackClosed": {
+      "once": "↩️ Rolled back",
+      "deny": "✋ Kept as is"
+    },
+    "projectCreateTitle": "🆕 Create a new project? — {{name}}",
+    "projectDeleteTitle": "🗑️ Delete the project? — {{name}}",
+    "projectPurpose": "Description: {{purpose}}",
+    "projectArchive": "Its folder is moved to the archive: {{dir}}",
+    "projectCreateOnce": "Create",
+    "projectDeleteOnce": "Delete",
+    "projectDeny": "Cancel",
+    "projectHowToAnswer": "Press a button or answer yes/no.",
+    "projectClosedCreate": "✅ Chose to create it",
+    "projectClosedDelete": "✅ Chose to delete it",
+    "projectClosedDeny": "🚫 Cancelled",
+    "browserTitle": "🌐 Open a site in the project browser? — {{site}}",
+    "browserWindow": {
+      "anonymous": "Window: anonymous — no login, cookies are not kept",
+      "logged-in": "Window: logged in — your login on this site is used"
+    },
+    "browserDomainLine": "🌐 If you press a \"whole domain\" button: every site under {{domain}}",
+    "browserNote": "Links or redirects to another site are asked again. The window opens on the screen of the computer sponge runs on.",
+    "browserActionTitle": {
+      "click": "Press this in the logged-in window? — {{site}}",
+      "type": "Type into the logged-in window? — {{site}}",
+      "submit": "Type and submit in the logged-in window? — {{site}}"
+    },
+    "browserActionFrame": "{{site}} is shown in a frame inside the {{windowSite}} page open in the window.",
+    "browserActionElement": "Target: {{kind}} \"{{label}}\"",
+    "browserActionElementNow": "Target ({{state}}): {{kind}} \"{{label}}\"",
+    "browserActionState": {
+      "on": "now on",
+      "off": "now off",
+      "mixed": "now partly on"
+    },
+    "browserActionText": "Text: {{text}}",
+    "browserActionNote": "This may leave something on the site, so it is asked each time — this allows it once only.",
+    "browserActionSessionNote": "Pick \"this session\" to stop asking about presses on this site for this session — buttons that pay or delete, buttons with no words, presses the agent marks, and typing are still asked.",
+    "browserActionWhy": {
+      "danger-word": "⚠️ Presses on this site are allowed for this session, but this button's words say it pays, deletes or the like, so it is asked.",
+      "no-text": "⚠️ Presses on this site are allowed for this session, but this button has no words to read, so it is asked.",
+      "obscured": "⚠️ Presses on this site are allowed for this session, but this button's words cannot be taken as they look — they hold unseen or look-alike characters, or are too long to read in full — so it is asked.",
+      "marked": "⚠️ Presses on this site are allowed for this session, but the agent marked this press as leaving something on the site, so it is asked."
+    },
+    "webAddressTitle": "Open an address that first appeared after web text was read? — {{site}}",
+    "webAddressScheduleTitle": "Save a schedule that opens this address? — {{site}}",
+    "webAddressLine": "Address: {{address}}",
+    "webAddressCommand": "Command: {{command}}",
+    "webAddressFrom": {
+      "page": "From: an address in the web text that was read",
+      "agent": "From: made by the agent (not in your words, a search result or the text it read)",
+      "redirect": "From: the site being opened sent the request here"
+    },
+    "webAddressScheduleNote": "If you allow it, every run of the schedule opens this address without asking.",
+    "webAddressNote": "Opening an address sends what is written in it to that site — check that it holds nothing personal. Pick \"this session\" or \"always\" to stop asking about other addresses on this site too.",
+    "webAddressDomainLine": "If you press a \"whole domain\" button: every site under {{domain}}",
+    "webAddressCut": "⚠️ Too long — only the first {{shown}} of {{total}} characters are shown. It cannot be approved here because it cannot be seen in full; to see it, deny and ask the agent to write the address out in parts.",
+    "command": "Command: {{preview}}",
+    "commandLabel": "Command:",
+    "commandCut": "⚠️ The command is too long — only the first {{shown}} of {{total}} characters are shown. It cannot be approved here because it cannot be seen in full.",
+    "commandCutHowToAnswer": "Press the deny button or reply no.",
+    "pathsCut": "⚠️ Too many paths — only the first {{shown}} are shown ({{rest}} more). It cannot be approved here because they cannot all be seen.",
+    "folderLine": "📁 If you press a \"folder\" button: everything under {{dir}}",
+    "presumedWriteNote": "⚠️ It is not certain this command writes — a write can be allowed only once.",
+    "onceShellNote": "(Once: only this command runs, in a separate shell without your shell's environment variables)",
+    "howToAnswer": "Pick a scope with the buttons, or reply yes (once) / no.",
+    "ownerOnly": "Only the owner can approve.",
+    "expired": "This request was already handled or has expired.",
+    "closed": {
+      "once": "✅ Approved once",
+      "session": "✅ Approved for this session",
+      "persistent": "✅ Always approved",
+      "session-folder": "✅ Approved for this session — whole folder",
+      "persistent-folder": "✅ Always approved — whole folder",
+      "session-read": "✅ Reading approved for this session",
+      "persistent-read": "✅ Reading always approved",
+      "session-domain": "✅ Approved for this session — whole domain",
+      "persistent-domain": "✅ Always approved — whole domain",
+      "deny": "🚫 Denied",
+      "unavailable": "🚫 Denied",
+      "timeout": "⌛ Timed out — denied",
+      "stopped": "⏹ Stopped — denied",
+      "superseded": "↪ Replaced by a newer request — denied"
+    }
+  },
+  "run": {
+    "timedOut": "⏱️ The request timed out and was stopped.",
+    "failed": "⚠️ The request could not be processed.",
+    "retry": "Please try again.",
+    "aborted": "⏹ Stopped — {{summary}}",
+    "stopped": "⏹ Stopped",
+    "noTextReply": "✅ {{summary}} — no text reply",
+    "blockedByPolicy": "The message was not processed because of the security policy.",
+    "partialDelivery": "⚠️ An error occurred while sending the reply, so part of it may be missing.",
+    "partialDeliveryHeld": "⚠️ An error occurred while sending the reply, so part of it could not be sent. I will show you the rest before your next message.",
+    "undeliveredHeader": "The rest of a reply that could not be sent:"
+  },
+  "toolBoard": {
+    "earlierAttempt": "ran in an earlier attempt",
+    "running": "⚙ {{label}} running…",
+    "andMore": "{{shown}} and {{rest}} more",
+    "earlier": {
+      "one": "… {{count}} earlier tool",
+      "other": "… {{count}} earlier tools"
+    }
+  },
+  "stop": {
+    "ownerOnly": "Only the owner can stop a run.",
+    "nothingRunning": "Nothing is running."
+  },
+  "resume": {
+    "title": "Pick a conversation to go back to:",
+    "item": "{{n}}. [{{channel}}] {{preview}}",
+    "untitled": "(empty)",
+    "empty": "There is no conversation to go back to.",
+    "ownerOnly": "Going back to a conversation works only in the owner's 1:1 chat.",
+    "topicRefused": "A topic keeps its own conversation. Go back from the 1:1 chat instead.",
+    "buttonsOff": "Buttons are off, so you cannot pick here. Use /resume in the CLI.",
+    "busy": "A reply is in progress, so the conversation cannot change now. Pick again after it ends.",
+    "resumed": "Back in the conversation you picked. Your next message continues it.",
+    "expiredPopup": "This list has expired"
+  },
+  "commands": {
+    "project": "List, switch, create and delete projects",
+    "skills": "List skills, show one, or approve a draft",
+    "grants": "List and revoke approvals for folders outside the project",
+    "bypass": "Turn opening outside folders without approval on or off",
+    "structure": "Show, apply, discard or undo the weekly structure proposal",
+    "browser": "Open a login window in the project browser (on this computer's screen), erase its login state, or show its visit history",
+    "stop": "Stop the run in progress",
+    "resume": "Pick another conversation of this project and move this chat to it (including ones from the CLI)"
+  },
+  "channelName": {
+    "cli": "CLI",
+    "telegram": "Telegram",
+    "system": "scheduled job"
+  },
+  "project": {
+    "notPermitted": "You do not have permission.",
+    "switchedPopup": "Switched to '{{name}}'",
+    "pickExpired": "This list has expired — open /project again",
+    "switchFailedPopup": "Switch failed",
+    "switchedIndependent": "This conversation moved to project '{{name}}'. It uses the {{name}} history and files.",
+    "pickerOff": "The interactive list is turned off.\nYou can switch with `/project use <name>`.",
+    "pick": "Choose a project to switch to:",
+    "topicAlready": "This topic is already project '{{name}}'.",
+    "topicElsewhere": "Project '{{name}}' continues in the '{{name}}' topic. I sent a note there.",
+    "topicContinueHere": "Project '{{name}}' continues here.",
+    "topicLivesHere": "Project '{{name}}' lives in this topic.",
+    "topicCreated": "Created a new '{{name}}' topic. Continue there.",
+    "topicCreateFailed": "Could not create the '{{name}}' topic. The project is unchanged.",
+    "topicPick": "Pick the project for this topic. Your message will be handled once you pick:",
+    "topicPickFirst": "Pick this topic's project above first. This message was not handled.",
+    "topicHeldElsewhere": "Project '{{name}}' lives in another topic. This topic's message runs only once you pick a project that has no topic yet.",
+    "topicPickNone": "No project is left to pick for this topic. Create one with `/project new <name>`.",
+    "topicPickNew": "New project",
+    "topicBoundDefault": "This topic is now project '{{name}}'. Open another project with `/project use <name>`.",
+    "topicCreateAskNamed": "Create a new project named '{{name}}'?",
+    "topicCreateAsk": "This topic has no project yet. Create a new project?",
+    "topicCreateYes": "Yes",
+    "topicCreateNo": "No",
+    "topicCreateAskName": "Tell me the name of the new project. (lowercase letters and digits, one _ between them — e.g. blog_test)",
+    "topicCreateDeclined": "Okay. When you want one, just tell me its name.",
+    "topicProjectDeleted": "Project '{{name}}' was deleted. To start a new one here, tell me a name for it. If you don't need this topic, you can delete it.",
+    "topicDeletedSuffix": " (deleted)",
+    "topicCreateExpired": "This button has expired. Send a message in this topic again.",
+    "missedHeader": {
+      "one": "📬 {{count}} missed result",
+      "other": "📬 {{count}} missed results"
+    },
+    "missedDroppedSuffix": " ({{dropped}} more before that)",
+    "missedKinds": {
+      "cronResult": "scheduled result",
+      "securityAlert": "security alert",
+      "notice": "notice"
+    },
+    "missedDamage": {
+      "corruptCounted": {
+        "one": "⚠️ The missed-notification inbox was broken, so {{count}} notification was lost. The broken file was moved to {{backupPath}}.",
+        "other": "⚠️ The missed-notification inbox was broken, so {{count}} notifications were lost. The broken file was moved to {{backupPath}}."
+      },
+      "corruptSome": "⚠️ The missed-notification inbox was broken, so some notifications were lost. The broken file was moved to {{backupPath}}.",
+      "unreadable": "⚠️ The missed-notification inbox could not be read, so some notifications could not be shown. The file was left as it is — check the permissions of the state folder."
+    },
+    "missedFileNotSent": {
+      "gone": "📎 {{name}} — the file is no longer there, so it was not sent.",
+      "moved": "📎 {{name}} — the path now leads somewhere else, so the file was not sent.",
+      "tooLarge": "📎 {{name}} — the file has grown past the size that can be sent, so it was not sent."
+    }
+  },
+  "skillDraft": {
+    "approveButton": "Approve",
+    "showButton": "View",
+    "expired": "This button has expired — check again with /skills.",
+    "notPermitted": "You do not have permission.",
+    "approvedPopup": "Approved",
+    "failedPopup": "Could not approve"
+  },
+  "model": {
+    "reselect": "⚠️ The saved model ({{savedProfileId}}) is no longer available.\nPick a new model or reply with its number. Your last message will continue once you pick:\n{{list}}",
+    "notRecognized": "The choice was not recognized. Send your message again to start over.",
+    "saved": "The model is now \"{{profileId}}\". Continuing with your last message.",
+    "cancelled": "Model selection cancelled. Send any unprocessed message again if you still need it.",
+    "closedByMessage": "Closed the model question. Your earlier message was not processed.",
+    "expiredPopup": "This question is already closed",
+    "ownerOnlyPopup": "Only the owner can pick the model"
+  },
+  "confirmWords": {
+    "yes": [
+      "yes",
+      "y",
+      "ok"
+    ],
+    "no": [
+      "no",
+      "n"
+    ]
+  }
+}

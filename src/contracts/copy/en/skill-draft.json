@@ -1,0 +1,6 @@
+{
+  "userRootNotConfigured": "The user skills directory is not configured.",
+  "activeSkillNotFound": "No active skill was found.",
+  "frontmatterUnreadable": "The frontmatter could not be read.",
+  "injectionRejected": "Promotion to the user tier was refused: injection signatures were detected: {{signatureIds}}"
+}

@@ -1,0 +1,6 @@
+{
+  "userRootNotConfigured": "user 스킬 디렉토리가 구성되지 않았습니다.",
+  "activeSkillNotFound": "활성 스킬을 찾을 수 없습니다.",
+  "frontmatterUnreadable": "frontmatter를 읽을 수 없습니다.",
+  "injectionRejected": "인젝션 시그니처가 감지되어 user 승격을 거부했습니다: {{signatureIds}}"
+}

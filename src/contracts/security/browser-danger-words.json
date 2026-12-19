@@ -1,0 +1,21 @@
+{
+  "ko": ["결제", "구매", "구입", "송금", "이체", "환불", "예매", "예약", "주문", "삭제", "취소", "게시", "발송", "보내기", "탈퇴", "해지"],
+  "en": [
+    "pay",
+    "purchase",
+    "buy",
+    "checkout",
+    "transfer",
+    "refund",
+    "book",
+    "reserve",
+    "order",
+    "delete",
+    "remove",
+    "cancel",
+    "post",
+    "publish",
+    "send",
+    "unsubscribe"
+  ]
+}

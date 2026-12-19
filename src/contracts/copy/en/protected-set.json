@@ -1,0 +1,3 @@
+{
+  "alert": "⚠️ Security warning: a protected file changed during the run that just finished — {{labels}}. The agent's tools cannot change these files, so this may have come through a script or another way around them. If you did not edit it yourself, check the contents."
+}

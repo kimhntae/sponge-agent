@@ -1,0 +1,3 @@
+{
+  "allFailed": "All {{count}} candidates failed — last: {{lastModel}} ({{lastReason}}). Tried: {{trace}}"
+}

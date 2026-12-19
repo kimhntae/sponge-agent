@@ -1,0 +1,5 @@
+{
+  "once": "{{when}}에 한 번",
+  "recurring": "반복 \"{{expr}}\" · 다음 실행 {{when}}",
+  "noNextRun": "반복 \"{{expr}}\" · 다음 실행 시각을 알 수 없음"
+}
