@@ -1,18 +1,24 @@
 import React from "react";
 import { Box, Text, useStdout } from "ink";
 import stringWidth from "string-width";
-import { stepProgress, type WizardStep } from "../../../../../core/setup/wizard-machine.js";
+import { stepProgress, type WizardState, type WizardStep } from "../../../../../core/setup/wizard-machine.js";
 import { COLOR } from "../../theme.js";
 import type { SetupText } from "./setup-text.js";
 
-type Props = { step: WizardStep; text: SetupText["stepTitle"]; tagline: string };
+type Props = {
+  step: WizardStep;
+  text: SetupText["stepTitle"];
+  tagline: string;
+  /** The picked providers; lets the numbering leave out the apikey step when it is skipped. */
+  selectedProviders?: WizardState["selectedProviders"];
+};
 
-export function WizardStepHeader({ step, text, tagline }: Props) {
+export function WizardStepHeader({ step, text, tagline, selectedProviders }: Props) {
   // Steps without a title (language, welcome, applying, done) draw no progress either.
   const titles: Partial<Record<WizardStep, string>> = text;
   const { stdout } = useStdout();
   const cols = Math.max(40, stdout?.columns ?? 80);
-  const progress = stepProgress(step);
+  const progress = stepProgress(step, selectedProviders === undefined ? undefined : { selectedProviders });
 
   const right = progress ? `[${progress[0]}/${progress[1]}] ${titles[step] ?? ""}  ` : "";
   // A narrow window keeps the name and the step on one row and goes without the tagline.

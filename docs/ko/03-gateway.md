@@ -54,7 +54,7 @@ Gateway는 1분마다 시스템 작업 — 매일 00:05 일일 요약, 월요일
 
 `sponge setup`은 채널 설정 뒤에 실행 방식을 묻습니다. 미리 골라져 있는 값은 이렇게 정해집니다: 이미 서비스가 등록돼 있으면 상시 모드, 아니면 Telegram을 켰을 때 상시 모드·그 외에는 세션 모드.
 
-이미 설정이 있으면 `sponge setup`은 그 설정에서 시작합니다 — 프로바이더·기본 모델·도구·Telegram이 선택된 채로 뜨고, API 키·봇 토큰·검색 키는 값을 보이지 않고 `설정됨 — 그대로 두려면 Enter`로 나옵니다(Enter면 유지, 새 값을 입력하면 교체). Telegram 토큰을 바꾸지 않았고 owner가 이미 저장돼 있으면 owner 확인 단계는 건너뜁니다. 위자드가 다루지 않는 설정(Telegram `inlineButtons`, `enabled: false`로 꺼 둔 프로바이더, 그 밖의 도구·채널 설정)은 다시 돌려도 지워지지 않습니다.
+이미 설정이 있으면 `sponge setup`은 그 설정에서 시작합니다 — 공급자·기본 모델·도구·Telegram이 선택된 채로 뜨고, API 키·봇 토큰·검색 키는 값을 보이지 않고 `설정됨 — 그대로 두려면 Enter`로 나옵니다(Enter면 유지, 새 값을 입력하면 교체). Telegram 토큰을 바꾸지 않았고 owner가 이미 저장돼 있으면 owner 확인 단계는 건너뜁니다. 위자드가 다루지 않는 설정(Telegram `inlineButtons`, `enabled: false`로 꺼 둔 공급자, 그 밖의 도구·채널 설정)은 다시 돌려도 지워지지 않습니다.
 
 | 고른 것 | 지금 상태 | setup이 하는 일 |
 |---|---|---|
@@ -124,7 +124,7 @@ Gateway가 대화 밖에서 보내는 알림 — 예약 결과·보안 경고·�
 버전이 다른 Gateway는 이렇게 다룹니다. `sponge chat`·`gateway start`·`project new`가 같은 판단을 씁니다:
 
 - **유휴** — 실행 중인 작업이 없고 다른 연결도 없으면 `버전이 다른 Gateway(pid N)에 진행 중인 일이 없어 지금 버전으로 다시 시작합니다.`를 보여 주고 `sponge gateway restart`와 같은 방식으로 한 번 다시 시작한 뒤 이어서 진행합니다. 다시 시작해도 버전이 다르면(서비스 정의가 다른 설치를 가리키는 경우 등) 안내하고 멈춥니다 — `sponge gateway install`로 갱신하세요.
-- **바쁨·판단 불가** — 진행 중인 작업이나 다른 연결이 있거나, 진행 중인 일을 알 수 없거나(옛 Gateway), 이 데이터 디렉토리의 Gateway인지 확인할 수 없으면 건드리지 않고 이유와 함께 안내합니다. 끝난 뒤 `sponge gateway restart`로 맞추세요.
+- **바쁨·판단 불가** — 진행 중인 작업이나 다른 연결이 있거나, 진행 중인 일을 알 수 없거나, 이 데이터 디렉토리의 Gateway인지 확인할 수 없으면 건드리지 않고 이유와 함께 안내합니다. 끝난 뒤 `sponge gateway restart`로 맞추세요.
 - `sponge gateway status`는 같은 판단을 보여 주기만 하고 종료 코드는 0입니다.
 - 같은 버전인지는 프로토콜 번호와 빌드 식별([`status`](gateway-rpc.md#status)의 `build`)로 가립니다. 소스 체크아웃에서는 실행되는 파일(코드·런타임 자원·가이드 문서·의존 선언)을 바꾼 커밋을 받았거나(예: `git pull`로 받은 버그 수정) 그 파일들을 커밋하지 않은 채 고쳤으면 다른 버전이고, 그 밖의 파일만 바꾼 커밋은 같은 버전입니다. 배포판은 패키지 버전이 식별입니다. CLI나 Gateway가 자기 식별을 읽지 못하면 프로토콜 번호로만 가리므로, 이때 코드 변경은 `sponge gateway restart`로 직접 반영하세요(예: 상시 모드 Gateway가 보호 폴더 안을 가리키는 체크아웃의 git을 읽지 못할 때). 읽지 못했다는 것은 `build.identity_unreadable` 경고로 남습니다 — CLI는 `~/.sponge/logs/cli.log`, Gateway는 `~/.sponge/logs/gateway.log`. Gateway가 자기 식별을 읽지 못했으면 `sponge gateway status`에도 그 사실과 원인(보호 폴더 안 `.git`을 서비스가 읽지 못함)을 한 줄로 알립니다.
 
@@ -158,7 +158,7 @@ Gateway 가 자기 로그 파일에 쓰다 실패한 횟수가 0 보다 크면(�
 
 Telegram 같은 채널의 수신 폴링이 `restarting`(다시 연결하는 중)이나 `failed`(멈춤)이면 `status` 출력과 `sponge chat` 접속 안내에 채널 이름과 로그 경로를 담은 경고가 한 줄씩 나옵니다. 두 곳은 `health` 와 같은 값을 읽습니다.
 
-상시 모드에서 설치된 서비스 정의 파일이 지금 버전의 `sponge gateway install` 이 쓸 정의와 다르면(예: 설정 오류 재기동 정책이 생기기 전에 설치한 경우) `status` 가 "`sponge gateway install` 을 다시 실행해 갱신하세요" 경고와 정의 파일 경로를 한 줄로 보여 줍니다. Gateway 가 떠 있지 않을 때도 나옵니다. node·PATH·데이터 폴더처럼 설치한 환경에 따라 달라지는 값은 비교하지 않습니다.
+상시 모드에서 설치된 서비스 정의 파일이 지금 버전의 `sponge gateway install` 이 쓸 정의와 다르면 `status` 가 "`sponge gateway install` 을 다시 실행해 갱신하세요" 경고와 정의 파일 경로를 한 줄로 보여 줍니다. Gateway 가 떠 있지 않을 때도 나옵니다. node·PATH·데이터 폴더처럼 설치한 환경에 따라 달라지는 값은 비교하지 않습니다.
 
 `stop`은 `gateway.pid` 파일을 읽어 SIGTERM을 보내고, **프로세스가 실제로 끝난 것을 확인하고** 돌아옵니다(최대 7초). 그래서 `sponge gateway stop && sponge gateway start`나 `stop` 직후의 `sponge chat`이 거부되지 않습니다. 프로세스가 이미 죽어 있거나, 그 PID가 다른 프로그램에 재사용돼 Gateway가 아니면 신호를 보내지 않고 stale pid 파일만 정리하고 알립니다 — `kill -9`로 PID를 직접 찾을 필요가 없고, 무관한 프로그램이 꺼지지도 않습니다. 상시 모드에서 `stop`하면 "다음 로그인 때 다시 시작됩니다"라고 안내합니다. 알 수 없는 서브커맨드는 종료 코드 1입니다.
 
@@ -182,10 +182,10 @@ sponge gateway uninstall   # 중지하고 제거
 
 - **재기동 조건**: 비정상 종료(크래시·`kill -9`)만 OS가 되살립니다. `sponge gateway stop`은 의도된 종료라 되살리지 않습니다 — 서비스를 다시 올리려면 `sponge gateway start`(또는 다음 로그인).
 - **macOS 에서 직전 기동 직후의 `restart`**: launchd 는 서비스를 60초 간격으로만 다시 올립니다. 직전 기동 60초 안에 `sponge gateway restart` 를 하면 안내 한 줄을 내고 그 간격이 찰 때까지 기다린 뒤 Gateway 가 응답하면 정상(종료 코드 0)으로 끝납니다. 그 사이에 `sponge gateway stop` 을 하면 아직 올라오지 않은 서비스를 내려 다시 뜨지 않게 합니다.
-- **설정 오류는 되살리지 않습니다**: 설정 파일이 손상됐거나 `tool-policy.yaml` 이 틀려 Gateway 가 뜨지 않으면 종료 코드 78 로 끝납니다. 고치기 전에는 다시 띄워도 같은 이유로 끝나므로 Linux(systemd)는 다시 띄우지 않고, macOS(launchd)는 종료 코드로 멈출 수 없어 1분에 한 번만 다시 시도합니다(오래 돌다 크래시한 Gateway 는 지금처럼 바로 되살립니다). 파일을 고친 뒤 `sponge gateway restart` 로 바로 올리세요. **이전에 등록한 서비스는 `sponge gateway install` 을 다시 실행해야 이 정책이 들어갑니다** — 그 전에는 설정 오류에도 10초(macOS)·5초(Linux)마다 다시 뜨며 `daemon.log` 를 채웁니다.
-- **idle 종료 없음**: 서비스가 띄운 Gateway는 CLI 연결·예약 유무와 상관없이 스스로 종료하지 않습니다. 서비스 정의에 표지(`SPONGE_GATEWAY_SERVICE=1`)가 들어가기 때문입니다. **이전에 등록한 서비스는 `sponge gateway install`을 다시 실행해야 표지가 들어갑니다**(`sponge gateway status`가 안내).
+- **설정 오류는 되살리지 않습니다**: 설정 파일이 손상됐거나 `tool-policy.yaml` 이 틀려 Gateway 가 뜨지 않으면 종료 코드 78 로 끝납니다. 고치기 전에는 다시 띄워도 같은 이유로 끝나므로 Linux(systemd)는 다시 띄우지 않고, macOS(launchd)는 종료 코드로 멈출 수 없어 1분에 한 번만 다시 시도합니다(오래 돌다 크래시한 Gateway 는 바로 되살립니다). 파일을 고친 뒤 `sponge gateway restart` 로 바로 올리세요.
+- **idle 종료 없음**: 서비스가 띄운 Gateway는 CLI 연결·예약 유무와 상관없이 스스로 종료하지 않습니다. 서비스 정의에 표지(`SPONGE_GATEWAY_SERVICE=1`)가 들어가기 때문입니다.
 - **install 순서**: `install`은 이미 실행 중인 Gateway를 먼저 종료한 뒤 등록합니다. 종료가 확인되지 않으면 등록하지 않습니다.
-- **다른 데이터 폴더의 등록은 바꾸지 않습니다**: 서비스는 계정에 하나뿐입니다. 이미 등록된 서비스가 다른 데이터 폴더(`SPONGE_DATA_DIR`)의 Gateway면 `install`·`uninstall`은 아무것도 바꾸지 않고 그 서비스의 데이터 폴더·포트·정의 파일을 알린 뒤 종료 코드 1로 끝납니다(아무것도 종료하지 않습니다). 그래도 바꾸려면 `--force`를 붙이세요(`sponge gateway install --force`). `sponge setup`에서 상시 모드를 골랐을 때도 같은 안내로 멈춥니다. 같은 데이터 폴더에서 `PORT`만 바꾼 재설치는 지금처럼 덮어씁니다.
+- **다른 데이터 폴더의 등록은 바꾸지 않습니다**: 서비스는 계정에 하나뿐입니다. 이미 등록된 서비스가 다른 데이터 폴더(`SPONGE_DATA_DIR`)의 Gateway면 `install`·`uninstall`은 아무것도 바꾸지 않고 그 서비스의 데이터 폴더·포트·정의 파일을 알린 뒤 종료 코드 1로 끝납니다(아무것도 종료하지 않습니다). 그래도 바꾸려면 `--force`를 붙이세요(`sponge gateway install --force`). `sponge setup`에서 상시 모드를 골랐을 때도 같은 안내로 멈춥니다. 같은 데이터 폴더에서 `PORT`만 바꾼 재설치는 그대로 덮어씁니다.
 - **응답 확인**: 등록한 뒤 Gateway가 실제로 응답하는지 기다려 확인합니다. 응답이 없으면 종료 코드 1로 끝나며 `daemon.log` 경로와 등록을 되돌리는 방법(`sponge gateway uninstall`)을 알려 줍니다(서비스 등록은 그대로 남습니다). `sponge setup`에서 상시 모드를 골랐을 때도 같습니다.
 - **macOS 보호 폴더**: sponge가 `~/Documents`·`~/Desktop`·`~/Downloads` 아래에 있으면 서비스로 뜬 node가 보이지 않는 권한 창에서 멈춰 응답하지 않을 수 있습니다. 위 응답 확인이 실패하고 설치 위치가 그 아래면 원인 후보로 안내합니다 — sponge를 보호 폴더 밖(예: `~/sponge`)으로 옮겨 다시 설치하거나, 시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에 node를 추가하세요.
 - **환경변수**: `SPONGE_DATA_DIR`·`PORT`·`PATH`만 install 시점의 셸 값이 서비스 정의에 들어갑니다. **API 키는 전달되지 않습니다** — `sponge setup`이 저장한 `~/.sponge/config/sponge.config.json`의 키가 쓰입니다(셸에만 export한 키는 서비스가 못 봅니다).

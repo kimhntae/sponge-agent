@@ -21,7 +21,12 @@ export interface ListModelsInput {
   readonly baseUrl: string | null;
   /** Returned unchanged when the listing fails or finds nothing usable. */
   readonly fallback: ModelProfileEntry[];
-  /** Window for a listed model whose listing gives none. */
+  /**
+   * The window the caller already knows for a model id (the built-in list). Read when the listing gives none, before
+   * any default; a window the listing does give always wins.
+   */
+  readonly knownContextWindow?: (model: string) => number | undefined;
+  /** Window for a listed model whose listing gives none and the caller knows none for. */
   readonly defaultContextWindow: number;
   /**
    * How long the listing may take before it is cancelled. Each family wires this into its SDK or `fetch` so the

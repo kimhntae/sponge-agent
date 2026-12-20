@@ -1,3 +1,4 @@
+import { ProviderAuthError } from "../../../src/contracts/providers/auth-failure.js";
 import { describe, it, expect } from "vitest";
 import * as AnthropicSdk from "@anthropic-ai/sdk";
 import * as OpenAISdk from "openai";
@@ -273,4 +274,13 @@ describe("classifyError — 없는 모델 (T-2042)", () => {
   it("HTTP 404 는 not_found", () => {
     expect(classifyError(Object.assign(new Error("404 not_found_error: model: claude-haiku-9"), { status: 404 }))).toBe("not_found");
   });
+});
+
+describe("classifyError — provider 가 알아본 인증 실패 (T-2119)", () => {
+  it.each(["claude 실행 실패: Not logged in", "429 rate limit", "request timeout", "402 credit balance"])(
+    "F1 ProviderAuthError 는 글이 무엇이든 auth 다: %s",
+    (message) => {
+      expect(classifyError(new ProviderAuthError(message))).toBe("auth");
+    },
+  );
 });

@@ -4,7 +4,7 @@
   "notSet": "(미설정)",
   "editHint": "[e] 수정",
   "stepTitle": {
-    "provider": "Provider 선택",
+    "provider": "공급자 선택",
     "apikey": "API Key 입력",
     "model": "모델 선택",
     "tools": "도구 설정",
@@ -15,13 +15,14 @@
   },
   "welcomeHint": "Enter로 설정 시작  ·  Esc / Ctrl+C로 취소",
   "footerHint": "↑↓ 이동  ·  Space 선택  ·  Enter 다음  ·  Esc 이전  ·  Ctrl+C 취소",
+  "footerHintNoSpace": "↑↓ 이동  ·  Enter 다음  ·  Esc 이전  ·  Ctrl+C 취소",
   "applying": "Gateway 실행 방식을 적용하는 중... (최대 1분 정도)",
   "saving": "저장 중...",
   "saveFailed": "저장 실패: {{error}}",
   "backHint": "Esc 눌러 이전 단계로 돌아가세요.",
   "needsTty": "대화형 터미널이 필요합니다. 비대화형 환경에서는 환경변수로 API 키를 직접 설정하세요.\n  {{keyEnvNames}}",
   "provider": {
-    "title": "AI 프로바이더 선택",
+    "title": "AI 공급자 선택",
     "hint": "Space로 선택/해제, Enter로 다음, Esc로 이전",
     "claudeCodeHint": "claude 설치 필요, API 키 불필요",
     "localServerHint": "서버 실행 필요, API 키 불필요",
@@ -34,7 +35,9 @@
   "apiKey": {
     "title": "{{name}} API 키",
     "hint": "입력 후 Enter, Esc로 이전",
-    "replaceHint": "(바꾸려면 새 키 입력)"
+    "replaceHint": "(바꾸려면 새 키 입력)",
+    "checking": "키를 확인하는 중... (Esc 이전)",
+    "unconfirmed": "{{name}} API 키가 맞는지 확인하지 못했습니다 — 입력한 키를 그대로 씁니다."
   },
   "model": {
     "title": "기본 모델 선택",
@@ -49,7 +52,7 @@
     "backend": "검색 백엔드:",
     "claudeNative": "✓ claude-native (자동 — 별도 키 불필요)",
     "keySet": "✓ {{name}} Search (API 키 설정됨)",
-    "noBackend": "⚠ 사용 가능한 검색 백엔드 없음 — claude provider를 선택하거나 {{names}} API 키를 입력하세요([e])",
+    "noBackend": "⚠ 사용 가능한 검색 백엔드 없음 — Claude Code CLI 를 고르거나 {{names}} API 키를 입력하세요([e])",
     "advanced": "고급: 전용 검색 API 키 (선택 — claude-native를 우회하거나 보강할 때만)",
     "keyPrompt": "{{name}} API 키 입력 후 Enter:",
     "keyEnvHint": "(환경 변수 {{envVar}} 로도 줄 수 있음)",
@@ -132,10 +135,11 @@
     "hint": "Enter로 저장하고 적용, Esc로 이전",
     "ownerId": " (owner ID {{id}})",
     "enabled": "활성화",
+    "enabledNoBackend": "켜 둠 — 검색 수단 없음",
     "disabled": "비활성화",
     "backend": "백엔드:",
-    "noBackend": "없음 — claude provider 선택 또는 {{names}} 키 필요",
-    "providerLabel": "프로바이더:",
+    "noBackend": "Claude Code CLI 를 고르거나 {{names}} 키를 넣으세요",
+    "providerLabel": "공급자:",
     "defaultModelLabel": "기본 모델:",
     "channelsLabel": "채널:",
     "webSearchLabel": "웹 검색:",

@@ -15,6 +15,7 @@
   },
   "welcomeHint": "Enter to start setup  ·  Esc / Ctrl+C to cancel",
   "footerHint": "↑↓ move  ·  Space select  ·  Enter next  ·  Esc back  ·  Ctrl+C cancel",
+  "footerHintNoSpace": "↑↓ move  ·  Enter next  ·  Esc back  ·  Ctrl+C cancel",
   "applying": "Applying how the Gateway runs... (up to about a minute)",
   "saving": "Saving...",
   "saveFailed": "Save failed: {{error}}",
@@ -34,7 +35,9 @@
   "apiKey": {
     "title": "{{name}} API Key",
     "hint": "Type it and press Enter, Esc to go back",
-    "replaceHint": "(type a new key to replace it)"
+    "replaceHint": "(type a new key to replace it)",
+    "checking": "Checking the key... (Esc to go back)",
+    "unconfirmed": "Could not check the {{name}} API key — it is kept as entered."
   },
   "model": {
     "title": "Choose the default model",
@@ -49,7 +52,7 @@
     "backend": "Search backend:",
     "claudeNative": "✓ claude-native (automatic — no extra key needed)",
     "keySet": "✓ {{name}} Search (API key set)",
-    "noBackend": "⚠ No search backend available — select the claude provider or enter a {{names}} API key ([e])",
+    "noBackend": "⚠ No search backend available — choose Claude Code CLI or enter a {{names}} API key ([e])",
     "advanced": "Advanced: dedicated search API key (optional — only to bypass or supplement claude-native)",
     "keyPrompt": "Type the {{name}} API key and press Enter:",
     "keyEnvHint": "(or set the {{envVar}} environment variable)",
@@ -132,9 +135,10 @@
     "hint": "Enter to save and apply, Esc to go back",
     "ownerId": " (owner ID {{id}})",
     "enabled": "enabled",
+    "enabledNoBackend": "on — no search backend",
     "disabled": "disabled",
     "backend": "backend:",
-    "noBackend": "none — select the claude provider or add a {{names}} key",
+    "noBackend": "choose Claude Code CLI or add a {{names}} key",
     "providerLabel": "Provider:",
     "defaultModelLabel": "Default model:",
     "channelsLabel": "Channels:",

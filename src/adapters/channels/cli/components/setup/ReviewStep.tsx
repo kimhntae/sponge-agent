@@ -22,6 +22,12 @@ export function ReviewStep({ state, configPath, onConfirm, onPrev, text }: Props
   });
 
   const providers = [...state.selectedProviders];
+  // The backend web search will really use; undefined when it is on but nothing can search.
+  const searchBackendName = state.selectedProviders.has(MCP_BRIDGE_PROVIDER_ID)
+    ? "claude-native (auto)"
+    : KEYED_SEARCH_BACKENDS.find(
+        ({ id }) => state.tools.webSearch.apiKeys[id] || state.keptSecrets.searchApiKeys.has(id),
+      )?.displayName;
   const home = process.env["HOME"] ?? "";
   const displayPath = home && configPath.startsWith(home)
     ? "~" + configPath.slice(home.length)
@@ -50,14 +56,21 @@ export function ReviewStep({ state, configPath, onConfirm, onPrev, text }: Props
         </Text>
         <Text>
           <Text dimColor>{padLabel(text.review.webSearchLabel, 15)}</Text>
-          {state.tools.webSearch.enabled ? text.review.enabled : text.review.disabled}
-          {state.tools.webSearch.enabled && (
+          {!state.tools.webSearch.enabled
+            ? text.review.disabled
+            : searchBackendName === undefined
+              ? text.review.enabledNoBackend
+              : text.review.enabled}
+          {state.tools.webSearch.enabled && searchBackendName !== undefined && (
             <Text dimColor>
               {" "}
-              ({text.review.backend} {state.selectedProviders.has(MCP_BRIDGE_PROVIDER_ID)
-                ? "claude-native (auto)"
-                : (KEYED_SEARCH_BACKENDS.find(({ id }) => state.tools.webSearch.apiKeys[id])?.displayName ??
-                  text.review.noBackend(KEYED_SEARCH_BACKENDS.map((b) => b.displayName).join(", ")))})
+              ({text.review.backend} {searchBackendName})
+            </Text>
+          )}
+          {state.tools.webSearch.enabled && searchBackendName === undefined && (
+            <Text dimColor>
+              {" "}
+              ({text.review.noBackend(KEYED_SEARCH_BACKENDS.map((b) => b.displayName).join(", "))})
             </Text>
           )}
         </Text>

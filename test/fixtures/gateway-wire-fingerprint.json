@@ -1,7 +1,7 @@
 {
   "protocol": 47,
-  "scheme": 2,
-  "fingerprint": "8544f0e6fbf1d0774da7ae2457db1a7c4599ee641f1c9c9fc5c2b3c906876d2a",
+  "scheme": 3,
+  "fingerprint": "c5e0618a30ca2425f58f455dd129b413f9d744fccb4fde3f33891376af61bd98",
   "decls": [
     "src/contracts/channels/adapter.ts#ChannelHealth",
     "src/contracts/channels/local-channel.ts#LOCAL_BINDING_PREFIX",
@@ -19,7 +19,6 @@
     "src/contracts/gateway/admin-params.ts#SkillParams",
     "src/contracts/gateway/client-hello.ts#ConnectClient",
     "src/contracts/gateway/client-hello.ts#ConnectParams",
-    "src/contracts/gateway/client-hello.ts#SPONGE_VERSION",
     "src/contracts/gateway/command-responses.ts#ContextEntry",
     "src/contracts/gateway/command-responses.ts#ContextEntrySchema",
     "src/contracts/gateway/command-responses.ts#ContextInspectResponse",

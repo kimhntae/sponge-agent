@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Box, Text, useInput } from "ink";
 import { providerDescriptor, type ProviderId } from "../../../../../contracts/providers/descriptor.js";
+import type { KeyCheck } from "../../../../../core/setup/wizard-machine.js";
 import { COLOR } from "../../theme.js";
 import type { SetupText } from "./setup-text.js";
 import { splitTrailingEnter } from "../../input/coalesced-enter.js";
@@ -28,11 +29,25 @@ type Props = {
   onPrev: () => void;
   error: string | null;
   attempted: boolean;
+  /** The provider is being asked about the key: only Esc works until the answer. */
+  checking?: boolean;
+  /** The refusal on screen, a new object for each one: a new one empties the field. */
+  rejection?: KeyCheck | undefined;
+  /** Warning about the key of the step before (`KeyCheck` `unconfirmed`). */
+  warning?: string | undefined;
   text: Pick<SetupText, "apiKey" | "keptSecret" | "typing">;
 };
 
-export function ApiKeyStep({ provider, currentValue, kept, onKeep, index, total, onSubmit, onPrev, error, attempted, text }: Props) {
+export function ApiKeyStep({ provider, currentValue, kept, onKeep, index, total, onSubmit, onPrev, error, attempted, checking = false, rejection, warning, text }: Props) {
   const [buffer, setBuffer] = useState(currentValue);
+  const [seenRejection, setSeenRejection] = useState(rejection);
+
+  // Emptied while rendering, so the field is empty in the same frame that shows the refusal. An effect would run
+  // after that frame and erase what was typed in between; a remount would lose it, as input is not listened to yet.
+  if (rejection !== seenRejection) {
+    setSeenRejection(rejection);
+    if (rejection) setBuffer("");
+  }
 
   const submit = (value: string) => {
     if (kept && value === "") onKeep();
@@ -40,12 +55,13 @@ export function ApiKeyStep({ provider, currentValue, kept, onKeep, index, total,
   };
 
   useInput((input, key) => {
-    if (key.return) {
-      submit(buffer);
-      return;
-    }
     if (key.escape) {
       onPrev();
+      return;
+    }
+    if (checking) return;
+    if (key.return) {
+      submit(buffer);
       return;
     }
     if (key.backspace || key.delete) {
@@ -64,6 +80,7 @@ export function ApiKeyStep({ provider, currentValue, kept, onKeep, index, total,
 
   return (
     <Box flexDirection="column" marginTop={1}>
+      {warning && <Text color={COLOR.warning} dimColor>{warning}</Text>}
       <Text bold>
         {keyTitle(provider, text.apiKey.title)}{" "}
         <Text dimColor>({index + 1}/{total})</Text>
@@ -77,7 +94,12 @@ export function ApiKeyStep({ provider, currentValue, kept, onKeep, index, total,
           <Text>{masked || <Text dimColor>{text.typing}</Text>}</Text>
         )}
       </Box>
-      {error && (
+      {checking && (
+        <Box marginTop={1}>
+          <Text dimColor>{text.apiKey.checking}</Text>
+        </Box>
+      )}
+      {!checking && error && (
         <Box marginTop={1}>
           <Text color={attempted ? COLOR.danger : undefined} dimColor={!attempted}>
             {error}

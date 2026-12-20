@@ -121,6 +121,7 @@ export class OpenAIAttemptExecutor {
       deps,
       model,
       providerName: this.providerId,
+      apiKey: this.options.apiKey,
       usageAggregator,
       logger,
       pictureRefusals: this.options.pictureRefusals,

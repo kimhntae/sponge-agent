@@ -13,9 +13,10 @@ import { loadDefaultModel } from "../../platform/config/model-config.js";
 import { isLocalModelServer, providerDescriptor, type ProviderCredential, type ProviderId } from "../../contracts/providers/descriptor.js";
 import { providerEndpoint, type ProviderSettings } from "../../contracts/providers/endpoint.js";
 import { modelListOrder } from "../../contracts/providers/static-models.js";
-import { staticProfilesOf, withAddedModels } from "../../core/models/static-profiles.js";
+import { builtInContextWindow, staticProfilesOf, withAddedModels } from "../../core/models/static-profiles.js";
 import { FAMILY_FACTORIES, credentialFor, wireKeyOf } from "../../adapters/providers/registrations.js";
-import { LIST_MODELS_TIMEOUT_MS } from "../../adapters/providers/_common/list-models.js";
+import { LIST_MODELS_TIMEOUT_MS, type ListFailure } from "../../adapters/providers/_common/list-models.js";
+import type { KeyCheckResult } from "../../core/setup/wizard-machine.js";
 import { detectDefaultModelMismatch } from "../../core/models/detect-default-model-mismatch.js";
 import { normalizeModelRef } from "../../core/models/model-ref.js";
 import { pickDefaultProfile } from "../../core/models/default-profile.js";
@@ -60,7 +61,7 @@ async function modelsOf(
   settings: ProviderSettings = {},
   previous: readonly ModelProfileEntry[] = [],
   logger?: StructuredLogger,
-  onListFailed?: (provider: ProviderId) => void,
+  onListFailed?: (provider: ProviderId, failure: ListFailure) => void,
 ): Promise<ModelProfileEntry[]> {
   const descriptor = providerDescriptor(id);
   const staticFallback = staticProfilesOf(id, settings);
@@ -77,10 +78,11 @@ async function modelsOf(
     apiKey: wireKeyOf(descriptor, credential),
     baseUrl: endpoint.baseUrl,
     fallback,
+    knownContextWindow: (model) => builtInContextWindow(id, model),
     defaultContextWindow: endpoint.contextWindow,
     timeoutMs: LIST_MODELS_TIMEOUT_MS,
     onFailure: (failure) => {
-      onListFailed?.(id);
+      onListFailed?.(id, failure);
       logger?.warn("models.list_failed", {
         provider: id,
         reason: failure.reason,
@@ -109,6 +111,28 @@ export async function getLiveModelCandidates(params: {
     }),
   );
   return results.flat();
+}
+
+/**
+ * Setup wizard only: whether the provider accepts the key just entered, read from the same listing the model step
+ * uses (T-2119) — there is no second way of asking. A provider that is not listed live cannot be asked: its listing
+ * may be public (OpenRouter answers a wrong key with 200), so it is `unconfirmed` and no request is made. Only an
+ * answer that the key itself is wrong rejects it. A 403 is an `auth` failure too, but it says the key may not list
+ * models: a key restricted that way still works in a chat, so it is `unconfirmed` (T-2125). Offline or a slow server
+ * must not stop the setup either, nor an error nobody expected.
+ */
+export async function checkProviderKey(params: { provider: ProviderId; apiKey: string }): Promise<KeyCheckResult> {
+  const { provider, apiKey } = params;
+  if (providerDescriptor(provider).modelListing !== "live") return "unconfirmed";
+  const failures: ListFailure[] = [];
+  try {
+    await modelsOf(provider, apiKey, undefined, {}, [], undefined, (_id, failure) => failures.push(failure));
+  } catch (_error) {
+    // The user is told the key could not be checked. The error itself may quote the key, so it goes nowhere.
+    return "unconfirmed";
+  }
+  if (failures.length === 0) return "accepted";
+  return failures.some((failure) => failure.reason === "auth" && failure.status !== 403) ? "rejected" : "unconfirmed";
 }
 
 /**

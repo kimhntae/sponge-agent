@@ -59,6 +59,6 @@ describe("provider 선택 순서와 키 단계 (C-42)", () => {
       { columns: 100 },
     );
     // T-337: the label follows the language (it was hard-coded English before).
-    expect(out).toContain("프로바이더:    claudecode, anthropic, google");
+    expect(out).toContain("공급자:        claudecode, anthropic, google");
   });
 });

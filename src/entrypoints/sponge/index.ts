@@ -6,12 +6,14 @@ import { needsSetup } from '../../platform/config/wizard-config-store.js';
 import { getDefaultConfigPath } from '../../platform/config/default-paths.js';
 import { setupBlockedByConfig } from '../../platform/config/config-file.js';
 import { resolveTsxCli } from './commands/gateway-process.js';
+import { resolveLocale } from '../../core/locale/resolve-locale.js';
 import { loadLocale } from '../../platform/locale/os-locale.js';
 import { spongeText } from './sponge-text.js';
 import { withFirstMessage } from '../cli/first-message.js';
 import { withConnectNotices } from '../cli/connect-notices.js';
 import { withFirstChat } from '../cli/first-chat.js';
 import type { ChatConnectNotice } from '../../contracts/channels/chat-connect-notices.js';
+import { isVersionFlag } from './commands/version.js';
 import { FIRST_PROJECT_BLOCKED, FIRST_PROJECT_CANCELLED } from './commands/first-project.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -20,7 +22,10 @@ const [,, command = 'help'] = process.argv;
 
 // The display language is settled once here, before any output — the help text included. It never throws:
 // a missing or broken config falls back to the OS locale.
-const { locale } = await loadLocale(getDefaultConfigPath());
+// `--version` prints no copy, so it takes the neutral default without touching the config or the OS.
+const { locale } = isVersionFlag(command)
+  ? { locale: resolveLocale(undefined, undefined) }
+  : await loadLocale(getDefaultConfigPath());
 const text = spongeText(locale);
 
 switch (command) {
@@ -42,6 +47,10 @@ switch (command) {
   case 'doctor':
     await runDoctor();
     break;
+  case '--version':
+  case '-v':
+    await runVersion();
+    break;
   case 'help':
   case '--help':
   case '-h':
@@ -51,6 +60,17 @@ switch (command) {
     process.stderr.write(text.entry.unknownCommand(command));
     printHelp(process.stderr);
     process.exitCode = 1;
+}
+
+async function runVersion(): Promise<void> {
+  const { runVersionCommand } = await import('./commands/version.js');
+  const { packageRootOf, readBuildIdentity } = await import('../../platform/identity/build-identity.js');
+  const { SPONGE_VERSION } = await import('../../contracts/gateway/client-hello.js');
+  process.exitCode = await runVersionCommand({
+    readIdentity: () => readBuildIdentity({ packageRoot: packageRootOf(), version: SPONGE_VERSION }),
+    packageVersion: SPONGE_VERSION,
+    stdout: (out) => process.stdout.write(out),
+  });
 }
 
 async function runGateway(): Promise<void> {
@@ -105,7 +125,7 @@ async function runSetup(): Promise<void> {
   const { runSetupCommand } = await import('./commands/setup.js');
   const { createSetupGatewayPort } = await import('./commands/setup-gateway.js');
   const { createRealGatewayDeps } = await import('./commands/gateway.js');
-  const { getLiveModelCandidates } = await import('../../app/bootstrap/model-selection.js');
+  const { checkProviderKey, getLiveModelCandidates } = await import('../../app/bootstrap/model-selection.js');
   // The wizard's one channel slot is Telegram: its config section and its owner-claim bot come from the channel.
   const { telegramSetupDescriptor } = await import('../../adapters/channels/telegram/setup-descriptor.js');
   const { createTelegramClaimBot } = await import('../../adapters/channels/telegram/claim-bot.js');
@@ -115,6 +135,7 @@ async function runSetup(): Promise<void> {
       runSetupWizard({
         ...options,
         fetchLiveModels: getLiveModelCandidates,
+        checkProviderKey,
         channelSetup: telegramSetupDescriptor,
         createClaimBot: createTelegramClaimBot,
         randomBytes,

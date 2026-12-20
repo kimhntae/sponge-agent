@@ -15,6 +15,8 @@ type Props = {
   attempted: boolean;
   /** True while the latest model list is fetched from the provider API; models is the static fallback. */
   loading?: boolean;
+  /** Warning about the key of the step before (`KeyCheck` `unconfirmed`). */
+  warning?: string | undefined;
   text: SetupText["model"];
 };
 
@@ -27,6 +29,7 @@ export function ModelStep({
   error,
   attempted,
   loading,
+  warning,
   text,
 }: Props) {
   const models = withCurrentModel(candidates, currentModel, text.currentSetting);
@@ -48,6 +51,7 @@ export function ModelStep({
 
   return (
     <Box flexDirection="column" marginTop={1}>
+      {warning && <Text color={COLOR.warning} dimColor>{warning}</Text>}
       <Text bold>{text.title}</Text>
       <Text dimColor>{text.hint}</Text>
       {loading && (

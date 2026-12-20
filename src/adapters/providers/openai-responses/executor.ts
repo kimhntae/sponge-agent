@@ -138,6 +138,7 @@ export class OpenAIResponsesAttemptExecutor {
       deps: buildDeps(this.options, model),
       model,
       providerName: this.providerId,
+      apiKey: this.options.apiKey,
       usageAggregator,
       logger,
       pictureRefusals: this.options.pictureRefusals,

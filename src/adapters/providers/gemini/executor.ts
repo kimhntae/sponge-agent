@@ -11,6 +11,7 @@ import { throwIfContextOverflow, GEMINI_OVERFLOW_PATTERNS } from "../_common/ove
 import { sanitizeGeminiSchema } from "./schema-sanitize.js";
 import { GEMINI_API_VERSION } from "./api-version.js";
 import { asConnectionFailure } from "./connection-failure.js";
+import { asInvalidKeyFailure } from "./invalid-key.js";
 
 /** Output token cap per model call. An answer that reaches it is reported as cut off (`run-loop.ts`). */
 const OUTPUT_TOKEN_LIMIT = 4096;
@@ -138,6 +139,7 @@ export class GeminiAttemptExecutor {
       deps,
       model,
       providerName: this.providerId,
+      apiKey: this.options.apiKey,
       usageAggregator,
       logger,
       pictureRefusals: this.options.pictureRefusals,
@@ -159,7 +161,7 @@ export class GeminiAttemptExecutor {
           }, requestOptions);
         } catch (error) {
           throwIfContextOverflow(error, GEMINI_OVERFLOW_PATTERNS);
-          throw asConnectionFailure(error);
+          throw asInvalidKeyFailure(asConnectionFailure(error));
         }
 
         // A cut stream rejects `streamResult.response` too, but it is only awaited after the loop below finishes.

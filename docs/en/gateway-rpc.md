@@ -39,7 +39,7 @@ The client replies with the `connect` method:
 
 The connection succeeds only if the server's protocol number is within `minProtocol`–`maxProtocol`; outside that range the server closes the connection. The numbers in the example are the server's number at the time of writing — set your range from the `expectedProtocol` the server returns ([below](#common-error-frames)).
 
-The number is raised only for a **breaking change** (a field removed, a meaning changed, a required field added). Optional fields are added without raising it, so a client should ignore fields it does not know. Which build the server runs is told not by the number but by the build identity (`server.version` in `hello-ok`, `build` in [`status`](#status)) — an opaque string meant only for comparing whether two builds are the same.
+The number is raised only for a **breaking change** (a field removed, a meaning changed, a required field added). Optional fields are added without raising it, so a client should ignore fields it does not know, and expect a Gateway of an earlier release to lack optional fields added later. Which build the server runs is told not by the number but by the build identity (`server.version` in `hello-ok`, `build` in [`status`](#status)) — an opaque string meant only for comparing whether two builds are the same.
 
 The four `client` fields (`id`, `version`, `platform`, `mode`) are all required strings. `authToken` is optional and must be a string.
 
@@ -122,9 +122,9 @@ The session-confirmation request the CLI sends right after connecting. It is **t
 | `sessionKey` | — | If omitted, **the server decides** — it resolves the project from the chat-room binding (`lastProject`) and fixes `project:<id>:cli:main` |
 | `wantsMissed` | — | If `true`, notifications that piled up while no window was open for this project (cron results, security alerts, sponge notices) are returned in the response as `missed`, and the server-side inbox is emptied. Only clients that can display them should send it — without it, the inbox is left untouched |
 | `wantsRecent` | — | If `true`, the response carries `recent` (the session's last 10 turns, the same record `/resume` returns) and `activeRunId` (the id of the run in progress); if lines a newer build wrote were skipped in that conversation, it also carries `recentNewerLines` (how many). Send it on the first connect only — sending it again on a reconnect or project switch makes the client redraw a screen that already shows them |
-| `channelKey` | — | The unique key this window chose for itself (`cli:w-…`). The connection remembers it, and a `project.*` request carrying the same key is answered for the project this window shows. A key that is not a window key is rejected; omitted (older CLI) means `cli:default` |
+| `channelKey` | — | The unique key this window chose for itself (`cli:w-…`). The connection remembers it, and a `project.*` request carrying the same key is answered for the project this window shows. A key that is not a window key is rejected; omitted means `cli:default` |
 
-`activeRunId` is the id of the run in progress as of the moment the response was built — the run this seat started, or else a run another seat (such as the Telegram 1:1) started in the conversation this seat points at. This connection receives that run's later events; pieces already sent are not sent again. The optional `activeRunChannel` sent with it is the channel of the seat that started that run (`cli`, `telegram`): a window that joins midway never receives that run's `run.started`, so it labels the turn from this value (protocol 17). It is left out for a run with no known channel.
+`activeRunId` is the id of the run in progress as of the moment the response was built — the run this seat started, or else a run another seat (such as the Telegram 1:1) started in the conversation this seat points at. This connection receives that run's later events; pieces already sent are not sent again. The optional `activeRunChannel` sent with it is the channel of the seat that started that run (`cli`, `telegram`): a window that joins midway never receives that run's `run.started`, so it labels the turn from this value. It is left out for a run with no known channel.
 
 The response may carry the optional field `missed: { items: [{kind, sessionKey, text, ts}], dropped }` (`kind` is `cronResult`, `securityAlert` or `notice` — `notice` is a maintenance notice from sponge, such as a structure cleanup proposal or a system job that keeps failing, and arrives as a `cronResult` event while a window is open; `dropped` is the number of items discarded beyond the cap of 20). If the inbox file itself was broken and moved aside, or could not be read, the optional field `damage: [{kind: "corrupt", ts, backupPath, lost?} | {kind: "unreadable", ts}]` comes with it — `lost` is how many notifications the broken file held (only when they could be counted), and `backupPath` is where the file was moved. A broken inbox is reported once; an unreadable one once each time the Gateway starts. This call records the connection as a window with that project open — from then on, that project's cron results and security alerts go to **all** authenticated connections that have the project open, and are put in the inbox above only when there is none.
 
@@ -135,7 +135,7 @@ The optional field `cronJobs: [{jobId, running, nextRunAtMs?}]` lists the user s
 **The client does not build session keys.** The CLI sends only its cwd and uses the key the server fixes.
 When you switch with `/project use`, call it again with the new key.
 
-`trust` is the trust coordinate the server set for this session (`reach`: `owner-only` or `third-party`; `trust`: `live-owner`, `deferred-owner`, or `third-party`), and `workspaceDir` is the absolute path of the session's working folder (the project folder). `telegramBound` is included only when it is known. `bypass` (boolean) is the session's `/bypass` state as the server holds it when the response is built — clients should show this value rather than guessing from what they last typed (protocol 22).
+`trust` is the trust coordinate the server set for this session (`reach`: `owner-only` or `third-party`; `trust`: `live-owner`, `deferred-owner`, or `third-party`), and `workspaceDir` is the absolute path of the session's working folder (the project folder). `telegramBound` is included only when it is known. `bypass` (boolean) is the session's `/bypass` state as the server holds it when the response is built — clients should show this value rather than guessing from what they last typed.
 
 If you pass a `sessionKey` yourself and that key is a session of another channel (for example, a Telegram chat), it is rejected with `{ "ok": false, "reason": "…" }` and nothing is recorded. Invalid parameters and a project that cannot be resolved take the same shape — it comes as the payload of a successful response, not as an error frame, so check `payload.ok`.
 
@@ -303,7 +303,7 @@ The payload of each `agent` event has `runId`, `sessionId`, `sessionKey`, `at` (
 | `stream` | Meaning | Main fields |
 |----------|---------|-------------|
 | `lifecycle` | Attempt phase | `phase`: `accepted` (`sessionId`) · `attempt.start` · `attempt.error` (`message`) — all carry `attempt` and `model` |
-| `run.started` | Run started | `input` (the user message this run answers, when present) · `channel` (the channel of the seat that started the run — `cli`, `telegram` — when present; protocol 16) |
+| `run.started` | Run started | `input` (the user message this run answers, when present) · `channel` (the channel of the seat that started the run — `cli`, `telegram` — when present) |
 | `assistant` | The completed answer of one attempt | `attempt`, `model`, `text`, `lastTextStart?` (for an answer written over several tool turns, the character offset in `text` where the last turn's text starts — absent when the answer is one piece) |
 | `chunk` | A piece of answer text (streaming) | `delta` |
 | `thinking` | A piece of the reasoning process | `delta` |
@@ -342,7 +342,7 @@ The `params` of `confirm`:
 | `browserAction` | Optional, `kind: "browser-action"` — `{ site, windowSite?, action, element: { kind, label }, text?, state?, why? }` (`site` is the site the element belongs to; `windowSite` comes only when the element is in a frame inside a page of another site, and is the site open in the window — show both. `action`: `click` · `type` · `submit`; `text` is the whole text to type; `state` comes only for a press on a radio, checkbox, switch or toggle button and is its current state, `on` · `off` · `mixed`; `why` is why a press is asked again although presses on this site were allowed for "this session" — `danger-word` (the label holds a risky word) · `no-text` (the label has nothing to read) · `obscured` (the label is written in a way that hides what it says) · `marked` (the agent marked the press as leaving something on the site); ignore unknown values. The answers offered are in `scopes` — only `once` and `session`, never a permanent one) |
 | `webAddress` | Optional, `kind: "web-address"` — `{ site, addresses, from, domain?, command?, purpose? }` (`addresses` are the whole addresses, `from` is where they came from — `page` (web text that was read) · `agent` (made by the agent) · `redirect` (the site being opened sent it there), `command` comes only for a shell command, and `purpose: "schedule"` means the window asks about saving a schedule, not opening. Without `domain`, the domain answers are dropped from `scopes`) |
 
-Ignore fields and values you do not know. If a detail object has the wrong shape, drop it and draw the window from `command` — the server always fills `command` for older clients. What each window means is in the user guides (folder approval [10-folder-access.md](10-folder-access.md) · schedules [11-cron.md](11-cron.md) · skills [06-skills.md](06-skills.md)).
+Ignore fields and values you do not know. If a detail object has the wrong shape, drop it and draw the window from `command` — the server always fills `command`. What each window means is in the user guides (folder approval [10-folder-access.md](10-folder-access.md) · schedules [11-cron.md](11-cron.md) · skills [06-skills.md](06-skills.md)).
 
 When `sessions.reset` or `sessions.resume` succeeds, the session's **other windows** (not the requesting connection) get a `sessionSwitched` event — `payload`: `sessionKey` · `kind` (`cleared` = new conversation, `resumed` = back to a closed one) · `messages` (only for `resumed`, the same record as `messages` in the `sessions.resume` response) · `newerLines` (only for `resumed`, and only when a newer build wrote lines). Drop an unknown `kind` or a malformed frame.
 
@@ -350,7 +350,7 @@ When `sessions.reset` or `sessions.resume` succeeds, the session's **other windo
 
 ### `skill.new`
 
-Used by the CLI's `/skills new <name>` (protocol 19). This method is registered only when the Gateway is assembled to be able to write the skill-draft sentence — call it only when `skill.new` is in `features.methods` of `hello-ok`; otherwise it answers `unknown method`. It puts the user turn "draft the skill `<name>` from this conversation" into the session and runs it.
+Used by the CLI's `/skills new <name>`. This method is registered only when the Gateway is assembled to be able to write the skill-draft sentence — call it only when `skill.new` is in `features.methods` of `hello-ok`; otherwise it answers `unknown method`. It puts the user turn "draft the skill `<name>` from this conversation" into the session and runs it.
 The Gateway writes the sentence: it names a tool, and only the Gateway knows the name the session's model calls that tool by.
 
 | Field | Required | Description |
@@ -800,7 +800,6 @@ Creates a project and binds it immediately.
 
 After creation, `channelKey` is **bound to this project immediately**, so a separate `project.use` is not needed.
 `kickoff` is the new project's first-run message — a client that holds the conversation sends it with `chat.send` on `sessionKey` so the agent drafts the settings. This instruction is never saved into the project's files.
-An `autonomy` field sent by older clients is ignored (not refused).
 
 ---
 
@@ -952,11 +951,11 @@ Except for `list` and `trash`, `name` (or `entry` for `restore`) is also require
 // (the project tier wins) and only those that pass gating. source is the tier it was read from (project, user = shared/skills, bundled).
 // The CLI's /help skill list and / autocompletion use it, and /skills list and Telegram /skills append the user and bundled ones as read-only lines.
 // The other fields cover only the project tier, which /skills manages (approve, delete).
-// needsReapproval lists the active skill folders that are off because the approval record has no entry for them —
-// the name is the old one, the meaning is "approval needed". Approving (skill.approve) removes them.
+// needsReapproval lists the active skill folders that are off because the approval record has no entry for them.
+// Approving (skill.approve) removes them.
 // approvalRecordNewer is true when a newer sponge wrote the approval record: then every active skill is off and in
 // needsReapproval, and approve, delete and restore are refused — the lists say why instead of offering /skills approve.
-// entries is for the CLI skill picker (2026-09-27). Entries whose frontmatter cannot be read are kept without a description —
+// entries is for the CLI skill picker. Entries whose frontmatter cannot be read are kept without a description —
 // because the user must be able to view even a broken draft with show. The active/pending arrays are kept for the text list.
 // Every list call lazily sweeps expired (TTL 7 days) .pending drafts — no separate cleanup command is needed.
 
@@ -968,7 +967,7 @@ Except for `list` and `trash`, `name` (or `entry` for `restore`) is also require
 { "type": "req", "id": "23", "method": "skill.approve",
   "params": { "sessionKey": "...", "name": "deploy-check", "toUser": false } }
 // response: { "skillName": "deploy-check" }
-// With toUser: true (2026-08-22), right after the project activation the skill is also copied to the user tier (~/.sponge/shared/skills/) —
+// With toUser: true, right after the project activation the skill is also copied to the user tier (~/.sponge/shared/skills/) —
 // an explicit promotion so that other projects can use this skill too. It is also possible to apply toUser
 // late to an already active skill (no draft needed). The response additionally carries userPromoted?: boolean and
 // userPromotionError?: string — the project approval and the user promotion can fail independently
@@ -1060,12 +1059,12 @@ Returns a system status summary (uptime in seconds, the number of stored session
 | `systemJobs` | The state of sponge's own jobs — one item per (job, project): `job` · `projectId` (absent for a global job) · `running` · `lastRunAt` (last success) · `lastResult` (`outcome`, `at`, `reason`) · `consecutiveFailures` · `nextRunAt`. The system job lines of `sponge gateway status` group these into one line per job |
 | `logWriteErrors` | Same value as the field of that name in `health`. When above 0, `sponge gateway status` shows a warning line with the log path |
 | `channels` | Same value as the field of that name in `health`. When a channel's `polling` is `restarting` or `failed`, `sponge gateway status` and the `sponge chat` connect notice each show a warning line |
-| `projectRegistryUnreadable` | Optional field (always `true`), present only while the project list file (`state/projects.json`) cannot be read. Every project's distillation, retention cleanup and missed-notification keeping are stopped then. `sponge gateway status` shows a warning line with the file path. Absent when the file reads, and from older Gateways that do not know the field |
-| `newerFormatFiles` | Optional list, present only when at least one file is kept read-only because of its format (the config file comes first). Checked again on every call. Each entry has `path` (the file path), `kind` (`version` — a newer version; `fields` — fields this version does not know; `older` — an older version that could not be moved forward) and optionally `consequence` (`project_skills_off`: every skill of that project is off). `sponge gateway status` and the lines `sponge chat` prints when it connects show them in the same text as the notice at Gateway start. Absent when there is none, and from older Gateways that do not know the field |
-| `transcriptWriteErrors` | Optional field (an integer of 1 or more): how many conversation-record lines could not be written to disk since the Gateway started. A failed write does not stop the run, so this number is the only sign that records are being lost (a full disk, a permission problem). `sponge gateway status` and `sponge chat` show a warning line with the log path — the log names each file. Absent while nothing was lost, and from older Gateways |
-| `sessionStoreWriteErrors` | Optional field (an integer of 1 or more): how many session-file writes (the conversation list, the seats) failed since start — including writes refused because a broken file could not be moved aside. Those changes live only in memory and are gone after a restart. Shown like `transcriptWriteErrors`; absent while none failed, and from older Gateways |
-| `profileStoreWriteErrors` | Optional field (an integer of 1 or more): how many writes of the model profile state (`profiles.json` — each model's error count and cooldowns) failed since start — including writes refused because the file could not be read. That state lives only in memory and is gone after a restart. Shown like `transcriptWriteErrors`; absent while none failed, and from older Gateways |
-| `notices` | Optional field (a list of one or more `{ "id", "text" }`): the Gateway's health problems, worded as `sponge gateway status` prints them — stores that could not be read, files in a newer format, records that could not be written to disk, and so on. A client that finds this list can show these lines instead of reading the individual fields above one by one; those fields are still sent for older clients. Absent when there is no problem, and from older Gateways that do not know the field |
+| `projectRegistryUnreadable` | Optional field (always `true`), present only while the project list file (`state/projects.json`) cannot be read. Every project's distillation, retention cleanup and missed-notification keeping are stopped then. `sponge gateway status` shows a warning line with the file path. Absent when the file reads |
+| `newerFormatFiles` | Optional list, present only when at least one file is kept read-only because of its format (the config file comes first). Checked again on every call. Each entry has `path` (the file path), `kind` (`version` — a newer version; `fields` — fields this version does not know; `older` — an older version that could not be moved forward) and optionally `consequence` (`project_skills_off`: every skill of that project is off). `sponge gateway status` and the lines `sponge chat` prints when it connects show them in the same text as the notice at Gateway start. Absent when there is none |
+| `transcriptWriteErrors` | Optional field (an integer of 1 or more): how many conversation-record lines could not be written to disk since the Gateway started. A failed write does not stop the run, so this number is the only sign that records are being lost (a full disk, a permission problem). `sponge gateway status` and `sponge chat` show a warning line with the log path — the log names each file. Absent while nothing was lost |
+| `sessionStoreWriteErrors` | Optional field (an integer of 1 or more): how many session-file writes (the conversation list, the seats) failed since start — including writes refused because a broken file could not be moved aside. Those changes live only in memory and are gone after a restart. Shown like `transcriptWriteErrors`; absent while none failed |
+| `profileStoreWriteErrors` | Optional field (an integer of 1 or more): how many writes of the model profile state (`profiles.json` — each model's error count and cooldowns) failed since start — including writes refused because the file could not be read. That state lives only in memory and is gone after a restart. Shown like `transcriptWriteErrors`; absent while none failed |
+| `notices` | Optional field (a list of one or more `{ "id", "text" }`): the Gateway's health problems, worded as `sponge gateway status` prints them — stores that could not be read, files in a newer format, records that could not be written to disk, and so on. A client that finds this list can show these lines instead of reading the individual fields above one by one; those fields are sent too. Absent when there is no problem |
 
 The `kind` of a `keepAlive` item: `service` (always-on mode — a Gateway started by the service) · `telegram` (the Telegram channel is running) · `cron` (`jobs`: the number of user schedules) · `run` (`runs`: the number of running jobs) · `maintenance` (`jobs`: the number of system jobs running — distillation, structure review, …). `defaultModel` is omitted when there is no default model.
 When a system job run starts and ends, the server sends a `systemJobActivity` event to every connected client — `payload`: `job` · `projectId` (absent for a global job) · `status` (`started`, `finished`). It is a different event from the user schedules' `cronActivity`. The CLI status bar shows only its own project's and global jobs.
@@ -1097,7 +1096,7 @@ The examples below are shortened: `type` and `id` are left out — a real frame 
 { "ok": false, "error": { "code": "INVALID_REQUEST", "message": "protocol mismatch",
   "details": { "expectedProtocol": 47, "activity": { "activeRuns": 0, "clients": 0 } } } }
 ```
-`expectedProtocol` is the server's protocol number. `activity` is an optional field in which the server reports the number of unfinished runs (`activeRuns`) and the number of other connections, not counting this one (`clients`) — a rejected connection cannot call `status`, so these are the values for judging whether replacing the server is safe. The shape of this error is fixed regardless of the protocol number, and `activity` is not sent to an unauthenticated connection (a remote connection without a matching token), nor by servers older than this field.
+`expectedProtocol` is the server's protocol number. `activity` is an optional field in which the server reports the number of unfinished runs (`activeRuns`) and the number of other connections, not counting this one (`clients`) — a rejected connection cannot call `status`, so these are the values for judging whether replacing the server is safe. The shape of this error is fixed regardless of the protocol number, and `activity` is not sent to an unauthenticated connection (a remote connection without a matching token).
 
 **Unknown method** — when you call a method that is not registered (or was left out of the assembly):
 ```json

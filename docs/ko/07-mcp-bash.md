@@ -48,11 +48,11 @@
 - ANSI 이스케이프 코드 자동 제거
 - Permission Gate로 실행 권한 제어 가능
 - CLI REPL에서 `/abort` 시 실행 중인 프로세스 자동 정리
-- 셸 환경변수에서 sponge가 쓰는 키·토큰(`ANTHROPIC_API_KEY`·`OPENAI_API_KEY`·`GOOGLE_API_KEY`, `OPENROUTER_API_KEY`·`DEEPSEEK_API_KEY`·`GROQ_API_KEY`·`TOGETHER_API_KEY`·`FIREWORKS_API_KEY`·`MINIMAX_API_KEY`·`KIMI_API_KEY`, 웹 도구 키, `SPONGE_GATEWAY_TOKEN`·`TELEGRAM_BOT_TOKEN`)은 빠집니다. 에이전트가 셸에서 키를 읽을 수 없게 하려는 것입니다. 켜진 스킬이 `requires.env`로 요구한 키는 남고, `PATH`·`HOME`과 다른 도구의 인증 변수(`GH_TOKEN` 등)는 그대로입니다. 셸은 로그인 셸(`bash -l`)이라 PATH 같은 프로필 설정은 그대로 적용되지만, 프로필이 sponge의 키를 다시 export해도 셸이 시작된 직후 지워집니다(켜진 스킬이 요구한 키 제외). 다만 명령 안에서 프로필을 다시 `source`하면 그 키가 돌아오고, 프로필이 `readonly`로 선언한 키는 지워지지 않습니다. Claude Code provider의 `claude` CLI에도 같은 키가 넘어가지 않습니다
+- 셸 환경변수에서 sponge가 쓰는 키·토큰(`ANTHROPIC_API_KEY`·`OPENAI_API_KEY`·`GOOGLE_API_KEY`, `OPENROUTER_API_KEY`·`DEEPSEEK_API_KEY`·`GROQ_API_KEY`·`TOGETHER_API_KEY`·`FIREWORKS_API_KEY`·`MINIMAX_API_KEY`·`KIMI_API_KEY`, 웹 도구 키, `SPONGE_GATEWAY_TOKEN`·`TELEGRAM_BOT_TOKEN`)은 빠집니다. 에이전트가 셸에서 키를 읽을 수 없게 하려는 것입니다. 켜진 스킬이 `requires.env`로 요구한 키는 남고, `PATH`·`HOME`과 다른 도구의 인증 변수(`GH_TOKEN` 등)는 그대로입니다. 셸 프로필에 API 키를 두지 마세요 — 설정 파일(`sponge setup`)에 넣으세요. Claude Code 공급자의 `claude` CLI에도 같은 키가 넘어가지 않습니다
 
 ### 권한 규칙
 
-bash 명령의 권한 규칙은 **하나**다 — 고를 모드가 없다.
+bash 명령의 권한 규칙은 **하나**다.
 
 | 대상 | 동작 |
 |------|------|
@@ -128,7 +128,7 @@ Linux 셸의 제한:
 
 `sandbox` 섹션에 모르는 키나 틀린 값이 있으면 다른 키는 무시되고 Gateway 로그에 `sandbox.config.invalid` 경고가 남습니다. 이때도 `denyRead` 자체가 올바르면 그대로 적용됩니다.
 
-claudecode provider(`cc-*` 모델)를 쓰는 경우도 동일한 정책이 `claude` CLI의 `--settings`로 전달돼 커널 격리가 적용됩니다. Linux에서는 `socat`이 설치돼 있을 때만 전달됩니다(`claude`의 샌드박스가 `socat` 없이는 시작하지 못합니다). 없으면 설정 없이 돌고 로그에 `claudecode.sandbox.skipped` 경고가 한 번 남습니다 — `sudo apt install socat`.
+Linux에서 Claude Code 모델(`cc-*`)을 쓰면 `socat`도 설치하세요 — `sudo apt install socat`. 없으면 그 모델에는 커널 격리가 적용되지 않습니다.
 
 ---
 
@@ -146,7 +146,7 @@ claudecode provider(`cc-*` 모델)를 쓰는 경우도 동일한 정책이 `clau
 | 도구 | 설명 |
 |------|------|
 | `web_fetch` | URL → Markdown 변환. `@mozilla/readability`로 본문을 고르고, 안 되면 페이지 전체를 변환. 변환은 따로 떨어진 프로세스에서 돌아, 몇 초 안에 끝나지 않거나 메모리를 너무 쓰는 페이지는 태그만 걷어 낸 글로 돌려줌(그동안 다른 대화는 멈추지 않음). 15분 in-memory 캐시. SSRF 방어 내장 — 사설·루프백·링크로컬(클라우드 메타데이터 포함) 주소는 차단하고, 검사한 주소로만 접속하며, 리다이렉트도 홉마다 다시 검사. 만료됐거나 이름이 다른 인증서·연결 거부·없는 이름처럼 브라우저로도 안 열리는 주소면 브라우저 승인을 묻지 않고 까닭을 말함. 서버가 중간 인증서를 빠뜨린 것처럼 보이면 브라우저는 열 수 있어, 승인을 받아 한 번 열어 봄. HTML 페이지의 OGP 메타데이터(제목·설명·이미지)도 함께 추출(`ogp` 필드, `tools.web.fetch.ogp.enabled: false`로 끌 수 있음). |
-| `web_search` | 검색어 → 결과 목록. 기본(auto) 백엔드는 **Claude Code provider(`claudecode`)의 서버 검색**(`claude-native`) — Gateway에 그 provider가 켜져 있으면 별도 키 없이 동작. 서버 검색 백엔드는 이것 하나뿐입니다. Brave를 키로 명시 선택할 수도 있음. |
+| `web_search` | 검색어 → 결과 목록. 기본(auto) 백엔드는 **Claude Code 공급자(`claudecode`)의 서버 검색**(`claude-native`) — Gateway에 그 공급자가 켜져 있으면 별도 키 없이 동작. 서버 검색 백엔드는 이것 하나뿐입니다. Brave를 키로 명시 선택할 수도 있음. |
 
 **활성화 방법:**
 
@@ -161,11 +161,8 @@ export BRAVE_API_KEY=BSA-...
 { "tools": { "web": { "search": { "brave": { "apiKey": "BSA-..." } } } } }
 ```
 
-예전 버전의 `tools.web.search.apiKey` 는 더 읽지 않습니다 — 그 자리에 키를 두었다면 `brave.apiKey` 로 옮기거나
-`sponge setup` 에서 다시 입력하세요.
-
-Gateway에 `claudecode` provider가 켜져 있으면(세션이 어떤 모델을 쓰든) 환경변수 없이도 `web_search`가 `claude-native` 백엔드로 바로 동작합니다.
-Anthropic/OpenAI/Gemini API provider만 켜져 있는 경우, `web_search`는 auto 모드에서 키가 설정된 Brave로
+Gateway에 `claudecode` 공급자가 켜져 있으면(세션이 어떤 모델을 쓰든) 환경변수 없이도 `web_search`가 `claude-native` 백엔드로 바로 동작합니다.
+Anthropic/OpenAI/Gemini API 공급자만 켜져 있는 경우, `web_search`는 auto 모드에서 키가 설정된 Brave로
 넘어가고, 그마저 없으면 도구 자체가 노출되지 않습니다(빈 성공 응답으로 숨기지 않고 시작 시 경고를 남깁니다).
 `web_fetch`는 키 없이 항상 동작합니다.
 
@@ -177,7 +174,7 @@ Anthropic/OpenAI/Gemini API provider만 켜져 있는 경우, `web_search`는 au
 
 **웹 글을 읽은 뒤 처음 나온 주소는 묻습니다.** 웹 글은 남이 쓴 것이라, 그 글이 에이전트에게 내 정보를 주소에 넣거나 나에게 맞는 링크를 고르게 하면 여는 것만으로 정보가 그 사이트로 나갑니다. 그래서 소유자 대화에서 웹 글을 읽은 뒤에는, 웹 글에만 나왔거나 에이전트가 만든 주소를 열기 전에 승인 창에 사이트·주소 전체·나온 곳을 보이고 묻습니다(`한 번`·`이 세션`·`영구`, 도메인이 있으면 `도메인 전체`). `web_fetch` 와 다른 사이트로 넘기는 리다이렉트, 주소가 그대로 적힌 셸 명령(`curl`·`git clone`·`python3 -c` 등), 지시문에 주소를 적은 예약의 등록이 대상이고 `/bypass` 를 켜도 묻습니다. 내가 대화에 적은 주소, 검색 결과의 주소, 승인한 스킬에 적힌 주소는 묻지 않습니다. 파일에서 읽은 주소는 묻습니다 — 저장해 둔 웹 글을 새 대화에서 읽은 경우도 같습니다. 거부하면 그 사이트에 요청이 가지 않고, 다음 메시지를 보내기 전까지 다시 묻지 않습니다 — 열고 싶으면 주소를 직접 적어 주세요. 브라우저 도구의 사이트 승인과는 따로이고, 해제는 [`/grants`](10-folder-access.md#grants--승인-목록과-해제)로 합니다.
 
-**이것이 막지 못하는 것**: 승인한 사이트로 그 뒤에 나가는 값, 검색어에 실려 검색 회사로 가는 값, 셸 명령이 주소를 숨긴 요청(변수·인코딩·스크립트 파일 속 주소, `curl -L` 이 따라간 리다이렉트), 브라우저 익명 창에 입력한 값은 묻지 않습니다. 검색 결과 가운데 어느 것을 여는지, 예약이 실행되며 읽은 글이나 파일의 주소도 묻지 않습니다.
+**이것이 막지 못하는 것**: 승인한 사이트로 그 뒤에 나가는 값, 검색어에 실려 검색 회사로 가는 값, 브라우저 익명 창에 입력한 값은 묻지 않습니다. 셸 명령 속 주소는 다 알아보지 못할 수 있습니다. 검색 결과 가운데 어느 것을 여는지, 예약이 실행되며 읽은 글이나 파일의 주소도 묻지 않습니다.
 
 이 섹션의 모르는 키는 무시됩니다. `provider`가 모르는 값이면 경고를 남기고 auto로 동작합니다. 설정 값의 타입이 틀리면(예: `maxChars: "lots"`) 그 도구는 켜지지
 않고 `web_fetch.config.invalid`/`web_search.config.invalid` 경고를 남깁니다.
@@ -306,7 +303,7 @@ in-process라 macOS 커널 샌드박스 **바깥**에 있어서, 이 인자 기�
 | `skill_create` | 대화에서 새 스킬 **초안**을 `.pending/`에 저장 |
 | `skill_update` | 기존 활성 스킬의 수정안을 초안으로 저장 (승인해야 반영) |
 
-`skill_update`는 활성 스킬의 `metadata:` 줄(필요한 바이너리·환경 변수를 적는 `sponge.requires`)을 **그대로 옮겨 적고 모델은 바꿀 수 없습니다** — 이 줄을 바꾸려면 직접 SKILL.md를 고친 뒤 `/skills approve` 하세요. 옛 `run`·`files` 가 남은 스킬은 거부되니 그 항목은 지우세요. 승인 창과 `/skills show` 비교는 `metadata` 줄이 바뀌면 따로 표시합니다.
+`skill_update`는 활성 스킬의 `metadata:` 줄(필요한 바이너리·환경 변수를 적는 `sponge.requires`)을 **그대로 옮겨 적고 모델은 바꿀 수 없습니다** — 이 줄을 바꾸려면 직접 SKILL.md를 고친 뒤 `/skills approve` 하세요. 승인 창과 `/skills show` 비교는 `metadata` 줄이 바뀌면 따로 표시합니다.
 
 `skill_create`/`skill_update`는 **경로를 인자로 받지 않습니다.** 모델이 저장 위치를
 고를 수 있으면 초안/활성 티어 격리가 무의미해지기 때문입니다 — 대상 경로는 세션의

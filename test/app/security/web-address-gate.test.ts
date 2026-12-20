@@ -31,7 +31,10 @@ const A = "https://a.test/";
 const B = "https://www.b.com/x";
 
 const roots: string[] = [];
-afterEach(() => {
+const writers: JsonlTranscriptWriter[] = [];
+// A finished run's last line may still be queued; a write landing while the folder is removed fails `rmdir` (T-2122).
+afterEach(async () => {
+  for (const writer of writers.splice(0)) await writer.settle();
   for (const root of roots.splice(0)) cleanupDir(root);
 });
 
@@ -53,6 +56,7 @@ function assemble(dataDir = newDataDir()) {
     debugEnabled: false,
     onAppend: (key, id, entry) => gate.recordAppended(key, id, entry),
   });
+  writers.push(writer);
   const gate = new WebAddressGate({
     grants,
     loadRecord: (key, id) => {

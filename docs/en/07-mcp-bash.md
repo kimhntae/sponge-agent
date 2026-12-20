@@ -48,11 +48,11 @@ Lets the agent run shell commands directly.
 - ANSI escape codes are stripped automatically
 - Execution permission can be controlled with the Permission Gate
 - On `/abort` in the CLI REPL, running processes are cleaned up automatically
-- The keys and tokens sponge uses (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `MINIMAX_API_KEY`, `KIMI_API_KEY`, the web tool keys, `SPONGE_GATEWAY_TOKEN`, `TELEGRAM_BOT_TOKEN`) are removed from the shell's environment, so the agent cannot read them from the shell. Keys an enabled skill requires with `requires.env` stay, and `PATH`, `HOME`, and other tools' credentials (such as `GH_TOKEN`) pass through unchanged. The shell is a login shell (`bash -l`), so profile setup such as `PATH` still applies, but if the profile exports one of sponge's keys again, it is unset right after the shell starts (except keys an enabled skill requires). A command that `source`s the profile again brings those keys back, and a key the profile declares `readonly` cannot be unset. The `claude` CLI of the Claude Code provider does not receive these keys either
+- The keys and tokens sponge uses (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `GROQ_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `MINIMAX_API_KEY`, `KIMI_API_KEY`, the web tool keys, `SPONGE_GATEWAY_TOKEN`, `TELEGRAM_BOT_TOKEN`) are removed from the shell's environment, so the agent cannot read them from the shell. Keys an enabled skill requires with `requires.env` stay, and `PATH`, `HOME`, and other tools' credentials (such as `GH_TOKEN`) pass through unchanged. Do not keep API keys in your shell profile — put them in the settings file (`sponge setup`). The `claude` CLI of the Claude Code provider does not receive these keys either
 
 ### Permission rules
 
-There is **one** permission rule for bash commands — there is no mode to choose.
+There is **one** permission rule for bash commands.
 
 | Target | Behavior |
 |------|------|
@@ -128,7 +128,7 @@ Configuration file:
 
 If the `sandbox` section has an unknown key or a wrong value, the other keys are ignored and a `sandbox.config.invalid` warning is logged by the Gateway. Even then, `denyRead` is still applied as long as it is valid itself.
 
-When the claudecode provider (`cc-*` models) is used, the same policy is passed to the `claude` CLI through `--settings`, so kernel isolation applies there too. On Linux it is passed only when `socat` is installed (the `claude` sandbox cannot start without it). Without `socat` the run goes on with no settings and the log gets one `claudecode.sandbox.skipped` warning — `sudo apt install socat`.
+On Linux, if you use the Claude Code models (`cc-*`), also install `socat` — `sudo apt install socat`. Without it, kernel isolation is not applied to those models.
 
 ---
 
@@ -162,9 +162,6 @@ When both are set, the config file wins.
 { "tools": { "web": { "search": { "brave": { "apiKey": "BSA-..." } } } } }
 ```
 
-The old `tools.web.search.apiKey` from earlier versions is no longer read — if your key sits there, move it to
-`brave.apiKey` or enter it again in `sponge setup`.
-
 When the `claudecode` provider is enabled on the Gateway (whatever model a session uses), `web_search` works through the `claude-native` backend without any environment variable.
 If only Anthropic/OpenAI/Gemini API providers are enabled, `web_search` in auto mode falls through to Brave when its key
 is set, and if there is none, the tool itself is not exposed (it does not hide behind an empty success response; a
@@ -178,7 +175,7 @@ If it is blocked there too, or a CAPTCHA appears, the agent does not solve it or
 
 **After reading web text, the agent asks before opening an address that is new.** Web text is written by someone else. If it gets the agent to put your details in an address, or to pick the link that fits you, opening the address is enough to send them to that site. So once web text was read in your own conversation, an address that only appeared in web text, or that the agent made, opens only after an approval window that shows the site, the whole address and where it came from (`once`, `this session`, `always`, and `whole domain` when there is one). This covers `web_fetch` and its redirects to another site, shell commands with the address written in them (`curl`, `git clone`, `python3 -c` and so on), and saving a schedule whose instruction names an address — with `/bypass` on as well. Addresses you typed in the conversation, addresses of search results and addresses in a skill you approved are not asked about. Addresses read from a file are, also when a new conversation reads web text you saved earlier. If you deny it, nothing is sent to that site and you are not asked again until your next message — type the address yourself to open it. These approvals are separate from the browser tools' site approvals; revoke them with [`/grants`](10-folder-access.md#grants--list-and-revoke-approvals).
 
-**What this does not stop**: values sent later to a site you approved, values in a search query that go to the search company, requests whose address a shell command hides (an address in a variable, an encoding or a script file, or a redirect `curl -L` follows), and values typed into the browser's anonymous window. It also does not ask about which search result is opened, or about addresses in pages or files a schedule reads while it runs.
+**What this does not stop**: values sent later to a site you approved, values in a search query that go to the search company, and values typed into the browser's anonymous window. An address inside a shell command may not always be recognized. It also does not ask about which search result is opened, or about addresses in pages or files a schedule reads while it runs.
 
 Unknown keys in these sections are ignored. A `provider` value it does not know is logged as a warning and runs as auto. When a setting has the wrong type (e.g.
 `maxChars: "lots"`), that tool stays off and logs `web_fetch.config.invalid`/`web_search.config.invalid`.
@@ -307,7 +304,7 @@ The content of a moved file cannot be checked in advance, so a file cannot be mo
 | `skill_create` | Saves a new skill **draft** from a conversation into `.pending/` |
 | `skill_update` | Saves a revision of an existing active skill as a draft (takes effect only after approval) |
 
-`skill_update` copies the active skill's `metadata:` line (`sponge.requires`, which lists the binaries and environment variables a skill needs) over **as written, and the model cannot change it** — to change that line, edit SKILL.md yourself and run `/skills approve`. A skill that still carries the old `run` or `files` entries is rejected, so remove them. The approval dialog and the `/skills show` comparison flag a changed `metadata` line separately.
+`skill_update` copies the active skill's `metadata:` line (`sponge.requires`, which lists the binaries and environment variables a skill needs) over **as written, and the model cannot change it** — to change that line, edit SKILL.md yourself and run `/skills approve`. The approval dialog and the `/skills show` comparison flag a changed `metadata` line separately.
 
 `skill_create`/`skill_update` **do not take a path as an argument.** If the model could choose the save location,
 the isolation between the draft and active tiers would be meaningless — the target path is computed by the server from the session's

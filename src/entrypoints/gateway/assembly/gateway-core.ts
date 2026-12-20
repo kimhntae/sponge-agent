@@ -415,7 +415,6 @@ export function assembleGatewayCore(
     logger: logger.child({ component: "gateway" }),
     modelProfiles,
     fetchProfiles,
-    modelCachePath: deps.dataLayoutPaths.modelCacheFile,
     channels,
     usageAggregator,
     configPath: deps.configPath,

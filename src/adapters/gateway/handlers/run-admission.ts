@@ -1,5 +1,5 @@
 /**
- * adapters/gateway/handlers/run-admission.ts — The check the run entry RPCs (`chat.send`, `agent`) make
+ * adapters/gateway/handlers/run-admission.ts — The check the run entry RPCs (`chat.send`, `agent`, `skill.new`) make
  * before a run is created.
  *
  * A session key of a deleted project is refused with an answer, so the user learns the project is gone
@@ -8,7 +8,7 @@
  * that is not live (`app/projects/project-liveness.ts`), whatever RPC reached them. Both read the same
  * predicate, injected here as `isProjectRegistered`.
  *
- * Only the run entries answer this way: they are where the client picks the session key and expects a reply.
+ * Only the run entries answer this way (`chat.send`, `agent`, `skill.new`): they are where the client picks the session key and expects a reply.
  * Telegram resolves its project per message from the registry binding, and deleting a project drops its
  * bindings and scheduled jobs, so those paths never carry a deleted project's key.
  *

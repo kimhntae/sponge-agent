@@ -45,3 +45,21 @@ describe("listAnthropicModels — contextWindow", () => {
     expect(result.some((p) => p.model.includes("fable"))).toBe(false);
   });
 });
+
+describe("T-2111 호출자가 아는 창", () => {
+  it("C7·C9 응답의 max_input_tokens → knownContextWindow → 계열표 → defaultContextWindow 순서", async () => {
+    const windows = async (known: Record<string, number>) => {
+      const result = await listAnthropicModels({
+        providerId: "anthropic", apiKey: "k", baseUrl: null, fallback: [], defaultContextWindow: 77, timeoutMs: 5_000,
+        knownContextWindow: (model) => known[model],
+      });
+      return Object.fromEntries(result.map((p) => [p.model, p.contextWindow]));
+    };
+    expect(await windows({ "claude-sonnet-5-5": 999, "claude-opus-6": 999 })).toMatchObject({
+      "claude-sonnet-5-5": 1_000_000,
+      "claude-opus-6": 999,
+      "claude-future-x": 77,
+    });
+    expect((await windows({}))["claude-opus-6"]).toBe(1_000_000);
+  });
+});

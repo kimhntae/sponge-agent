@@ -7,10 +7,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ProviderCredentials } from "../../../src/contracts/providers/descriptor.js";
 import { isLocalModelServer, providerDescriptor } from "../../../src/contracts/providers/descriptor.js";
-import { modelListOrder } from "../../../src/contracts/providers/static-models.js";
+import { STATIC_MODELS, modelListOrder } from "../../../src/contracts/providers/static-models.js";
 import {
   addedModelProfiles,
+  builtInContextWindow,
   savedLocalDefaultProfile,
+  savedModelProfile,
   staticModelProfiles,
   staticProfilesOf,
   withAddedModels,
@@ -239,5 +241,47 @@ describe("T-138 로컬 서버 프로필 (L12–L14)", () => {
     expect(savedLocalDefaultProfile({ anthropic: "k" }, "claude-sonnet-5-5", [])).toBeUndefined();
     expect(savedLocalDefaultProfile({ ollama: true }, null, [])).toBeUndefined();
     expect(savedLocalDefaultProfile({ ollama: true }, "", [])).toBeUndefined();
+  });
+});
+
+describe("내장 목록의 컨텍스트 창 (T-2111)", () => {
+  const builtIn = STATIC_MODELS.openai[0]!;
+  const vendorDefault = providerDescriptor("openai").defaultContextWindow;
+  const similar = [`${builtIn.model}-2026-01-01`, builtIn.model.toUpperCase(), builtIn.model.slice(0, -1)];
+  const addedWindow = (name: string) => withAddedModels("openai", [], [name])[0]!.contextWindow;
+
+  it("C1 정확히 같은 ID 면 내장 목록에 적힌 창", () => {
+    expect(builtIn.contextWindow).not.toBe(vendorDefault);
+    for (const entry of STATIC_MODELS.openai) {
+      expect(builtInContextWindow("openai", entry.model), entry.model).toBe(entry.contextWindow);
+    }
+  });
+
+  it.each(similar)("C2 비슷할 뿐인 이름 %s 는 추측하지 않고 업체 기본값", (name) => {
+    expect(builtInContextWindow("openai", name)).toBeUndefined();
+    expect(addedWindow(name)).toBe(vendorDefault);
+  });
+
+  it("C3 다른 업체로 물으면 값이 없다", () => {
+    expect(builtInContextWindow("google", builtIn.model)).toBeUndefined();
+    expect(builtInContextWindow("anthropic", builtIn.model)).toBeUndefined();
+  });
+
+  it("C4 받은 값 → 내장 창 → 계열표 → 업체 기본값 순서", () => {
+    const given = { profileId: builtIn.model, provider: "openai", model: builtIn.model, isDefault: false, contextWindow: 7 };
+    expect(withAddedModels("openai", [given])[0]!.contextWindow).toBe(7);
+    expect(addedWindow(builtIn.model)).toBe(builtIn.contextWindow);
+    expect(withAddedModels("anthropic", [], ["claude-opus-6"])[0]!.contextWindow).toBe(1_000_000);
+    expect(addedWindow("gpt-unknown")).toBe(vendorDefault);
+  });
+
+  it("C13 설정에 더한 모델도 내장 ID 면 내장 창", () => {
+    const windows = addedModelProfiles({ openai: "k" }, { openai: [builtIn.model, "gpt-unknown"] }).map((p) => p.contextWindow);
+    expect(windows).toEqual([builtIn.contextWindow, vendorDefault]);
+  });
+
+  it("C14 저장한 모델의 프로필도 내장 ID 면 내장 창", () => {
+    expect(savedModelProfile(builtIn.model, () => true)!.contextWindow).toBe(builtIn.contextWindow);
+    expect(savedModelProfile("gpt-unknown", () => true)!.contextWindow).toBe(vendorDefault);
   });
 });

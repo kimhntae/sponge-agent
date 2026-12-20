@@ -32,7 +32,10 @@ import {
   restartAnswer,
   selectedRunMode,
   isKeyKept,
+  providerKeyName,
+  type KeyCheckResult,
   type WizardState,
+  type WizardStep,
 } from "../../../core/setup/wizard-machine.js";
 import { prefillFromConfig, type WizardPrefill } from "../../../core/setup/wizard-prefill.js";
 import { readSavedSetup } from "../../../contracts/config/saved-setup.js";
@@ -63,6 +66,9 @@ export type FetchLiveModels = (params: {
   apiKeys: Partial<Record<string, string>>;
 }) => Promise<ModelProfileEntry[]>;
 
+/** Asks a provider whether it accepts a key (`checkProviderKey` of `app/bootstrap/model-selection.ts`). */
+export type CheckProviderKey = (params: { provider: ProviderId; apiKey: string }) => Promise<KeyCheckResult>;
+
 /** Picked providers as "switched on" for the static model list (keys are not needed to list built-ins). */
 function pickedAsCredentials(selected: ReadonlySet<ProviderId>): ProviderCredentials {
   const credentials: ProviderCredentials = {};
@@ -86,6 +92,8 @@ export type WizardAppProps = {
    * the wizard knows no provider SDK). Absent: the step offers the static candidates only.
    */
   fetchLiveModels?: FetchLiveModels;
+  /** Checks a key before its step is left (injected, as above). Absent: the step is left without asking. */
+  checkProviderKey?: CheckProviderKey;
   /** How the offered channel's config section is read and written (injected — the screen knows no channel module). */
   channelSetup: ChannelSetupDescriptor;
   /**
@@ -105,13 +113,18 @@ export type WizardAppProps = {
 };
 
 /** The wizard itself. Exported so a test can drive it through a fake terminal; `runSetupWizard` is the entry. */
-export function WizardApp({ onDone, onAbort, configPath, environment, gateway, prefill, defaultLanguage, fetchLiveModels, channelSetup, savedOwner, createClaimBot, randomBytes, claimHold }: WizardAppProps) {
+export function WizardApp({ onDone, onAbort, configPath, environment, gateway, prefill, defaultLanguage, fetchLiveModels, checkProviderKey, channelSetup, savedOwner, createClaimBot, randomBytes, claimHold }: WizardAppProps) {
   const [state, setState] = useState<WizardState>(() => createInitialState(channelSetup.displayName, environment, prefill, defaultLanguage));
   const [outcome, setOutcome] = useState<SetupGatewayOutcome | null>(null);
   const [providerCursor, setProviderCursor] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [liveModels, setLiveModels] = useState<ModelProfileEntry[] | null>(null);
+  // Kept with the provider choice it was listed for (a toggle makes a new set): after going back and changing
+  // providers, the old providers' models must not be offered while the new listing runs (T-2118).
+  const [liveModels, setLiveModels] = useState<{
+    pickedFor: WizardState["selectedProviders"];
+    models: ModelProfileEntry[];
+  } | null>(null);
   const [modelsLoading, setModelsLoading] = useState(false);
   // When the last claim attempt's polling ends. Kept here, not in the claim step, so that leaving the step and
   // coming back also waits for it. Nothing about the candidate is kept outside the step.
@@ -133,12 +146,13 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
     if (state.step !== "model" || !fetchLiveModels) return;
     let cancelled = false;
     setModelsLoading(true);
+    const pickedFor = state.selectedProviders;
     fetchLiveModels({
-      selectedProviders: state.selectedProviders,
+      selectedProviders: pickedFor,
       apiKeys: state.apiKeys,
     })
       .then((models) => {
-        if (!cancelled) setLiveModels(models);
+        if (!cancelled) setLiveModels({ pickedFor, models });
       })
       .finally(() => {
         if (!cancelled) setModelsLoading(false);
@@ -155,6 +169,31 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
   const handleNext = () => {
     setAttemptedSteps((prev) => new Set([...prev, state.step]));
     dispatch({ type: "next" });
+  };
+
+  // A check is out and Esc has not been pressed: Enter repeated before the next draw asks only once.
+  const askingKey = useRef(false);
+
+  // Leaves the key step with the typed key, or the saved one (`typed` absent): at once when there is nothing to ask,
+  // otherwise once the provider has answered. Whether the answer still counts is the state machine's call (`key_checked`).
+  const leaveKeyStep = (provider: ProviderId, typed?: string) => {
+    // Before the key is stored: storing it again would drop the check that is out.
+    if (askingKey.current) return;
+    if (typed !== undefined) dispatch({ type: "set_api_key", provider, key: typed });
+    const key = typed ?? state.apiKeys[provider] ?? "";
+    if (!checkProviderKey || key.trim() === "") {
+      handleNext();
+      return;
+    }
+    askingKey.current = true;
+    setAttemptedSteps((prev) => new Set([...prev, state.step]));
+    dispatch({ type: "key_check_started" });
+    const answered = (result: KeyCheckResult) => {
+      askingKey.current = false;
+      dispatch({ type: "key_checked", provider, key, result });
+    };
+    // A check that broke says nothing about the key, and setup must go on.
+    void checkProviderKey({ provider, apiKey: key }).then(answered, () => answered("unconfirmed"));
   };
 
   // Global Ctrl+C handling. Handled here because exitOnCtrlC is false.
@@ -266,9 +305,17 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
     }
   };
 
+  const keyWarning =
+    state.keyCheck?.kind === "unconfirmed" ? text.apiKey.unconfirmed(providerKeyName(state.keyCheck.provider)) : undefined;
+
   return (
     <Box flexDirection="column">
-      <WizardStepHeader step={state.step} text={text.stepTitle} tagline={text.tagline} />
+      <WizardStepHeader
+        step={state.step}
+        text={text.stepTitle}
+        tagline={text.tagline}
+        selectedProviders={state.selectedProviders}
+      />
       <Box flexDirection="column" paddingX={2} paddingY={1}>
         {state.step === "provider" && (
           <ProviderStep
@@ -295,23 +342,23 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
           if (!provider) return null;
           return (
             <ApiKeyStep
+              // Starts over for another provider only: a refusal keeps the field listening (`rejection` empties it).
               key={provider}
               provider={provider}
               kept={isKeyKept(state, provider)}
               // The raw settings value is not passed down; the screen only shows "configured".
               currentValue={isKeyKept(state, provider) ? "" : state.apiKeys[provider] ?? ""}
-              onKeep={() => {
-                setAttemptedSteps((prev) => new Set([...prev, state.step]));
-                dispatch({ type: "next" });
-              }}
+              onKeep={() => leaveKeyStep(provider)}
+              checking={state.keyCheck?.kind === "checking"}
+              rejection={state.keyCheck?.kind === "rejected" ? state.keyCheck : undefined}
+              warning={keyWarning}
               index={state.apiKeyIndex}
               total={apikeyProviderCount(state)}
-              onSubmit={(key) => {
-                dispatch({ type: "set_api_key", provider, key });
-                setAttemptedSteps((prev) => new Set([...prev, state.step]));
-                dispatch({ type: "next" });
+              onSubmit={(key) => leaveKeyStep(provider, key)}
+              onPrev={() => {
+                askingKey.current = false;
+                dispatch({ type: "prev" });
               }}
-              onPrev={() => dispatch({ type: "prev" })}
               error={error}
               attempted={attempted}
               text={text}
@@ -322,10 +369,12 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
           <ModelStep
             key={modelsLoading ? "loading" : "loaded"}
             models={
-              liveModels ??
-              staticModelProfiles(pickedAsCredentials(state.selectedProviders))
+              liveModels?.pickedFor === state.selectedProviders
+                ? liveModels.models
+                : staticModelProfiles(pickedAsCredentials(state.selectedProviders))
             }
             loading={modelsLoading}
+            warning={keyWarning}
             text={text.model}
             currentModel={state.defaultModel}
             onSelect={(m) => dispatch({ type: "set_model", model: m })}
@@ -408,7 +457,7 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
           />
         )}
       </Box>
-      <FooterHint cols={cols} hint={text.footerHint} />
+      <FooterHint cols={cols} hint={LISTENS_FOR_SPACE.has(state.step) ? text.footerHint : text.footerHintNoSpace} />
     </Box>
   );
 }
@@ -586,6 +635,9 @@ function WelcomeScreen({
   );
 }
 
+/** The steps whose screen toggles on Space; the others do not mention it in the footer. */
+const LISTENS_FOR_SPACE: ReadonlySet<WizardStep> = new Set<WizardStep>(["provider", "tools", "channel"]);
+
 function FooterHint({ cols, hint }: { cols: number; hint: SetupText["footerHint"] }) {
   const divider = "─".repeat(Math.max(0, cols - 1));
   return (
@@ -602,6 +654,7 @@ export interface SetupWizardOptions {
   readonly gateway: SetupGatewayPort;
   readonly configPath?: string;
   readonly fetchLiveModels?: FetchLiveModels;
+  readonly checkProviderKey?: CheckProviderKey;
   readonly channelSetup: ChannelSetupDescriptor;
   readonly createClaimBot: (token: string) => TelegramClaimBot;
   readonly randomBytes: (size: number) => Uint8Array;
@@ -641,6 +694,7 @@ export async function runSetupWizard(options: SetupWizardOptions): Promise<{ out
         prefill={prefill}
         defaultLanguage={defaultLanguage}
         {...(options.fetchLiveModels ? { fetchLiveModels: options.fetchLiveModels } : {})}
+        {...(options.checkProviderKey ? { checkProviderKey: options.checkProviderKey } : {})}
         channelSetup={options.channelSetup}
         {...(savedOwner ? { savedOwner } : {})}
         createClaimBot={options.createClaimBot}

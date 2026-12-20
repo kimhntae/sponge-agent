@@ -10,7 +10,7 @@ Gateway의 `agent.identity.get` RPC 메서드가 이 설정을 반환합니다.
 
 ## 설정 파일
 
-**`~/.sponge/config/sponge.config.json`** 에서 설정합니다. `defaultModel`·provider API 키·`historyLimit` 등
+**`~/.sponge/config/sponge.config.json`** 에서 설정합니다. `defaultModel`·공급자 API 키·`historyLimit` 등
 다른 설정과 같은 전역 파일 하나이며, Gateway를 어느 디렉토리에서 띄우든 같은 파일을 읽습니다.
 
 파일이 없으면 기본값(`id`를 이름으로, 아바타 `"A"`)을 씁니다:

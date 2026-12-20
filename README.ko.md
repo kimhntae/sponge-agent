@@ -24,7 +24,7 @@ sponge setup
 sponge chat
 ```
 
-`sponge setup` 은 언어 · 모델 · Telegram 을 차례로 묻습니다. `sponge chat` 을 처음 열면 첫 프로젝트를 고릅니다 — Enter 만 치면 일상용 `daily` 가 생기고, `2` 를 고르면 이름을 직접 짓습니다.
+`sponge setup` 은 언어 · 공급자 · 모델 · 웹 검색 · Telegram · Gateway 실행 방식(세션 모드·상시 모드)을 차례로 묻습니다 — 고른 것에 해당하는 질문만 나옵니다. `sponge chat` 을 처음 열면 첫 프로젝트를 고릅니다 — Enter 만 치면 일상용 `daily` 가 생기고, `2` 를 고르면 이름을 직접 짓습니다.
 
 **다른 일이 생기면 프로젝트를 하나 더 만듭니다.** `blog` 로 시작했다면, 대화창에서 이렇게 오갑니다.
 

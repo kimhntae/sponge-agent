@@ -104,7 +104,7 @@ Forum (topic) conversations get a separate session per topic, with `:topic:<topi
 
 ---
 
-## Chats that get a response — only the owner's 1:1 DM (2026-10-05~)
+## Chats that get a response — only the owner's 1:1 DM
 
 The bot responds **only in a 1:1 conversation with the owner**. In any other chat, it sends the notice below **only once** and does not respond after that (the agent does not run, so there is no cost either).
 
@@ -142,7 +142,7 @@ When the agent needs to ask before doing something, a message with buttons arriv
 | `⚠️ Roll back a suspicious write?` | Lines were added to a file after a tool result that contained a suspected injection phrase; asked as the owner's next 1:1 run starts. The lines and their source are shown | Roll back · Keep as is |
 
 
-### Approving folders outside the project (2026-09-24~)
+### Approving folders outside the project
 
 When the agent tries to touch a path outside the project folder, an approval message with buttons arrives — **Once · This session · Always · Deny**
 (Always only in the owner's 1:1 conversation). If the request can open a whole folder, **This session · folder · Always · folder** buttons are added, and for a bash command whose words alone cannot confirm that it writes, **This session · read only · Always · read only** are added. If you do not answer within 2 minutes, it is treated as denied. Only the **owner** can press the buttons, and a reply of `yes`, `y`, `ok`, `승인`, `응` or `네` counts as Once, and `no`, `n`, `거부`, `아니오` or `아니요` as Deny (case does not matter).
@@ -198,7 +198,7 @@ A conversation belongs to the project, so the owner's 1:1 chat attaches, when it
 If a task runs long while you are waiting for the answer, the owner can send `/stop` to cut off the task running right now (`/stop@<bot name>`, which the command menu fills in, works the same). Once the task is actually stopped, a task that used tools has its status message changed to `⏹ Stopped — …`, and for a task that used no tools, `⏹ Stopped` arrives as a new message. If you stopped a task started in another channel such as the CLI, or in another chat or topic, the same new message also arrives where you sent `/stop`, whether or not the task used tools. A task that finished normally, failed or timed out before it was stopped shows no such notice.
 A task that was blocked on an approval request is treated as denied and released. Only the one task answering right now is stopped; messages that were waiting (the ones with a 👀) continue to be answered one by one — you can stop each with `/stop` too. If you are not the owner, it replies `Only the owner can stop a run.`, and if no task is running, `Nothing is running.`
 
-## Scheduled results of another project (2026-10-23~)
+## Scheduled results of another project
 
 A scheduled result goes to the chat that created the schedule. If that chat has **moved to another project** with `/project use`
 in the meantime, the body does not drop into the conversation. It is kept in the original project's missed-results inbox, and
@@ -216,7 +216,7 @@ show them again (a result shown once does not appear again). The text of a sched
 - If you stay on that project and send a message without `/project use`, the kept results come first under the `📬` heading, before the reply to your message (a result shown once does not appear again). This happens only in the owner's 1:1 conversation: in a group chat bound to that project the kept results are not shown even when the owner writes, and they appear in the owner's 1:1 chat when the owner writes there on that project or switches to it with `/project use`.
 - The first line of a result names its project, as in `⏰ [daily] <schedule name>`.
 - Files the schedule attached to its result with `send_file` are remembered by path in the kept result (no copy is made). When the result is sent again, a file that is still there and can be sent follows the text in the same chat; if it is gone, has grown too large or its path now points somewhere else, a one-line reason such as `📎 data.csv — the file is gone, so it was not sent.` is added at the end of that entry's text.
-- If the chat is on the same project, results arrive right away as before. A chat that never picked a project counts as being on the default project (`daily`).
+- If the chat is on the same project, results arrive right away. A chat that never picked a project counts as being on the default project (`daily`).
 - Every forum topic shares the chat's project. The one-line notice goes to the topic that created the schedule. (For topic mode in the owner's 1:1 chat, see "One topic per project" below: there nothing is kept; the result goes to that project's topic.)
 - **Security warnings are never kept: they are sent right away.**
 - Several results mean one notice line per result.
@@ -227,7 +227,7 @@ show them again (a result shown once does not appear again). The text of a sched
 
 ---
 
-### Buttons on interactive lists (2026-08-21~)
+### Buttons on interactive lists
 
 `/project` (with no argument) sends a project list with selection buttons. The `/project` command works **only in the owner's 1:1 conversation**. The project pick and `/project delete` buttons also expire after 2 minutes; pressing an expired one shows a notice that the list has expired, so open `/project` again. `inlineButtons` decides whether lists come with buttons — it applies to the project list and selection buttons (including topic mode), to the pick and yes/no buttons of `/project delete`, to the approve/view buttons on skill drafts, to the conversation pick buttons of `/resume`, to the [Yes]/[No] buttons for creating a new project in topic mode, and to the model choice buttons asked when the default model is gone.
 
@@ -240,14 +240,14 @@ show them again (a result shown once does not appear again). The text of a sched
 | `on` (default) | Lists and buttons are sent. The model choice question gets buttons too |
 | `off` | No buttons anywhere — `/project` points to `/project use <name>` instead of a list, `/project delete <name>` deletes at once without asking, skill drafts use `/skills approve <name>`, and the model choice is answered with a number |
 
-The old values `dm` and `all` read as `on` — you do not need to change them. Any other value reads as `off` and leaves a `telegram.inline_buttons.invalid` warning in the Gateway log.
+Any other value reads as `off` and leaves a `telegram.inline_buttons.invalid` warning in the Gateway log.
 
 
-## Owner setup and project switching (2026-07-06~)
+## Owner setup and project switching
 
 **The owner decision is made only on the server side.** You must register the owner's Telegram user ID (`ownerId`) in `sponge.config.json`.
 
-**Default path — register in the setup wizard (2026-09-28~)**: turn on Telegram in `sponge setup`,
+**Default path — register in the setup wizard**: turn on Telegram in `sponge setup`,
 enter the bot token, and setup shows a link and a one-time code. Open the link, or send only the code to the bot in a 1:1 chat.
 Check the name, username, and ID on the screen, then choose **Yes, this is me**. **No** is selected at first; choosing it
 waits again with a new code. The owner is registered when you save on the last screen. Do not show the code to anyone.
@@ -280,7 +280,7 @@ Sending `/project new <name> [description]` creates the project right away, with
 The room switches to the new project the moment it is created, so there is no need to send `/project use <name>` afterwards.
 Use `/project use` only to move to a different, existing project. The creation notice names the previous project and the command to go back.
 
-**The first message in a chat that has no project yet**: when you send the first ordinary message in a chat that is not bound to any project, a project is chosen in the same order as in the CLI and the chat is bound to it. That is `daily` if it exists, otherwise the first project in the list, and if there are no projects at all, a new `daily` is created. So even a fresh Gateway with no projects answers the first message. A chat that is already bound stays as it is, and an empty topic in topic mode still asks which project to use, as before.
+**The first message in a chat that has no project yet**: when you send the first ordinary message in a chat that is not bound to any project, a project is chosen in the same order as in the CLI and the chat is bound to it. That is `daily` if it exists, otherwise the first project in the list, and if there are no projects at all, a new `daily` is created. So even a fresh Gateway with no projects answers the first message. A chat that is already bound stays as it is, and an empty topic in topic mode asks which project to use.
 
 **Viewing and deleting projects**: `/project list` sends only a table, with no buttons — name, description (the first line of what the project does in `PROJECT.md`), last conversation, and number of schedules, with `●` on the current project. It only shows, so it does not switch; it appears whatever the button policy is, and in topic mode it gets a column with each project's topic.
 `/project delete` shows the projects that can be deleted as buttons (the project this conversation is using and projects another CLI window has open are left out, with the reason). Pick one and you get "Delete it?" with [Yes] and [No]; only [Yes] deletes. `/project delete <name>` skips the pick and goes straight to this question.
@@ -302,15 +302,15 @@ Right after creation the agent writes a draft of the project settings (`PROJECT.
 - The folder layout (`STRUCTURE.md`) is not part of the draft — it gets organized once files pile up.
 - If you ask the agent in a conversation to make a new project, it opens a confirmation window to create it with the `project_create` tool. Once you approve, the project is created; the current conversation does not move to it. To create one yourself, type the `/project new <name> <description>` command.
 
-## One topic per project — topic mode (2026-10-23~)
+## One topic per project — topic mode
 
 One bot can give each project its own window. Turn on the bot's **topic mode** and the owner's 1:1 chat gets topics (tabs),
 and **each topic is one project**. Conversations and schedules in the `crawl` topic belong to the `crawl` project, and the
 results of a schedule made in that topic come back to that topic.
 
 **How to turn it on**: in Telegram open @BotFather → **Open** (the mini app) → pick the bot → turn on the topics (Topics / Threaded Mode) setting.
-There is nothing to set in sponge — once messages arrive inside topics, sponge works in topic mode. Turn it off and you are back to
-one room switching projects with `/project use`.
+There is nothing to set in sponge — once messages arrive inside topics, sponge works in topic mode. Turn it off and you switch
+projects with `/project use` in one room.
 
 In topic mode:
 

@@ -84,6 +84,7 @@ export class AnthropicAttemptExecutor {
       deps,
       model,
       providerName: this.providerId,
+      apiKey: this.options.apiKey,
       usageAggregator,
       logger,
       warnOnMissingUsage: true,

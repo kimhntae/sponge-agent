@@ -38,7 +38,7 @@ function accessorWith(fetchProfiles: FetchProfiles, paths: { configPath: string;
     fetchProfiles,
     logger: new InMemoryStructuredLogger(),
     configPath: paths.configPath,
-    modelCachePath: paths.modelCachePath,
+    modelCache: { path: paths.modelCachePath, enabledProviders: ["anthropic"] },
     ...(nowMs ? { nowMs } : {}),
   });
 }

@@ -85,3 +85,11 @@ describe("T-138 L17 로컬 서버의 목록은 거르지 않는다", () => {
     expect(state.ctor[0]).toMatchObject({ baseURL: "http://127.0.0.1:11434/v1", timeout: 5_000, maxRetries: 0 });
   });
 });
+
+describe("T-2111 호출자가 아는 창", () => {
+  it("C5 knownContextWindow 가 아는 모델은 그 값, 모르는 모델은 defaultContextWindow", async () => {
+    const result = await list({ knownContextWindow: (model) => (model === "gpt-5" ? 999 : undefined) });
+    const byId = Object.fromEntries(result.map((p) => [p.model, p.contextWindow]));
+    expect(byId).toMatchObject({ "gpt-5": 999, "gpt-4o": 128_000, o3: 128_000 });
+  });
+});

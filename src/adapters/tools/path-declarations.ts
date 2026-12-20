@@ -6,8 +6,8 @@
  * **Why it lives outside `fs/`**: file tools are not the only tools that declare paths. Skill
  * write tools (`skill_create`, `skill_update`) also declare the paths and content they will touch,
  * and pass the same checks (`PathBoundaryPolicy`, `InjectionWritePolicy`). Naming the type
- * after file tools would hide that fact, so it is called `PathDeclaringToolName`. A name must state
- * the tool's actual role, for the same reason `skill_view` is named that way instead of `Skill`.
+ * after file tools would hide that fact, so the module and its lists are named for declaring paths
+ * (`PATH_DECLARING_TOOL_NAMES`). A name must state the tool's actual role, for the same reason `skill_view` is named that way instead of `Skill`.
  *
  * **Why the declarer table is checked against the catalog**: whether a tool takes paths is a fact on its own
  * definition (`security.declaresPaths`, gathered in `TOOL_CATALOG`), and both name lists here are derived from it.

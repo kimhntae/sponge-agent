@@ -20,6 +20,15 @@ import { normalizeModelRef, profileIdFor } from "./model-ref.js";
 /** Models the user added per provider in the config file (`providers.<id>.models`), already cleaned. */
 export type ProviderModelNames = Partial<Record<ProviderId, readonly string[]>>;
 
+/**
+ * The window the provider's built-in list writes for exactly this model id, else `undefined`. A dated or otherwise
+ * similar name is not matched: its window would be a guess.
+ */
+export function builtInContextWindow(id: ProviderId, model: string): number | undefined {
+  return STATIC_MODELS[id].find((entry) => entry.model === model)?.contextWindow;
+}
+
+/** The window is the one given, else the built-in list's, else the family table's, else the provider's default. */
 function profileOf(
   id: ProviderId,
   name: string,
@@ -33,7 +42,11 @@ function profileOf(
     provider: id,
     model: ids.model,
     isDefault: false,
-    contextWindow: contextWindow ?? defaultContextWindow(ids.model) ?? providerEndpoint(id, settings).contextWindow,
+    contextWindow:
+      contextWindow ??
+      builtInContextWindow(id, ids.model) ??
+      defaultContextWindow(ids.model) ??
+      providerEndpoint(id, settings).contextWindow,
   };
 }
 

@@ -20,6 +20,7 @@ import net from "node:net";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { chatIdToSessionKey } from "../../src/adapters/channels/telegram/session-key.js";
+import { runtimeText } from "../../src/app/agent/runtime-text.js";
 import { dataLayout } from "../../src/core/config/data-layout.js";
 import { MODEL_COPY } from "../../src/contracts/model-copy/catalog.js";
 import { storeSessionKey, CLI_MAIN_SESSION_REST } from "../../src/core/routing/session-key.js";
@@ -183,7 +184,7 @@ async function runWithMutation(client: Client, sessionKey: string, mutate: () =>
   // another reason fail here, with its timeline, instead of in an unrelated alert assertion later.
   assertRunEndedAs(
     { runId, waited, judgedAt: new Date().toISOString(), logSources: launched.map((app) => () => app.logs()) },
-    { status: "error", errorIncludes: "401" },
+    { status: "error", errorIncludes: runtimeText("ko").authRefused({ kind: "key", provider: "Anthropic" }) },
   );
 }
 

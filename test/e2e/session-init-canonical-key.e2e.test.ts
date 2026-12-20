@@ -10,6 +10,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi, type MockInstance } from "vitest";
 import { chatIdToSessionKey } from "../../src/adapters/channels/telegram/session-key.js";
+import { runtimeText } from "../../src/app/agent/runtime-text.js";
 import { normalizeStoreSessionKey } from "../../src/core/routing/session-key.js";
 import { dataLayout } from "../../src/core/config/data-layout.js";
 import { boot, connectClient, type Booted, type Frame } from "../helpers/gateway-boot.js";
@@ -39,7 +40,7 @@ async function toolsOfRun(app: Booted, client: Client, sessionKey: string): Prom
   // run sent, not its outcome. Pinning the outcome makes a run that stalls or fails for another reason fail here instead.
   assertRunEndedAs(
     { runId: String(runId), waited, judgedAt: new Date().toISOString(), logSources: [() => app.logs()] },
-    { status: "error", errorIncludes: "401" },
+    { status: "error", errorIncludes: runtimeText("ko").authRefused({ kind: "key", provider: "Anthropic" }) },
   );
   expect(toolLists.length).toBeGreaterThan(before);
   return toolLists[before]!;

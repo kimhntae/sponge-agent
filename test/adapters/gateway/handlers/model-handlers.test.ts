@@ -144,7 +144,7 @@ describe("model-handlers — models.list", () => {
       const { writeFile } = await import("node:fs/promises");
       await writeFile(
         cachePath,
-        JSON.stringify({ profiles: [staleClaudecodeEntry, cachedGoogleEntry], fetchedAt: Date.now() }),
+        JSON.stringify({ profiles: [staleClaudecodeEntry, cachedGoogleEntry], fetchedAt: Date.now(), providers: ["claudecode", "google"] }),
         "utf-8",
       );
 
@@ -154,7 +154,7 @@ describe("model-handlers — models.list", () => {
         modelProfiles: [currentClaudecodeEntry],
         fetchProfiles: async () => [staleClaudecodeEntry, cachedGoogleEntry],
         logger,
-        modelCachePath: cachePath,
+        modelCache: { path: cachePath, enabledProviders: ["claudecode", "google"] },
       });
 
       const { profiles } = await accessor.getProfiles();
@@ -286,7 +286,7 @@ describe("createProfilesAccessor — 모델 목록 캐시 주입 시계", () => 
   const DAY = 24 * 60 * 60 * 1000;
   const T0 = 1_000_000;
 
-  function makeCountingAccessor(options: { nowMs?: () => number; modelCachePath?: string } = {}) {
+  function makeCountingAccessor(options: { nowMs?: () => number; modelCache?: { path: string; enabledProviders: string[] } } = {}) {
     const calls = { fetch: 0 };
     let models = ["claude-sonnet-first"];
     const accessor = createProfilesAccessor({
@@ -339,14 +339,14 @@ describe("createProfilesAccessor — 모델 목록 캐시 주입 시계", () => 
     expect(calls.fetch).toBe(2);
   });
 
-  it("MH-04 캐시 파일의 fetchedAt 은 주입 시계 값이고 모양은 그대로다", async () => {
+  it("MH-04 캐시 파일의 fetchedAt 은 주입 시계 값이고 키는 셋뿐이다", async () => {
     const tmpDir = await mkdtemp(join(tmpdir(), "model-handlers-clock-"));
     const cachePath = join(tmpDir, "model-cache.json");
     try {
-      const { accessor } = makeCountingAccessor({ nowMs: () => 77_000, modelCachePath: cachePath });
+      const { accessor } = makeCountingAccessor({ nowMs: () => 77_000, modelCache: { path: cachePath, enabledProviders: ["anthropic"] } });
       await accessor.getProfiles();
       const file = JSON.parse(readFileSync(cachePath, "utf-8")) as Record<string, unknown>;
-      expect(Object.keys(file).sort()).toEqual(["fetchedAt", "profiles"]);
+      expect(Object.keys(file).sort()).toEqual(["fetchedAt", "profiles", "providers"]);
       expect(file["fetchedAt"]).toBe(77_000);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
@@ -358,7 +358,7 @@ describe("createProfilesAccessor — 모델 목록 캐시 주입 시계", () => 
     const cachePath = join(tmpDir, "model-cache.json");
     try {
       const before = Date.now();
-      const { accessor, calls } = makeCountingAccessor({ modelCachePath: cachePath });
+      const { accessor, calls } = makeCountingAccessor({ modelCache: { path: cachePath, enabledProviders: ["anthropic"] } });
       await accessor.getProfiles();
       await accessor.getProfiles();
       expect(calls.fetch).toBe(1);
@@ -398,7 +398,7 @@ describe("T-137 직접 입력 models — 접근자와 model.set", () => {
     try {
       // A cache written before the model was added to the config: fresh, and it lacks the added model.
       const fetchedAt = Date.now();
-      writeFileSync(cachePath, JSON.stringify({ profiles: [cachedOpenai], fetchedAt }), "utf-8");
+      writeFileSync(cachePath, JSON.stringify({ profiles: [cachedOpenai], fetchedAt, providers: ["openai"] }), "utf-8");
       let fetched = 0;
       const accessor = createProfilesAccessor({
         modelProfiles: [addedLive],
@@ -407,7 +407,7 @@ describe("T-137 직접 입력 models — 접근자와 model.set", () => {
           return [];
         },
         logger,
-        modelCachePath: cachePath,
+        modelCache: { path: cachePath, enabledProviders: ["openai"] },
         addedProfiles: [addedLive],
       });
       for (let i = 0; i < 2; i++) {
@@ -462,7 +462,7 @@ describe("T-138 로컬 모델 서버가 켜지면 기동 갱신은 캐시 나이
   async function withCache(run: (cachePath: string) => Promise<void>): Promise<void> {
     const dir = await mkdtemp(join(tmpdir(), "model-handlers-refetch-"));
     const cachePath = join(dir, "model-cache.json");
-    writeFileSync(cachePath, JSON.stringify({ profiles: [entry("old")], fetchedAt: NOW - HOUR }), "utf-8");
+    writeFileSync(cachePath, JSON.stringify({ profiles: [entry("old")], fetchedAt: NOW - HOUR, providers: ["ollama"] }), "utf-8");
     try {
       await run(cachePath);
     } finally {
@@ -479,7 +479,7 @@ describe("T-138 로컬 모델 서버가 켜지면 기동 갱신은 캐시 나이
         return [entry("llama3.1")];
       },
       logger,
-      modelCachePath: cachePath,
+      modelCache: { path: cachePath, enabledProviders: ["ollama"] },
       nowMs: () => NOW,
       refetchOnStart,
     });
@@ -509,7 +509,7 @@ describe("T-138 로컬 모델 서버가 켜지면 기동 갱신은 캐시 나이
       const { accessor, calls } = accessorWith(cachePath, true);
       await accessor.getProfiles();
       expect(calls.fetch).toBe(1);
-      expect(Object.keys(JSON.parse(readFileSync(cachePath, "utf-8")) as object).sort()).toEqual(["fetchedAt", "profiles"]);
+      expect(Object.keys(JSON.parse(readFileSync(cachePath, "utf-8")) as object).sort()).toEqual(["fetchedAt", "profiles", "providers"]);
     });
   });
 });

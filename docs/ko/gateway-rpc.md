@@ -39,7 +39,7 @@ Gateway를 다른 서비스에 임베딩할 때 참조한다.
 
 서버의 프로토콜 번호가 `minProtocol`~`maxProtocol` 안에 들어야 연결됩니다 — 밖이면 연결을 닫습니다. 예시의 번호는 이 문서를 쓴 시점의 서버 번호이니, 서버가 돌려주는 `expectedProtocol`([아래](#자주-보는-에러-프레임))에 맞춰 범위를 정하세요.
 
-번호는 **깨는 변경**(필드 삭제·뜻 변경·필수 필드 추가)에만 오릅니다. 선택 필드는 번호를 올리지 않고 더해지므로, 클라이언트는 모르는 필드를 무시하세요. 서버가 어느 빌드인지는 번호가 아니라 빌드 식별(`hello-ok` 의 `server.version`, [`status`](#status) 의 `build`)이 말합니다 — 같은 빌드인지 비교하는 데만 쓰는 불투명한 문자열입니다.
+번호는 **깨는 변경**(필드 삭제·뜻 변경·필수 필드 추가)에만 오릅니다. 선택 필드는 번호를 올리지 않고 더해지므로, 클라이언트는 모르는 필드를 무시하고, 이전 릴리스의 Gateway 에는 나중에 더해진 선택 필드가 없을 수 있다고 보세요. 서버가 어느 빌드인지는 번호가 아니라 빌드 식별(`hello-ok` 의 `server.version`, [`status`](#status) 의 `build`)이 말합니다 — 같은 빌드인지 비교하는 데만 쓰는 불투명한 문자열입니다.
 
 `client`의 네 필드(`id`·`version`·`platform`·`mode`)는 모두 문자열이며 필수입니다. `authToken`은 선택이고, 문자열이어야 합니다.
 
@@ -122,9 +122,9 @@ CLI가 연결 직후 보내는 세션 확정 요청. **핸드셰이크(`connect`
 | `sessionKey` | — | 생략하면 **서버가 정합니다** — 채팅방 바인딩(`lastProject`)으로 프로젝트를 해석해 `project:<id>:cli:main`을 확정 |
 | `wantsMissed` | — | `true`면 이 프로젝트를 열 창이 없던 동안 쌓인 알림(크론 결과·보안 경고·sponge 알림)을 응답 `missed`로 받고 서버 보관함은 비워집니다. 표시할 수 있는 클라이언트만 보내세요 — 없으면 보관함을 건드리지 않습니다 |
 | `wantsRecent` | — | `true`면 응답에 이 세션의 최근 대화 `recent`(`/resume` 이 돌려주는 것과 같은 기록, 최근 10턴)와 진행 중인 run 의 id `activeRunId` 를 싣습니다. 그 대화에서 더 새 빌드가 쓴 줄을 건너뛰었으면 `recentNewerLines`(건너뛴 줄 수)도 싣습니다. 첫 연결에서만 보내세요 — 재연결이나 프로젝트 전환에 또 보내면 이미 그려진 화면을 다시 그립니다 |
-| `channelKey` | — | 이 창이 스스로 정한 고유 키(`cli:w-…`). 연결이 기억하고, 같은 키를 실은 `project.*` 요청에는 이 창이 보는 프로젝트 기준으로 답합니다. 창 키 모양이 아니면 거부하고, 생략하면(이전 CLI) `cli:default` 를 씁니다 |
+| `channelKey` | — | 이 창이 스스로 정한 고유 키(`cli:w-…`). 연결이 기억하고, 같은 키를 실은 `project.*` 요청에는 이 창이 보는 프로젝트 기준으로 답합니다. 창 키 모양이 아니면 거부하고, 생략하면 `cli:default` 를 씁니다 |
 
-`activeRunId` 는 응답을 만든 순간 진행 중인 run 의 id 입니다 — 이 자리가 낸 run, 없으면 이 자리가 가리키는 대화에서 다른 자리(예: Telegram 1:1)가 낸 run 입니다. 이 연결은 그 run 의 이후 이벤트를 받고, 이미 지나간 조각은 다시 보내지 않습니다. 함께 실리는 선택 필드 `activeRunChannel` 은 그 run 을 시작한 자리의 채널(`cli`·`telegram`)로, 도중에 붙은 창은 그 run 의 `run.started` 를 받지 못하므로 이 값으로 채널 표시를 붙입니다(프로토콜 17). 채널을 모르는 run 이면 빠집니다.
+`activeRunId` 는 응답을 만든 순간 진행 중인 run 의 id 입니다 — 이 자리가 낸 run, 없으면 이 자리가 가리키는 대화에서 다른 자리(예: Telegram 1:1)가 낸 run 입니다. 이 연결은 그 run 의 이후 이벤트를 받고, 이미 지나간 조각은 다시 보내지 않습니다. 함께 실리는 선택 필드 `activeRunChannel` 은 그 run 을 시작한 자리의 채널(`cli`·`telegram`)로, 도중에 붙은 창은 그 run 의 `run.started` 를 받지 못하므로 이 값으로 채널 표시를 붙입니다. 채널을 모르는 run 이면 빠집니다.
 
 응답에는 선택 필드 `missed: { items: [{kind, sessionKey, text, ts}], dropped }`가 실릴 수 있습니다(`kind`는 `cronResult`·`securityAlert`·`notice` — `notice` 는 구조 정리 제안·시스템 작업 연속 실패 같은 sponge 의 유지보수 알림이고, 창이 열려 있을 때는 `cronResult` 이벤트로 옵니다. `dropped`는 상한 20건을 넘어 버려진 건수). 보관함 파일 자체가 깨져 옮겨졌거나 읽을 수 없었으면 선택 필드 `damage: [{kind: "corrupt", ts, backupPath, lost?} | {kind: "unreadable", ts}]` 가 함께 실립니다 — `lost` 는 깨진 파일에 들어 있던 알림 수(셀 수 있을 때만), `backupPath` 는 옮겨 둔 파일입니다. 깨진 보관함은 한 번, 읽을 수 없는 보관함은 Gateway 를 켤 때마다 한 번 실립니다. 이 호출로 연결은 그 프로젝트를 연 창으로 기록됩니다 — 이후 그 프로젝트의 크론 결과·보안 경고는 그 프로젝트를 연 인증된 연결 **전부**에 가고, 하나도 없을 때만 위의 보관함에 쌓입니다.
 
@@ -135,7 +135,7 @@ CLI가 연결 직후 보내는 세션 확정 요청. **핸드셰이크(`connect`
 **세션 키는 클라이언트가 만들지 않습니다.** CLI는 cwd만 보내고 서버가 확정한 키를 받아 씁니다.
 `/project use`로 전환하면 새 키로 다시 호출합니다.
 
-`trust`는 서버가 정한 이 세션의 신뢰 좌표(`reach`: `owner-only`·`third-party`, `trust`: `live-owner`·`deferred-owner`·`third-party`)이고, `workspaceDir`는 세션의 작업 폴더(프로젝트 폴더) 절대경로입니다. `telegramBound`는 알 수 있을 때만 실립니다. `bypass`(boolean)는 이 세션의 `/bypass` 상태를 응답을 만든 순간의 서버 값으로 알려 줍니다 — 클라이언트는 표시를 이 값으로 맞추고, 직접 켠 기억으로 추측하지 않습니다(프로토콜 22).
+`trust`는 서버가 정한 이 세션의 신뢰 좌표(`reach`: `owner-only`·`third-party`, `trust`: `live-owner`·`deferred-owner`·`third-party`)이고, `workspaceDir`는 세션의 작업 폴더(프로젝트 폴더) 절대경로입니다. `telegramBound`는 알 수 있을 때만 실립니다. `bypass`(boolean)는 이 세션의 `/bypass` 상태를 응답을 만든 순간의 서버 값으로 알려 줍니다 — 클라이언트는 표시를 이 값으로 맞추고, 직접 켠 기억으로 추측하지 않습니다.
 
 `sessionKey`를 직접 넘겼는데 그 키가 다른 채널(예: Telegram 대화방)의 세션이면 `{ "ok": false, "reason": "…" }`로 거절되고 아무것도 기록되지 않습니다. 파라미터가 틀렸거나 프로젝트를 정하지 못했을 때도 같은 모양입니다 — 에러 프레임이 아니라 성공 응답의 payload로 오므로 `payload.ok`를 확인하세요.
 
@@ -303,7 +303,7 @@ CLI REPL 전용 채팅 전송. 스트리밍 응답을 `agent` 이벤트로 받�
 | `stream` | 뜻 | 주요 필드 |
 |----------|----|-----------|
 | `lifecycle` | 시도 단계 | `phase`: `accepted`(`sessionId`) · `attempt.start` · `attempt.error`(`message`) — 공통으로 `attempt`·`model` |
-| `run.started` | 실행 시작 | `input`(이 실행이 답하는 사용자 메시지, 있을 때) · `channel`(실행을 시작한 자리의 채널 — `cli`·`telegram`, 있을 때. 프로토콜 16) |
+| `run.started` | 실행 시작 | `input`(이 실행이 답하는 사용자 메시지, 있을 때) · `channel`(실행을 시작한 자리의 채널 — `cli`·`telegram`, 있을 때) |
 | `assistant` | 한 시도의 완성된 답 | `attempt`, `model`, `text`, `lastTextStart?`(여러 도구 턴에 걸친 답에서 마지막 턴 글이 `text` 의 몇 번째 글자부터인지 — 답이 한 덩어리면 없음) |
 | `chunk` | 답 텍스트 조각(스트리밍) | `delta` |
 | `thinking` | 생각 과정 조각 | `delta` |
@@ -342,7 +342,7 @@ CLI REPL 전용 채팅 전송. 스트리밍 응답을 `agent` 이벤트로 받�
 | `browserAction` | 선택, `kind: "browser-action"` — `{ site, windowSite?, action, element: { kind, label }, text?, state?, why? }` (`site` 는 요소가 있는 사이트, `windowSite` 는 요소가 다른 사이트의 페이지 안 프레임에 있을 때만 오는 창의 사이트 — 오면 둘 다 보여 주세요. `action`: `click` · `type` · `submit`, `text` 는 칠 글자 전부, `state` 는 라디오·체크박스·스위치·토글 버튼을 누를 때만 오는 지금 상태 `on` · `off` · `mixed`, `why` 는 이 사이트 누르기를 "이 세션" 동안 묻지 않기로 했는데도 다시 묻는 이유 — `danger-word`(이름표에 위험한 낱말) · `no-text`(이름표에 읽을 글자가 없음) · `obscured`(이름표가 뜻을 가리는 꼴로 쓰임) · `marked`(에이전트가 이 누르기가 사이트에 무언가를 남긴다고 표시), 모르는 값은 무시. 고를 수 있는 답은 `scopes` — `once` 와 `session` 뿐이고 영구 답은 오지 않음) |
 | `webAddress` | 선택, `kind: "web-address"` — `{ site, addresses, from, domain?, command?, purpose? }` (`addresses` 는 주소 전체, `from` 은 주소가 나온 자리 — `page`(읽은 웹 글) · `agent`(에이전트가 만듦) · `redirect`(열던 사이트가 넘김), `command` 는 셸 명령일 때만, `purpose: "schedule"` 이면 열기가 아니라 예약 저장을 묻는 창. `domain` 이 없으면 도메인 답은 `scopes` 에서 빠짐) |
 
-모르는 필드·값은 무시하세요. 상세 객체의 모양이 틀리면 버리고 `command` 로 창을 그리면 됩니다 — 서버는 옛 클라이언트를 위해 `command` 를 늘 채웁니다. 각 창의 뜻은 사용자 가이드에 있습니다(폴더 승인 [10-folder-access.md](10-folder-access.md) · 예약 [11-cron.md](11-cron.md) · 스킬 [06-skills.md](06-skills.md)).
+모르는 필드·값은 무시하세요. 상세 객체의 모양이 틀리면 버리고 `command` 로 창을 그리면 됩니다 — 서버는 `command` 를 늘 채웁니다. 각 창의 뜻은 사용자 가이드에 있습니다(폴더 승인 [10-folder-access.md](10-folder-access.md) · 예약 [11-cron.md](11-cron.md) · 스킬 [06-skills.md](06-skills.md)).
 
 `sessions.reset`·`sessions.resume` 이 성공하면 그 세션의 **다른 창들**(요청한 연결 제외)에 `sessionSwitched` 이벤트가 갑니다 — `payload`: `sessionKey` · `kind`(`cleared` = 새 대화, `resumed` = 닫힌 대화로 복귀) · `messages`(`resumed` 일 때만, `sessions.resume` 응답의 `messages` 와 같은 기록) · `newerLines`(`resumed` 이고 더 새 빌드가 쓴 줄이 있을 때만). 알 수 없는 `kind` 나 형식이 맞지 않는 프레임은 버리세요.
 
@@ -350,7 +350,7 @@ CLI REPL 전용 채팅 전송. 스트리밍 응답을 `agent` 이벤트로 받�
 
 ### `skill.new`
 
-CLI `/skills new <이름>` 이 씁니다(프로토콜 19). 이 메서드는 Gateway 가 스킬 초안 문장을 만들 수 있게 조립됐을 때만 등록됩니다 — `hello-ok` 의 `features.methods` 에 `skill.new` 가 있을 때만 부르세요. 없으면 `unknown method` 로 답합니다. 그 세션에 "대화를 바탕으로 스킬 `<이름>` 초안을 만들라"는 사용자 턴을 넣고 실행합니다.
+CLI `/skills new <이름>` 이 씁니다. 이 메서드는 Gateway 가 스킬 초안 문장을 만들 수 있게 조립됐을 때만 등록됩니다 — `hello-ok` 의 `features.methods` 에 `skill.new` 가 있을 때만 부르세요. 없으면 `unknown method` 로 답합니다. 그 세션에 "대화를 바탕으로 스킬 `<이름>` 초안을 만들라"는 사용자 턴을 넣고 실행합니다.
 문장은 Gateway 가 만듭니다 — 문장이 도구 이름을 담고, 세션의 모델이 그 도구를 어떤 이름으로 부르는지는 Gateway 만 알기 때문입니다.
 
 | 필드 | 필수 | 설명 |
@@ -423,7 +423,7 @@ CLI `/skills new <이름>` 이 씁니다(프로토콜 19). 이 메서드는 Gate
 `defaultModelMismatch`가 `{ "matched": false, "savedProfileId": "…", "fallbackProfileId": "…" }`이고,
 `fallbackProfileId`와 `isDefault`는 실제로 실행에 쓰는 모델, 곧 목록의 첫 모델(가장 저렴한 쪽)을 가리킵니다.
 
-API 키가 있는 프로바이더와 켜진 로컬 모델 서버의 모델만 목록에 포함됩니다.
+API 키가 있는 공급자와 켜진 로컬 모델 서버의 모델만 목록에 포함됩니다.
 
 선택 인자 `{ "refreshLocal": true }`를 보내면 켜진 로컬 모델 서버(`ollama`·`lmstudio`·`vllm`)의 목록을 다시 받은 뒤 응답합니다(원격 업체 목록은 하루 캐시 그대로). 서버가 꺼져 있거나 늦어도 기존 목록으로 응답합니다. 인자를 생략하면 캐시만 읽습니다.
 
@@ -800,7 +800,6 @@ user→assistant 쌍으로 삼아 그 세션의 in-memory transcript를 교체�
 
 생성 후 `channelKey`가 이 프로젝트에 **즉시 바인딩**되므로 별도 `project.use`가 필요 없습니다.
 `kickoff`는 새 프로젝트의 첫 실행 메시지입니다 — 대화를 가진 클라이언트가 `sessionKey`로 `chat.send`해 에이전트가 설정 초안을 쓰게 합니다. 이 지시는 프로젝트 파일에 저장되지 않습니다.
-예전 클라이언트가 보내는 `autonomy`는 무시합니다(거부하지 않음).
 
 ---
 
@@ -952,11 +951,11 @@ user→assistant 쌍으로 삼아 그 세션의 in-memory transcript를 교체�
 // 같은 이름은 하나(프로젝트 층 우선). source 는 읽은 층(project·user=shared/skills·bundled)입니다.
 // CLI의 /help 스킬 목록과 / 자동완성이 이것을 쓰고, /skills list·Telegram /skills 는 user·bundled 를 읽기 전용 줄로 덧붙입니다.
 // 나머지 필드는 /skills 가 다루는(승인·삭제) 프로젝트 층만 담습니다.
-// needsReapproval은 승인 기록에 이름이 없어 로드되지 않는(꺼진) 활성 폴더의 스킬 이름입니다 —
-// 이름은 옛 그대로, 뜻은 "승인 필요"입니다. 승인(skill.approve)하면 빠집니다.
+// needsReapproval은 승인 기록에 이름이 없어 로드되지 않는(꺼진) 활성 폴더의 스킬 이름입니다.
+// 승인(skill.approve)하면 빠집니다.
 // approvalRecordNewer 는 더 새 sponge 가 쓴 승인 기록이면 true 입니다 — 그때 활성 스킬은 전부 꺼져 needsReapproval 에 들고,
 // 승인·삭제·되돌리기는 거절됩니다. 목록은 /skills approve 를 권하지 않고 그 이유를 알립니다.
-// entries는 CLI 스킬 피커용(2026-09-27). frontmatter를 못 읽는 항목도 description 없이 남는다 —
+// entries는 CLI 스킬 피커용. frontmatter를 못 읽는 항목도 description 없이 남는다 —
 // 깨진 초안도 사용자가 show로 봐야 하기 때문. active/pending 배열은 텍스트 목록용으로 유지.
 // list 호출마다 만료(TTL 7일)된 .pending 초안을 지연 스윕합니다 — 별도 정리 명령 불필요.
 
@@ -968,7 +967,7 @@ user→assistant 쌍으로 삼아 그 세션의 in-memory transcript를 교체�
 { "type": "req", "id": "23", "method": "skill.approve",
   "params": { "sessionKey": "...", "name": "deploy-check", "toUser": false } }
 // 응답: { "skillName": "deploy-check" }
-// toUser: true (2026-08-22)면 project 활성화 직후 user 티어(~/.sponge/shared/skills/)로도 복사합니다 —
+// toUser: true 면 project 활성화 직후 user 티어(~/.sponge/shared/skills/)로도 복사합니다 —
 // 다른 프로젝트에서도 이 스킬을 쓰게 하려는 명시적 승격입니다. 이미 활성인 스킬에 toUser만
 // 뒤늦게 적용하는 것도 가능합니다(초안 불필요). 응답에 userPromoted?: boolean,
 // userPromotionError?: string이 추가로 실립니다 — project 승인과 user 승격은 독립적으로
@@ -1060,12 +1059,12 @@ project 승인과 별개로 **다시 스캔**합니다 — 노출 범위가 프�
 | `systemJobs` | sponge 가 스스로 하는 작업의 상태 — (작업, 프로젝트)마다 한 항목: `job` · `projectId`(전역 작업은 없음) · `running` · `lastRunAt`(마지막 성공) · `lastResult`(`outcome`·`at`·`reason`) · `consecutiveFailures` · `nextRunAt`. `sponge gateway status` 의 시스템 작업 줄이 이것을 작업당 한 줄로 묶습니다 |
 | `logWriteErrors` | `health` 의 같은 이름 필드와 같은 값. 0 보다 크면 `sponge gateway status` 가 경고 줄과 로그 경로를 보여 줍니다 |
 | `channels` | `health` 의 같은 이름 필드와 같은 값. 채널의 `polling` 이 `restarting`·`failed` 이면 `sponge gateway status` 와 `sponge chat` 접속 안내가 경고 한 줄을 보여 줍니다 |
-| `projectRegistryUnreadable` | 프로젝트 목록 파일(`state/projects.json`)을 읽지 못할 때만 실리는 선택 필드(값은 항상 `true`). 이때는 모든 프로젝트의 증류·보존 정리·놓친 알림 보관이 멈춰 있습니다. `sponge gateway status` 가 경고 줄과 파일 경로를 보여 줍니다. 읽히면 필드가 없고, 이 필드를 모르는 옛 Gateway 도 싣지 않습니다 |
-| `newerFormatFiles` | 선택 필드: 형식 때문에 읽기 전용으로 두는 파일이 하나라도 있을 때만 실리는 목록(설정 파일이 맨 앞). 부를 때마다 새로 확인합니다. 항목은 `path`(파일 경로) · `kind`(`version` 더 새 판 · `fields` 이 버전이 모르는 칸 · `older` 옮기지 못한 옛 판) · `consequence`(선택 — `project_skills_off`: 그 프로젝트의 스킬이 전부 꺼져 있음). `sponge gateway status` 와 `sponge chat` 접속 안내가 Gateway 기동 알림과 같은 문장으로 보여 줍니다. 없으면 필드가 없고, 이 필드를 모르는 옛 Gateway 도 싣지 않습니다 |
-| `transcriptWriteErrors` | 선택 필드(1 이상의 정수): Gateway 가 뜬 뒤 디스크에 쓰지 못한 대화 기록 줄 수. 쓰기 실패는 실행을 멈추지 않고 넘어가므로, 디스크가 차거나 권한이 막혀 기록이 사라지고 있다는 것을 이 숫자만이 알려 줍니다. `sponge gateway status` 와 `sponge chat` 이 경고 줄과 로그 경로를 보여 줍니다 — 어느 파일인지는 로그에 있습니다. 잃은 것이 없으면 필드가 없고, 옛 Gateway 도 싣지 않습니다 |
-| `sessionStoreWriteErrors` | 선택 필드(1 이상의 정수): 뜬 뒤 실패한 세션 파일(대화 목록·좌석) 쓰기 수 — 깨진 파일을 옆으로 옮기지 못해 거부된 쓰기도 셉니다. 그 변경은 메모리에만 있어 재시작하면 사라집니다. 표시는 `transcriptWriteErrors` 와 같고, 실패가 없으면 필드가 없으며 옛 Gateway 도 싣지 않습니다 |
-| `profileStoreWriteErrors` | 선택 필드(1 이상의 정수): 뜬 뒤 실패한 모델 프로필 상태(`profiles.json` — 모델마다 오류 횟수·쿨다운) 쓰기 수 — 읽을 수 없는 파일이라 거부된 쓰기도 셉니다. 그 상태는 메모리에만 있어 재시작하면 사라집니다. 표시는 `transcriptWriteErrors` 와 같고, 실패가 없으면 필드가 없으며 옛 Gateway 도 싣지 않습니다 |
-| `notices` | 선택 필드(1개 이상의 `{ "id", "text" }` 목록): Gateway 가 알리는 건강 문제를 `sponge gateway status` 가 그리는 문장 그대로 담습니다 — 읽지 못한 저장소·더 새 형식의 파일·디스크에 쓰지 못한 기록 등. 클라이언트는 이 목록이 있으면 위의 개별 필드를 하나씩 읽지 않고 이 줄들을 보이면 됩니다. 개별 필드는 옛 클라이언트를 위해 그대로 실립니다. 문제가 없으면 필드가 없고, 이 필드를 모르는 옛 Gateway 도 싣지 않습니다 |
+| `projectRegistryUnreadable` | 프로젝트 목록 파일(`state/projects.json`)을 읽지 못할 때만 실리는 선택 필드(값은 항상 `true`). 이때는 모든 프로젝트의 증류·보존 정리·놓친 알림 보관이 멈춰 있습니다. `sponge gateway status` 가 경고 줄과 파일 경로를 보여 줍니다. 읽히면 필드가 없습니다 |
+| `newerFormatFiles` | 선택 필드: 형식 때문에 읽기 전용으로 두는 파일이 하나라도 있을 때만 실리는 목록(설정 파일이 맨 앞). 부를 때마다 새로 확인합니다. 항목은 `path`(파일 경로) · `kind`(`version` 더 새 판 · `fields` 이 버전이 모르는 칸 · `older` 옮기지 못한 옛 판) · `consequence`(선택 — `project_skills_off`: 그 프로젝트의 스킬이 전부 꺼져 있음). `sponge gateway status` 와 `sponge chat` 접속 안내가 Gateway 기동 알림과 같은 문장으로 보여 줍니다. 없으면 필드가 없습니다 |
+| `transcriptWriteErrors` | 선택 필드(1 이상의 정수): Gateway 가 뜬 뒤 디스크에 쓰지 못한 대화 기록 줄 수. 쓰기 실패는 실행을 멈추지 않고 넘어가므로, 디스크가 차거나 권한이 막혀 기록이 사라지고 있다는 것을 이 숫자만이 알려 줍니다. `sponge gateway status` 와 `sponge chat` 이 경고 줄과 로그 경로를 보여 줍니다 — 어느 파일인지는 로그에 있습니다. 잃은 것이 없으면 필드가 없습니다 |
+| `sessionStoreWriteErrors` | 선택 필드(1 이상의 정수): 뜬 뒤 실패한 세션 파일(대화 목록·좌석) 쓰기 수 — 깨진 파일을 옆으로 옮기지 못해 거부된 쓰기도 셉니다. 그 변경은 메모리에만 있어 재시작하면 사라집니다. 표시는 `transcriptWriteErrors` 와 같고, 실패가 없으면 필드가 없습니다 |
+| `profileStoreWriteErrors` | 선택 필드(1 이상의 정수): 뜬 뒤 실패한 모델 프로필 상태(`profiles.json` — 모델마다 오류 횟수·쿨다운) 쓰기 수 — 읽을 수 없는 파일이라 거부된 쓰기도 셉니다. 그 상태는 메모리에만 있어 재시작하면 사라집니다. 표시는 `transcriptWriteErrors` 와 같고, 실패가 없으면 필드가 없습니다 |
+| `notices` | 선택 필드(1개 이상의 `{ "id", "text" }` 목록): Gateway 가 알리는 건강 문제를 `sponge gateway status` 가 그리는 문장 그대로 담습니다 — 읽지 못한 저장소·더 새 형식의 파일·디스크에 쓰지 못한 기록 등. 클라이언트는 이 목록이 있으면 위의 개별 필드를 하나씩 읽지 않고 이 줄들을 보이면 됩니다. 개별 필드도 함께 실립니다. 문제가 없으면 필드가 없습니다 |
 
 `keepAlive` 항목의 `kind`: `service`(상시 모드 — 서비스가 띄운 Gateway) · `telegram`(Telegram 채널 동작 중) · `cron`(`jobs`: 사용자 예약 건수) · `run`(`runs`: 실행 중인 작업 수) · `maintenance`(`jobs`: 진행 중인 시스템 작업 수 — 증류·구조 점검 등). `defaultModel`은 기본 모델이 없으면 빠집니다.
 시스템 작업 한 번이 시작하고 끝날 때 서버는 연결된 모든 클라이언트에 `systemJobActivity` 이벤트를 보냅니다 — `payload`: `job` · `projectId`(전역 작업은 없음) · `status`(`started`·`finished`). 사용자 예약의 `cronActivity` 와는 다른 이벤트입니다. CLI 상태바는 자기 프로젝트와 전역 작업만 표시합니다.
@@ -1097,7 +1096,7 @@ project 승인과 별개로 **다시 스캔**합니다 — 노출 범위가 프�
 { "ok": false, "error": { "code": "INVALID_REQUEST", "message": "protocol mismatch",
   "details": { "expectedProtocol": 47, "activity": { "activeRuns": 0, "clients": 0 } } } }
 ```
-`expectedProtocol`은 서버의 프로토콜 번호입니다. `activity`는 선택 필드로, 서버가 끝나지 않은 run 수(`activeRuns`)와 이 연결을 뺀 다른 연결 수(`clients`)를 알려 줍니다 — 거부된 연결은 `status`를 부를 수 없으니 교체해도 안전한지 판단하는 값입니다. 이 오류의 모양은 프로토콜 번호와 무관하게 고정이며, `activity`는 인증되지 않은 연결(토큰이 맞지 않는 원격 연결)에는 오지 않고, 이 필드보다 오래된 서버도 보내지 않습니다.
+`expectedProtocol`은 서버의 프로토콜 번호입니다. `activity`는 선택 필드로, 서버가 끝나지 않은 run 수(`activeRuns`)와 이 연결을 뺀 다른 연결 수(`clients`)를 알려 줍니다 — 거부된 연결은 `status`를 부를 수 없으니 교체해도 안전한지 판단하는 값입니다. 이 오류의 모양은 프로토콜 번호와 무관하게 고정이며, `activity`는 인증되지 않은 연결(토큰이 맞지 않는 원격 연결)에는 오지 않습니다.
 
 **알 수 없는 메서드** — 등록되지 않은(또는 조립에서 빠진) 메서드를 호출한 경우:
 ```json

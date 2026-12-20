@@ -38,6 +38,7 @@ function fakeWake() {
 describe("깨어남 신호 조립 (T-1236)", () => {
   const saved = { data: process.env["SPONGE_DATA_DIR"], cwd: process.env["SPONGE_WORKING_DIR"] };
   let dir: string;
+  const writers: Array<{ settle(): Promise<void> }> = [];
 
   beforeEach(async () => {
     dir = await makeTempDirAsync("sponge-wake-wiring-");
@@ -46,6 +47,8 @@ describe("깨어남 신호 조립 (T-1236)", () => {
     await mkdir(path.dirname(getDefaultConfigPath()), { recursive: true });
   });
   afterEach(async () => {
+    // A finished run's last line may still be queued; a write landing while the folder is removed fails `rmdir` (T-2122).
+    for (const writer of writers.splice(0)) await writer.settle();
     if (saved.data === undefined) delete process.env["SPONGE_DATA_DIR"];
     else process.env["SPONGE_DATA_DIR"] = saved.data;
     if (saved.cwd === undefined) delete process.env["SPONGE_WORKING_DIR"];
@@ -80,6 +83,7 @@ describe("깨어남 신호 조립 (T-1236)", () => {
       wakeSignal: wake,
       installRoot: undefined,
     });
+    writers.push(state.transcriptWriter);
     const { runId } = state.runtime.run({
       sessionKey: "project:main:wake",
       message: "m",
@@ -110,6 +114,7 @@ describe("깨어남 신호 조립 (T-1236)", () => {
       wakeSignal: wake,
       installRoot: undefined,
     });
+    writers.push(state.transcriptWriter);
     expect(state.projectStore.createProject({ name: "nap", tone: "concise and natural." }).ok).toBe(true);
     const { runId } = state.runtime.run({
       sessionKey: "project:nap:cli:main",

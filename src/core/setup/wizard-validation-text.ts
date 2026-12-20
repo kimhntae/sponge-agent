@@ -14,6 +14,7 @@ function build(locale: Locale) {
   return {
     providerRequired: c.providerRequired,
     apiKeyRequired: c.apiKeyRequired,
+    apiKeyRejected: (provider: string): string => fillTemplate(c.apiKeyRejected, { provider }),
     modelRequired: c.modelRequired,
     channelTokenRequired: (channel: string): string => fillTemplate(c.channelTokenRequired, { channel }),
   };

@@ -9,6 +9,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Also how a release is checked before its pull request opens: the exported tree runs this same file by hand. Keep this trigger.
   workflow_dispatch:
 
 # Least privilege — this workflow only reads the repository.

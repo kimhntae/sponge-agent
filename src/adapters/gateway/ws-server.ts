@@ -10,8 +10,9 @@ const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
 /** Time to wait for clients to answer the close frame on shutdown; the socket is dropped after that. */
 const CLOSE_GRACE_MS = 500;
 /**
- * The default binding is loopback only. Legitimate personal-agent clients (CLI and WebChat)
- * are all local, so remote exposure requires explicitly setting the host and an authToken.
+ * The default binding is loopback only. The legitimate personal-agent client (the CLI) is local, and a
+ * connection that carries an `Origin` header (a browser page) is always refused (`browser-origin.ts`).
+ * Remote exposure requires explicitly setting the host and an authToken.
  */
 const DEFAULT_BIND_HOST = "127.0.0.1";
 

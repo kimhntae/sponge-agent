@@ -225,6 +225,4 @@ When you turn it on, it shows this notice:
 - **Writing with bash to an outside path that does not exist yet, on Linux**: the shell can open only paths that already exist to the kernel boundary, so no approval dialog appears for that one path. If the parent folder can be opened, a **folder approval** is asked; otherwise it is refused with a reason. File tools and the macOS shell do not have this limit.
 - **Linux shells cannot create new files or folders directly in a folder that holds protected files** — right under the project folder for scheduled runs, right under home for every session (inside subfolders they can). File tools do not have this limit.
 - **On Linux, bash is refused in `/bypass` sessions.** File tools work as usual.
-- Even with bypass on, deleting or moving a top-level folder such as `/` or home **itself** is always denied,
-  but a recursive command that deletes the **contents** one by one, like `find ~/Documents -delete`, cannot be stopped.
-  Shell commands are read only as text, so paths assembled through variables or command substitution (`mv "$D" /tmp/x`) and commands inside an interpreter such as `bash -c '…'` are not recognized by the app (on macOS the kernel blocks them).
+- Even with bypass on, deleting or moving a top-level folder such as `/` or home **itself** is always denied, but a shell command that recursively deletes the **contents** cannot be stopped. Shell commands are read only as text, so assembled paths and commands inside an interpreter are not recognized by the app (on macOS the kernel blocks them).

@@ -91,4 +91,18 @@ describe("T-157 gemini (fetch)", () => {
     expect(out).toBe(fallback);
     expect(failures).toEqual([{ reason: "parse" }]);
   });
+  it("T-2119 G3 400 with API_KEY_INVALID -> auth, without the key or the body", async () => {
+    const body = { error: { code: 400, message: "API key not valid.", details: [{ reason: "API_KEY_INVALID" }] } };
+    stub(async () => new Response(JSON.stringify(body), { status: 400 }));
+    const { out, failures } = await run(listGeminiModels);
+    expect(out).toBe(fallback);
+    expect(failures).toEqual([{ reason: "auth", status: 400 }]);
+  });
+  it.each([JSON.stringify({ error: { details: [{ reason: "INVALID_ARGUMENT" }] } }), "{not json", ""])(
+    "T-2119 G4 another 400 -> http: %j",
+    async (body) => {
+      stub(async () => new Response(body, { status: 400 }));
+      expect((await run(listGeminiModels)).failures).toEqual([{ reason: "http", status: 400 }]);
+    },
+  );
 });

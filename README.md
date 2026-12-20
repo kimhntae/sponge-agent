@@ -24,7 +24,7 @@ sponge setup
 sponge chat
 ```
 
-`sponge setup` asks for your language, models and Telegram in turn. The first time you open `sponge chat` you choose your first project — press Enter for an everyday one called `daily`, or pick `2` to name it yourself.
+`sponge setup` asks for your language, AI provider, model, web search, Telegram and how the Gateway runs (session or always-on mode), in turn — you only see the questions that apply to what you picked. The first time you open `sponge chat` you choose your first project — press Enter for an everyday one called `daily`, or pick `2` to name it yourself.
 
 **When something else comes up, add another project.** If you started with `blog`, this is how you move between them in the chat.
 

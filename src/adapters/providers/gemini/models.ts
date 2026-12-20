@@ -6,6 +6,7 @@
 import type { ModelProfileEntry } from "../../../contracts/gateway/payloads.js";
 import { parseGoogleListModels } from "../../../contracts/providers/google-models.js";
 import { failureOfError, httpFailure, type ListModelsInput } from "../_common/list-models.js";
+import { bodySaysInvalidKey } from "./invalid-key.js";
 import { GEMINI_API_VERSION, GOOGLE_API_ROOT } from "./api-version.js";
 
 /** Pattern excluding special variants not meant for chat responses (TTS, image, robotics, etc.). */
@@ -40,7 +41,8 @@ function keepModernGoogleGenerations(entries: ModelProfileEntry[]): ModelProfile
  * as-is and uses it as contextWindow, which is more accurate than Anthropic or OpenAI.
  */
 export async function listGeminiModels(input: ListModelsInput): Promise<ModelProfileEntry[]> {
-  const { providerId, apiKey, baseUrl, fallback, defaultContextWindow: windowDefault, timeoutMs, onFailure } = input;
+  const { providerId, apiKey, baseUrl, fallback, knownContextWindow, defaultContextWindow: windowDefault, timeoutMs, onFailure } =
+    input;
   try {
     // The signal also covers reading the body below, so a server that stalls mid-response is cut off too.
     const res = await fetch(
@@ -48,7 +50,9 @@ export async function listGeminiModels(input: ListModelsInput): Promise<ModelPro
       { signal: AbortSignal.timeout(timeoutMs) },
     );
     if (!res.ok) {
-      onFailure?.(httpFailure(res.status));
+      // A wrong key is a 400 here; only the body tells it from a malformed request.
+      const invalidKey = res.status === 400 && bodySaysInvalidKey(await res.text());
+      onFailure?.(invalidKey ? { reason: "auth", status: res.status } : httpFailure(res.status));
       return fallback;
     }
     const data = parseGoogleListModels(await res.json());
@@ -69,7 +73,7 @@ export async function listGeminiModels(input: ListModelsInput): Promise<ModelPro
           provider: providerId,
           model: id,
           isDefault: false,
-          contextWindow: m.inputTokenLimit ?? windowDefault,
+          contextWindow: m.inputTokenLimit ?? knownContextWindow?.(id) ?? windowDefault,
         });
       }
     }
