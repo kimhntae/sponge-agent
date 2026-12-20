@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readCachedAnthropicProfiles, readModelCache } from "../../../src/platform/models/model-cache.js";
+import { readCachedAnthropicProfiles, readModelCache, readModelCacheFor } from "../../../src/platform/models/model-cache.js";
 
 describe("readCachedAnthropicProfiles", () => {
   let dir: string;
@@ -59,5 +59,44 @@ describe("readModelCache — T-555 D3 경계 검사", () => {
     await writeFile(p, JSON.stringify({ fetchedAt: 0, profiles: [GOOD, noDefault] }));
     expect(readModelCache(p)?.profiles.map((m) => m.profileId)).toEqual(["claude-haiku-5-5"]);
     expect(readCachedAnthropicProfiles(p).map((m) => m.model)).toEqual(["claude-haiku-5-5"]);
+  });
+});
+
+describe("readModelCacheFor — 목록을 만든 업체와 지금 켜진 업체의 대조 (T-2121)", () => {
+  let dir: string;
+  beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "model-cache-")); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+  const A = { profileId: "a1", provider: "a", model: "a1", isDefault: false };
+  const read = async (stored: string[], enabled: string[]) => {
+    const p = join(dir, "c.json");
+    await writeFile(p, JSON.stringify({ fetchedAt: 1, profiles: [A], providers: stored }));
+    return readModelCacheFor(p, enabled);
+  };
+
+  it("T-2121 C03 순서·중복만 다르면 같은 업체다", async () => {
+    for (const [stored, enabled] of [
+      [["a", "b"], ["a", "b"]],
+      [["a", "b"], ["b", "a"]],
+      [["a", "b"], ["a", "b", "a"]],
+      [["a", "a", "b"], ["a", "b"]],
+    ] as const) {
+      expect((await read([...stored], [...enabled]))?.profiles, `${stored} / ${enabled}`).toEqual([A]);
+    }
+  });
+
+  it("T-2121 C04 더 켜거나 끄거나 바꾸면 null", async () => {
+    for (const [stored, enabled] of [
+      [["a"], ["a", "b"]],
+      [["a", "b"], ["a"]],
+      [["a"], ["b"]],
+      [["a"], []],
+    ] as const) {
+      expect(await read([...stored], [...enabled]), `${stored} / ${enabled}`).toBeNull();
+    }
+  });
+
+  it("T-2121 C05 항목이 하나도 없는 업체도 적힌 이름으로 대조한다", async () => {
+    expect((await read(["a", "local"], ["a", "local"]))?.profiles).toEqual([A]);
   });
 });

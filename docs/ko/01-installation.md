@@ -82,6 +82,8 @@ sponge project new <name> [설명]   # 프로젝트를 바로 생성
 
 위자드의 첫 화면은 **언어 선택**(`English`·`한국어`)입니다. 기본 선택은 운영체제 언어를 따르고(한국어면 `한국어`, 그 밖은 `English`), 고른 값은 설정 파일의 `language`에 저장됩니다. 다시 `sponge setup`을 실행하면 저장된 값이 기본 선택입니다. Telegram 채널의 안내 문구와 `sponge chat` 대화 화면(승인 창·선택기·상태 표시줄·슬래시 명령 응답), `sponge` 명령 출력(`--help`, `sponge gateway …`, `sponge project new`, 첫 프로젝트 안내), 설치 위자드의 나머지 화면, `/grants` 표·`/usage` 화면과 오류 안내, 보안 경고·예약 알림·실행 실패 같은 화면 밖 알림은 이 선택을 따릅니다 — 위자드는 언어를 고른 다음 화면부터 바로 바뀝니다. 설정 파일이 없거나 읽을 수 없으면 운영체제 언어를 따릅니다. 에이전트의 답변도 이 언어로 나옵니다(대화에서 다른 언어를 분명히 요청하면 그쪽을 따릅니다). 프로젝트 파일의 제목 줄과 로그는 언어와 무관하게 영어입니다.
 
+API 키를 넣고 넘어갈 때 Anthropic·OpenAI·Google 키는 그 업체에 맞는 키인지 확인합니다. 업체가 거절한 키면 같은 화면에서 이유를 보여 주고 다시 입력받습니다 — 저장돼 있던 키를 그대로 둘 때도 같습니다. 네트워크에 닿지 않거나 확인할 수 없는 업체면 경고만 보여 주고 넘어갑니다.
+
 위자드는 마지막에 **Gateway 실행 방식**을 묻습니다 — 세션 모드(`sponge chat`을 여는 동안만) 또는 상시 모드(OS 서비스로 등록). Telegram을 켰고 이 기기에서 OS 서비스를 쓸 수 있으면 상시 모드가 기본으로 골라져 있습니다(이미 서비스로 등록돼 있으면 항상 상시 모드가 기본). 확인 화면에서 Enter를 누르면 설정을 저장하고 고른 방식을 적용한 뒤, 실행 방식·Gateway 상태·끄는 명령을 보여 줍니다. 자세한 내용 → [03-gateway.md](03-gateway.md#setup에서-실행-방식-고르기)
 
 색을 256개 이상 쓰고 폭이 72칸 이상인 터미널에서는 환영 화면에 sponge 캐릭터가 손을 흔들고, 결과 화면에는 적용 결과에 따라 웃거나 우는 얼굴이 함께 나옵니다. 그 밖의 터미널(`NO_COLOR` 포함)에서는 글자만 나오며, 내용은 같습니다.
@@ -96,7 +98,8 @@ sponge project new <name> [설명]   # 프로젝트를 바로 생성
 | `sponge gateway status\|start\|stop\|restart` | Gateway 상태 조회·시작·종료·재시작 ([03-gateway.md](03-gateway.md#관리-명령)) |
 | `sponge gateway install\|uninstall` | Gateway를 OS 서비스로 등록·제거 — 등록하면 상시 모드 ([03-gateway.md](03-gateway.md#상시-실행-os-서비스)) |
 | `sponge security audit` | 보안 감사 — 아래 참고 |
-| `sponge doctor` | 업그레이드로 없어진 도구 이름이 내 글에 남았는지, 설정 파일에 값의 종류가 틀린 항목이 있는지 점검 — 아래 참고 |
+| `sponge doctor` | 내 글에 적힌 없는 도구 이름, 설정 파일의 틀린 항목, 읽지 못하는 파일, 실행 중인 Gateway 가 알리는 문제를 점검 — 아래 참고 |
+| `sponge --version` · `sponge -v` | 설치된 버전을 한 줄로 출력하고 끝납니다 — 설치본은 `0.1.0` 같은 버전, 소스 폴더는 커밋이 붙은 값 |
 | `sponge` | 사용법 출력 |
 
 `sponge` 명령은 내부적으로 `tsx`로 `.ts` 파일을 직접 실행하므로 빌드(`dist/`) 없이 소스 수정이 즉시 반영됩니다.
@@ -121,14 +124,14 @@ critical 발견 시 exit code 1 — CI에서 게이트로 쓸 수 있습니다.
 
 #### `sponge doctor`
 
-업그레이드로 없어진 도구(예: `skill_run`)의 이름이 여러분이 써 둔 글에 남아 있는지 찾아, 무엇으로 바꾸면 되는지 알려 줍니다. 옛 이름이 남은 예약은 없는 도구를 부르다 실패합니다. 업그레이드한 뒤 한 번 실행해 보세요.
+설정 파일·프로젝트 목록·읽기 전용으로 둔 파일·실행 중인 Gateway 에 문제가 있는지 한 번에 점검합니다. 여러분이 써 둔 예약 지시문·스킬·기억에 sponge 에서 없어진 도구의 이름이 있으면 무엇으로 바꾸면 되는지도 알려 줍니다 — 그런 예약은 없는 도구를 부르다 실패합니다. 무언가 이상할 때 실행해 보세요.
 
 ```bash
 sponge doctor
 ```
 
 - **보는 곳**: 모든 프로젝트가 함께 읽는 공용 스킬(`shared/skills/`)과 설정 파일(`sponge.config.json`)의 `cron.jobs` 예약 지시문, 그리고 프로젝트마다 예약 지시문, 프로젝트 스킬의 `SKILL.md`, `memory.md`. 지난 기록(일일 기록·요약·대화 기록)은 지나간 일이라 보지 않습니다.
-- **출력**: 걸린 곳마다 `프로젝트(공용 출처는 "공용") · 파일(또는 예약 이름) · 줄 · 옛 이름 → 대신 쓸 방법` 한 줄. 없으면 "문제 없음" 한 줄.
+- **출력**: 걸린 곳마다 `프로젝트(공용 출처는 "공용") · 파일(또는 예약 이름) · 줄 · 없어진 이름 → 대신 쓸 방법` 한 줄. 없으면 "문제 없음" 한 줄.
 - **설정 파일 점검**: `sponge.config.json` 의 `providers`·`channels.telegram` 항목에 값의 종류가 틀린 칸이 있으면(예: `apiKey` 를 따옴표 없는 숫자로 적음) `파일 · 위치 — 값의 종류가 틀려 이 항목을 건너뜁니다` 한 줄로 알려 줍니다. Gateway 는 그 항목을 건너뛰고(꺼진 것으로 봅니다) 시작 로그에도 같은 위치를 남깁니다. 값은 출력하지 않습니다. 고친 뒤 Gateway 를 다시 시작하세요. 설정 파일 전체를 쓸 수 없으면(JSON 문법 오류, 또는 `[]` 처럼 객체가 아닌 JSON) `공용 · config/sponge.config.json — 읽지 못했습니다: <이유>` 한 줄로 알립니다. 이유에는 파일 내용을 싣지 않습니다(문법 오류는 위치만).
 - **프로젝트 목록 점검**: 프로젝트 목록 파일(`state/projects.json`)이 깨졌거나 형식이 틀리거나, 권한·폴더 문제로 열지 못해 읽을 수 없으면 파일 경로와 함께, 그동안 모든 프로젝트의 증류·보존 정리·놓친 알림 보관이 멈춰 있다는 줄을 보여 줍니다. 파일은 건드리지 않습니다 — 직접 고치거나 백업에서 되돌리면 Gateway 를 다시 시작하지 않아도 저절로 다시 돕니다.
 - **읽기 전용 파일 점검**: 더 새 sponge 가 썼거나, 이 버전이 모르는 칸이 있거나, 옛 판인데 옮기지 못해 읽기 전용으로 두는 파일(설정 파일 포함)이 있으면 Gateway 기동 알림과 같은 문장으로 파일 경로를 보여 줍니다. 파일은 건드리지 않습니다. 뜻과 할 일은 [문제 해결](09-troubleshooting.md#더-새-sponge-가-쓴-파일을-읽기-전용으로-둡니다라는-알림이-뜸)에 있습니다. 상태 폴더를 확인하지 못하면 `읽지 못했습니다` 줄로 알립니다.
@@ -136,7 +139,7 @@ sponge doctor
 - **실행 중인 Gateway 의 알림**: Gateway 가 떠 있으면 그 Gateway 가 알리는 문제(대화 기록·세션 파일·예약 마지막 실행 기록 같은 저장소의 쓰기 실패, 깨졌거나 읽지 못한 파일 등)도 `실행 중인 Gateway 가 알리는 문제:` 아래에 보여 줍니다. 위에서 이미 보여 준 프로젝트 목록·읽기 전용 파일 알림은 되풀이하지 않습니다. Gateway 가 꺼져 있거나 다른 빌드라 묻지 못하면 `ℹ️ 실행 중인 Gateway 에 묻지 못해 …` 한 줄만 나오고 종료 코드는 바뀌지 않습니다.
 - **고치지 않습니다** — 읽기만 합니다. 안내대로 파일을 직접 고치세요. 예약 지시문은 대화에서 그 예약을 고쳐 달라고 하면 됩니다.
 - 걸린 곳·읽지 못한 파일·틀린 설정 항목·읽기 전용으로 두는 파일·실행 중인 Gateway 가 알리는 문제가 있으면 exit code 1, 없으면 0. 브라우저 줄은 이 값에 영향을 주지 않습니다.
-- 이름만 찾습니다 — 옛 동작을 설명하는 문장(예: "예약 셸엔 네트워크가 없다")은 잡지 못합니다.
+- 도구는 이름만 찾습니다 — 도구의 동작을 잘못 설명한 문장은 잡지 못합니다.
 
 #### 개발 중 컴포넌트 단독 실행
 
@@ -177,11 +180,10 @@ node dist/entrypoints/cli/index.js       # CLI REPL (터미널 2)
 | `FIREWORKS_API_KEY` | Fireworks AI API 키 (모델은 `fireworks:<모델>`) |
 | `MINIMAX_API_KEY` | MiniMax API 키 (모델은 `MiniMax-…` 그대로) |
 | `KIMI_API_KEY` | Kimi Coding API 키 (모델은 `kimi-coding:<모델>`) |
-| `CLAUDE_CODE_PROVIDER=1` | Claude Code CLI provider 활성화 (API 키 불필요, `claude` CLI 설치 필요) |
+| `CLAUDE_CODE_PROVIDER=1` | Claude Code CLI 공급자 활성화 (API 키 불필요, `claude` CLI 설치 필요) |
 
 API 키가 하나도 없으면 시작 시 경고가 남습니다(터미널이 아니라 세션 모드는 `gateway-boot.log`, 상시 모드는 `daemon.log`에 → [09-troubleshooting.md](09-troubleshooting.md)). 최소 하나는 설정해야 에이전트가 응답합니다.
-`claude` CLI가 설치되어 있으면 API 키 없이 `CLAUDE_CODE_PROVIDER=1`만으로도 사용할 수 있습니다.
-sponge가 띄우는 `claude`는 로그인만 함께 쓰고, 여러분의 Claude Code 설정 파일(훅·권한 규칙·언어·추가 작업 폴더 등)은 읽지 않습니다 — sponge의 동작은 sponge 설정으로만 정해집니다.
+Claude Code가 설치되고 로그인돼 있으면 API 키 없이 `CLAUDE_CODE_PROVIDER=1`만으로 사용할 수 있습니다.
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-api03-...
@@ -280,7 +282,7 @@ source ~/.zshrc
 | 키 | 필수 | 설명 |
 |----|:----:|------|
 | `version` | ✅ | 스키마 버전 — 현재 `1` |
-| `providers` | ✅ | provider별 API 키 — `anthropic`/`openai`/`google`/`openrouter`/`deepseek`/`groq`/`together`/`fireworks`/`minimax`/`kimi-coding`은 `{apiKey}`, `claudecode`는 `{enabled: true}`, 로컬 모델 서버(`ollama`·`lmstudio`·`vllm`)는 `{enabled: true}`(아래 "로컬 모델 서버"). `openrouter`·`deepseek`·`groq`·`together`·`fireworks`·`minimax`·`kimi-coding`은 sponge가 정해 둔 추천 모델만 목록에 뜨므로, 그 밖의 모델은 `"models": ["<모델 id>"]`로 더합니다. **최소 하나는 있어야** 설치 완료로 간주됩니다 |
+| `providers` | ✅ | 공급자별 API 키 — `anthropic`/`openai`/`google`/`openrouter`/`deepseek`/`groq`/`together`/`fireworks`/`minimax`/`kimi-coding`은 `{apiKey}`, `claudecode`는 `{enabled: true}`, 로컬 모델 서버(`ollama`·`lmstudio`·`vllm`)는 `{enabled: true}`(아래 "로컬 모델 서버"). `openrouter`·`deepseek`·`groq`·`together`·`fireworks`·`minimax`·`kimi-coding`은 sponge가 정해 둔 추천 모델만 목록에 뜨므로, 그 밖의 모델은 `"models": ["<모델 id>"]`로 더합니다. **최소 하나는 있어야** 설치 완료로 간주됩니다 |
 | `defaultModel` | ✅ | 기본 모델 ID (`/model` 피커와 설치 위자드가 여기에 씁니다) — 기본 모델이 정해지는 순서 → [모델 고르기](#모델-고르기) |
 | `models` | — | `fallbacks[]` → [모델 고르기](#모델-고르기) |
 | `modelAliases` | — | `{"<별칭>": "provider:model"}` — 별칭을 특정 모델에 고정하거나 새로 만듭니다 → [모델 고르기](#모델-고르기) |
@@ -288,7 +290,7 @@ source ~/.zshrc
 | `language` | — | 표시 언어 — `"ko"` 또는 `"en"`. 위자드 첫 단계에서 고르며, 없으면 운영체제 언어를 따릅니다 |
 | `historyLimit` | — | 매 LLM 호출 전 유지할 user turn 수 (기본 **20**). 토큰 누적을 막는 상한. 양의 정수만 받고, 아니면 경고 후 기본값을 씁니다 |
 | `tools` | — | `web.fetch.*`·`web.search.*` — Brave 검색 키 등 웹 도구 설정 ([07-mcp-bash.md](07-mcp-bash.md#web-도구-web_fetch--web_search)) |
-| `projects` | — | `maintenanceModel` — 증류·일일 요약·구조 점검이 함께 쓸 모델 (미설정 시 `defaultModel`). provider 는 항상 기본 모델의 것이고, 이 값은 모델 이름만 바꿉니다 |
+| `projects` | — | `maintenanceModel` — 증류·일일 요약·구조 점검이 함께 쓸 모델 (미설정 시 `defaultModel`). 공급자는 항상 기본 모델의 것이고, 이 값은 모델 이름만 바꿉니다 |
 | `security` | — | `injectionScan.{enabled}` — 미설정 시 **활성**(fail-secure) |
 | `cron` | — | 사용자 예약 설정 → [11-cron.md](11-cron.md#설정-키) |
 | `gateway` | — | `host`·`authToken` — Gateway 바인딩 호스트·원격 연결 토큰(환경변수 `SPONGE_HOST`·`SPONGE_GATEWAY_TOKEN`이 우선, 위 [환경 변수](#선택)) |
@@ -315,7 +317,7 @@ source ~/.zshrc
 
 모델 호출이 실패하면 다음 후보로 넘어갑니다. 후보는 이번에 쓰는 모델을 맨 앞에 두고(`/model`로 고른 모델은 쿨다운 중에도 맨 앞이고, 기본 모델은 쿨다운 중이면 뒤로 밀립니다), `models.fallbacks`를 적은 순서대로, 그다음 모델 목록의 나머지를 목록 순서대로 이어 **최대 3개**입니다. 시도 순서는 쿨다운에 따라 바뀔 수 있습니다(쿨다운 중인 모델은 뒤로 밀립니다 → [09-troubleshooting.md](09-troubleshooting.md)). `models.fallbacks` 중 모델 목록에 없는 모델(API 키가 없는 업체의 모델, 오타 등)은 후보에서 빠지고, Gateway가 시작할 때 로그에 `model-selection.fallback-unavailable` 경고(빠진 값 목록)를 한 번 남깁니다.
 
-**별칭** — `opus`·`sonnet`·`haiku`는 내장 별칭이라 `models.fallbacks`에 이름만 적어도 됩니다. 이 셋은 마지막으로 받아 둔 실시간 모델 목록에서 그 계열의 최신 모델을 가리키고(받아 둔 목록이 없으면 sponge에 들어 있는 기본값), Gateway가 시작할 때 정해져 다시 시작할 때까지 바뀌지 않습니다. `haiku`가 가리키는 기본 모델이 Haiku 4.5에서 Haiku 5.5로 바뀌어, 전부터 `haiku`라고 적어 둔 설정은 이제 5.5로 실행됩니다. 4.5를 계속 쓰려면 모델 이름을 `claude-haiku-4-5-20251001`로 직접 적거나 `modelAliases`의 `haiku`에 고정합니다. 특정 버전에 고정하거나 새 별칭을 만들려면 `modelAliases`에 적습니다:
+**별칭** — `opus`·`sonnet`·`haiku`는 내장 별칭이라 `models.fallbacks`에 이름만 적어도 됩니다. 이 셋은 마지막으로 받아 둔 실시간 모델 목록에서 그 계열의 최신 모델을 가리키고(받아 둔 목록이 없으면 sponge에 들어 있는 기본값), Gateway가 시작할 때 정해져 다시 시작할 때까지 바뀌지 않습니다. 특정 버전에 고정하거나 새 별칭을 만들려면 `modelAliases`에 적습니다:
 
 ```json
 {
@@ -341,7 +343,7 @@ source ~/.zshrc
 }
 ```
 
-| 서버 | provider id | 기본 주소 |
+| 서버 | 공급자 id | 기본 주소 |
 |------|-------------|-----------|
 | Ollama | `ollama` | `http://127.0.0.1:11434/v1` |
 | LM Studio | `lmstudio` | `http://127.0.0.1:1234/v1` |
@@ -349,7 +351,7 @@ source ~/.zshrc
 
 - **`baseUrl`** — 서버가 다른 주소·포트에 있으면 적습니다(`http://` 또는 `https://`로 시작해야 하며, 아니면 무시되고 시작할 때 경고가 남습니다). 예: `{ "enabled": true, "baseUrl": "http://192.168.0.20:11434/v1" }`
 - **`contextWindow`** — 모델의 컨텍스트 창 크기(토큰, 정수). 대화 압축 시점을 정하는 값이며, 적지 않으면 **8192**로 봅니다. 서버에서 자동으로 알아내지는 않습니다.
-- **모델 목록** — 서버의 `/v1/models`에서 받아 `/model`에 보여 줍니다. 서버가 꺼져 있어도 Gateway는 정상적으로 뜨고 목록만 비어 있습니다. 서버를 켜거나 모델을 새로 받았다면 `/model` 피커를 다시 열면 로컬 서버 목록이 새로 받아집니다(Gateway 재시작이 필요 없습니다). 원격 업체 목록은 하루 한 번 백그라운드에서 갱신됩니다. 목록에 없는 모델은 `"models": ["<모델 id>"]`로 더할 수 있습니다.
+- **모델 목록** — 서버의 `/v1/models`에서 받아 `/model`에 보여 줍니다. 서버가 꺼져 있어도 Gateway는 정상적으로 뜨고 목록만 비어 있습니다. 서버를 켜거나 모델을 새로 받았다면 `/model` 피커를 다시 열면 로컬 서버 목록이 새로 받아집니다(Gateway 재시작이 필요 없습니다). 원격 업체 목록은 하루 한 번 백그라운드에서 갱신됩니다. 켜진 업체가 바뀌면 하루를 기다리지 않고 Gateway를 다시 시작할 때 바로 새로 받습니다. 목록에 없는 모델은 `"models": ["<모델 id>"]`로 더할 수 있습니다.
 - **Ollama의 `num_ctx`** — Ollama는 요청마다 컨텍스트 길이를 정할 수 없어 모델 쪽 기본값(`num_ctx`)이 쓰입니다. 긴 대화를 쓰려면 Modelfile에 `PARAMETER num_ctx <토큰 수>`를 적어 모델을 만들고, 같은 값을 `contextWindow`에도 적어 두세요.
 - API 키가 필요한 서버나 키를 거는 설정은 지원하지 않습니다. sponge는 환경의 `OPENAI_API_KEY`를 로컬 서버로 보내지 않습니다.
-- `sponge setup`의 provider 단계에서 "로컬 서버" 묶음으로도 고를 수 있지만, 위자드는 기본 주소만 씁니다 — 다른 주소는 설정 파일에서 고치세요.
+- `sponge setup`의 공급자 단계에서 "로컬 서버" 묶음으로도 고를 수 있지만, 위자드는 기본 주소만 씁니다 — 다른 주소는 설정 파일에서 고치세요.

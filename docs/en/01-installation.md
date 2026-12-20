@@ -82,6 +82,8 @@ If the project list file (`state/projects.json`) cannot be read, it is not treat
 
 The wizard's first screen is **language selection** (`English`·`한국어` (Korean)). The default selection follows the operating system language (`한국어` if the OS is Korean, `English` otherwise), and your choice is saved to `language` in the settings file. If you run `sponge setup` again, the saved value is the default selection. This choice applies to the Telegram channel's guidance text, the `sponge chat` conversation screen (approval prompt, pickers, status bar, slash command responses), `sponge` command output (`--help`, `sponge gateway …`, `sponge project new`, first-project guidance), the rest of the setup wizard, the `/grants` table, the `/usage` screen, and error messages, and off-screen notices such as security warnings, scheduled-task notifications, and run failures — the wizard switches language starting from the screen right after you choose. If the settings file is missing or unreadable, the operating system language is used. The agent's replies also come in this language (unless you clearly ask for another language in the conversation). Title lines of project files and logs are always English, regardless of language.
 
+When you enter an API key and move on, the wizard checks Anthropic, OpenAI, and Google keys with the provider. If the provider refuses the key, the same screen shows the reason and asks for it again — this also applies when you keep a saved key. If the network is unreachable or the provider's keys cannot be checked, the wizard shows a warning and moves on.
+
 At the end, the wizard asks for the **Gateway run mode** — session mode (only while `sponge chat` is open) or always-on mode (registered as an OS service). If Telegram is enabled and this machine can use an OS service, always-on mode is preselected (if a service is already registered, always-on mode is always the default). Pressing Enter on the confirmation screen saves your settings and applies the chosen mode, then shows the run mode, Gateway status, and the command to stop it. Details → [03-gateway.md](03-gateway.md#choosing-the-run-mode-in-setup)
 
 In a terminal with at least 256 colors and 72 columns, the sponge character waves on the welcome screen, and the result screen shows its face smiling or crying depending on whether the run mode was applied. Any other terminal (including one with `NO_COLOR` set) shows the text alone; the content is the same.
@@ -96,7 +98,8 @@ All subcommands:
 | `sponge gateway status\|start\|stop\|restart` | Show, start, stop, or restart the Gateway ([03-gateway.md](03-gateway.md#management-commands)) |
 | `sponge gateway install\|uninstall` | Register or remove the Gateway as an OS service — registering enables always-on mode ([03-gateway.md](03-gateway.md#running-continuously-os-service)) |
 | `sponge security audit` | Security audit — see below |
-| `sponge doctor` | Check your own text for tool names an upgrade removed, and the config file for entries with a wrong value type — see below |
+| `sponge doctor` | Check your own text for names of tools that do not exist, the config file for wrong entries, files that cannot be read, and problems the running Gateway reports — see below |
+| `sponge --version` · `sponge -v` | Print the installed version on one line and exit — a release prints a version like `0.1.0`; a source checkout adds the commit |
 | `sponge` | Print usage |
 
 The `sponge` command runs `.ts` files directly with `tsx` internally, so source edits take effect immediately without a build (`dist/`).
@@ -121,14 +124,14 @@ The report header and summary lines and the description and fix text of every fi
 
 #### `sponge doctor`
 
-Finds names of tools an upgrade removed (for example `skill_run`) that are still in text you wrote, and says what to use instead. A schedule that still names a removed tool fails when it calls it. Run this once after upgrading.
+Checks in one go whether the config file, the project list, files kept read-only, or the running Gateway has a problem. If the scheduled instructions, skills or memory you wrote name a tool that sponge has removed, it also says what to use instead — such a schedule fails when it calls the missing tool. Run it when something seems wrong.
 
 ```bash
 sponge doctor
 ```
 
 - **Where it looks**: the shared skills (`shared/skills/`) and the `cron.jobs` schedules in the config file (`sponge.config.json`), which every project uses; and for each project, the scheduled instructions, the project skills' `SKILL.md`, and `memory.md`. Past records (daily logs, summaries, conversation records) are left out — they describe what already happened.
-- **Output**: one line per hit — `project ("shared" for the shared sources) · file (or schedule name) · line · old name → what to use instead`. With nothing found, one "No problems" line.
+- **Output**: one line per hit — `project ("shared" for the shared sources) · file (or schedule name) · line · removed name → what to use instead`. With nothing found, one "No problems" line.
 - **Config check**: when a `providers` or `channels.telegram` entry in `sponge.config.json` has a field of the wrong type (for example `apiKey` written as an unquoted number), it prints one line — `file · path — wrong value type; this entry is skipped`. The Gateway skips that entry (treats it as off) and logs the same place at start. The value itself is never printed. Fix it, then restart the Gateway. When the config file as a whole cannot be used (a JSON syntax error, or JSON that is not an object, such as `[]`), one line says so — `shared · config/sponge.config.json — could not read: <reason>`. The reason carries none of the file's text (a syntax error gives only its position).
 - **Project list check**: when the project list file (`state/projects.json`) cannot be read — it is broken, has the wrong shape, or cannot be opened because of permissions or a folder problem — it shows the file path and a line saying that every project's distillation, retention cleanup and missed-notification keeping are stopped meanwhile. The file is never touched — fix it by hand or restore it from a backup, and the jobs resume on their own without restarting the Gateway.
 - **Read-only file check**: when there are files kept read-only (the config file included) because a newer sponge wrote them, they have fields this version does not know, or they are an older version that could not be moved forward, it shows their paths in the same text as the notice at Gateway start. The files are never touched. [Troubleshooting](09-troubleshooting.md#a-notice-says-files-written-by-a-newer-sponge-are-kept-read-only) says what it means and what to do. If the state folder cannot be checked, a `could not read` line says so.
@@ -136,7 +139,7 @@ sponge doctor
 - **Notices from the running Gateway**: when a Gateway is up, the problems it reports (failed writes to stores such as transcripts, session files and the last-run record of schedules; broken or unreadable files) are shown too, under `Problems the running Gateway reports:`. The project list and read-only file notices already shown above are not repeated. When the Gateway cannot be asked (it is down, or a different build), only one `ℹ️ Could not ask the running Gateway …` line appears and the exit code does not change.
 - **It changes nothing** — it only reads. Edit the files yourself as shown. For a scheduled instruction, ask in a chat to update that schedule.
 - Exit code 1 when anything was found, a file could not be read, a config entry has a wrong type, a file is kept read-only, or the running Gateway reports a problem, otherwise 0. The browser line does not change this.
-- It looks for names only — a sentence describing old behavior (such as "the scheduled shell has no network") is not caught.
+- For tools it looks for names only — a sentence that describes a tool's behavior wrongly is not caught.
 
 #### Running components on their own during development
 
@@ -180,8 +183,7 @@ node dist/entrypoints/cli/index.js       # CLI REPL (terminal 2)
 | `CLAUDE_CODE_PROVIDER=1` | Enable the Claude Code CLI provider (no API key needed, requires the `claude` CLI to be installed) |
 
 If there are no API keys at all, a warning is left at startup (not in your terminal: in `gateway-boot.log` in session mode, in `daemon.log` in always-on mode → [09-troubleshooting.md](09-troubleshooting.md)). You must set at least one for the agent to respond.
-If the `claude` CLI is installed, `CLAUDE_CODE_PROVIDER=1` alone is enough, with no API key.
-The `claude` that sponge launches only shares your login; it does not read your Claude Code settings files (hooks, permission rules, language, additional working directories, etc.) — sponge's behavior is determined only by sponge's settings.
+If Claude Code is installed and logged in, `CLAUDE_CODE_PROVIDER=1` alone is enough, with no API key.
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-api03-...
@@ -316,7 +318,7 @@ The **default model** used for each request is `defaultModel` — saved there wh
 
 When a model call fails, the next candidate is tried. The candidates put the model in use for this run first (a model picked with `/model` stays first even during a cooldown; the default model moves back when it is in cooldown), then `models.fallbacks` in the order written, then the rest of the model list in list order, **up to 3**. The attempt order can change with cooldowns (models in cooldown move back → [09-troubleshooting.md](09-troubleshooting.md)). A `models.fallbacks` entry that is not in the model list (a model of a provider with no API key, or a typo) is left out of the candidates, and the Gateway logs a `model-selection.fallback-unavailable` warning (listing the entries left out) once at startup.
 
-**Aliases** — `opus`, `sonnet`, and `haiku` are built-in aliases, so you can put just the name in `models.fallbacks`. Each points to the newest model of its family in the last live model list fetched (or to the default built into sponge when no list has been fetched), is fixed when the Gateway starts, and does not change until it restarts. The default model behind `haiku` changed from Haiku 4.5 to Haiku 5.5, so a configuration that already says `haiku` now runs on 5.5. To keep using 4.5, write the model name `claude-haiku-4-5-20251001` itself or pin `haiku` to it in `modelAliases`. To pin an alias to a specific version or add a new one, write it in `modelAliases`:
+**Aliases** — `opus`, `sonnet`, and `haiku` are built-in aliases, so you can put just the name in `models.fallbacks`. Each points to the newest model of its family in the last live model list fetched (or to the default built into sponge when no list has been fetched), is fixed when the Gateway starts, and does not change until it restarts. To pin an alias to a specific version or add a new one, write it in `modelAliases`:
 
 ```json
 {
@@ -350,7 +352,7 @@ You can use a model server running on your machine (or your network) without an 
 
 - **`baseUrl`** — set this if the server is at another address or port. It must start with `http://` or `https://`; otherwise it is ignored and a warning is logged at startup. Example: `{ "enabled": true, "baseUrl": "http://192.168.0.20:11434/v1" }`
 - **`contextWindow`** — the model's context window in tokens (an integer). It decides when conversation compaction kicks in, and defaults to **8192** if omitted. It is not detected from the server.
-- **Model list** — fetched from the server's `/v1/models` and shown in `/model`. If the server is off, the Gateway still starts and the list is simply empty. After starting the server or pulling a new model, just reopen the `/model` picker — the local server list is fetched again (no Gateway restart needed). Remote provider lists are refreshed once a day in the background. Add a model that is not listed with `"models": ["<model id>"]`.
+- **Model list** — fetched from the server's `/v1/models` and shown in `/model`. If the server is off, the Gateway still starts and the list is simply empty. After starting the server or pulling a new model, just reopen the `/model` picker — the local server list is fetched again (no Gateway restart needed). Remote provider lists are refreshed once a day in the background. When you switch a provider on or off, the list is fetched again at the next Gateway start instead of waiting for that day. Add a model that is not listed with `"models": ["<model id>"]`.
 - **Ollama `num_ctx`** — Ollama cannot set the context length per request, so the model's own default (`num_ctx`) applies. For long conversations, build the model with `PARAMETER num_ctx <tokens>` in its Modelfile and put the same value in `contextWindow`.
 - Servers that require an API key are not supported, and sponge never sends your environment's `OPENAI_API_KEY` to a local server.
 - You can also pick them under the "Local servers" group in the provider step of `sponge setup`, but the wizard only uses the default address — edit the settings file for any other address.

@@ -77,7 +77,7 @@ describe("assembleModelCatalog", () => {
     const cacheFile = getDefaultModelCachePath();
     fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
     const profiles = staticModelProfiles(providers, {}, {});
-    fs.writeFileSync(cacheFile, JSON.stringify({ profiles, fetchedAt: Date.now(), unlisted: ["anthropic"] }), "utf-8");
+    fs.writeFileSync(cacheFile, JSON.stringify({ profiles, fetchedAt: Date.now(), unlisted: ["anthropic"], providers: ["anthropic"] }), "utf-8");
     const catalog = await assembleModelCatalog({ ...dataPaths(), env, logger: new InMemoryStructuredLogger(), spongeConfig: config });
     const listed = await catalog.profilesAccessor.getProfiles();
     expect(listed.defaultModelMismatch).toEqual({ matched: true });
@@ -322,5 +322,54 @@ describe("assembleModels — 카탈로그의 값을 받아 새로고침을 시�
     } finally {
       setIntervalSpy.mockRestore();
     }
+  });
+});
+
+describe("assembleModelCatalog — 켜진 업체가 바뀐 뒤의 모델 캐시 (T-2121)", () => {
+  const model = (provider: string, name: string) => ({ profileId: name, provider, model: name, isDefault: false });
+  const writeCache = (file: Record<string, unknown>) => {
+    fs.mkdirSync(path.dirname(getDefaultModelCachePath()), { recursive: true });
+    fs.writeFileSync(getDefaultModelCachePath(), JSON.stringify({ fetchedAt: Date.now(), ...file }), "utf-8");
+  };
+  const assemble = (keys: Record<string, unknown>) =>
+    assembleModelCatalog({
+      ...dataPaths(),
+      env: { providers: keys, providerModels: {}, providerSettings: {} } as never,
+      logger: new InMemoryStructuredLogger(),
+      spongeConfig: {},
+    });
+
+  it("T-2121 C15 Claude Code 로 만든 캐시 + Anthropic 만 켜짐 + 조회 실패 → Anthropic 내장 목록", async () => {
+    writeCache({ profiles: [model("claudecode", "cc-sonnet")], providers: ["claudecode"] });
+    const { profiles } = await (await assemble({ anthropic: "sk-ant-fake" })).profilesAccessor.getProfiles();
+    expect(fetchSpy).toHaveBeenCalled();
+    expect(profiles.length).toBeGreaterThan(0);
+    expect(new Set(profiles.map((p) => p.provider))).toEqual(new Set(["anthropic"]));
+  });
+
+  it("T-2121 C16 켜진 업체가 캐시와 같으면 조회하지 않고 저장한 목록을 쓴다", async () => {
+    writeCache({ profiles: [model("openai", "gpt-only-in-cache")], providers: ["openai", "anthropic"] });
+    const catalog = await assemble({ anthropic: "sk-ant-fake", openai: "sk-fake" });
+    const { profiles } = await catalog.profilesAccessor.getProfiles();
+    expect(profiles.map((p) => p.profileId)).toContain("gpt-only-in-cache");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("T-2121 C17 캐시 파일에는 업체 이름만 적히고 키 값은 없다", async () => {
+    const catalog = await assemble({ anthropic: "sk-ant-MARKER-1", openai: "sk-MARKER-2", claudecode: true });
+    await catalog.profilesAccessor.getProfiles();
+    const raw = fs.readFileSync(getDefaultModelCachePath(), "utf-8");
+    expect(raw).not.toContain("MARKER");
+    const file = JSON.parse(raw) as Record<string, unknown>;
+    expect([...(file["providers"] as string[])].sort()).toEqual(["anthropic", "claudecode", "openai"]);
+    expect(Object.keys(file).filter((key) => key !== "unlisted").sort()).toEqual(["fetchedAt", "profiles", "providers"]);
+  });
+
+  it("T-2121 C18 별칭은 만료와 무관하게 마지막 값을 쓰고, 목록은 다시 조회한다", async () => {
+    writeCache({ profiles: [model("anthropic", "claude-sonnet-99-9")], providers: ["anthropic"] });
+    const catalog = await assemble({ anthropic: "sk-ant-fake", openai: "sk-fake" });
+    expect(catalog.aliasMap["sonnet"]).toBe("claude-sonnet-99-9");
+    await catalog.profilesAccessor.getProfiles();
+    expect(fetchSpy).toHaveBeenCalled();
   });
 });

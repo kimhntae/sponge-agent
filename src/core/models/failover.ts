@@ -9,6 +9,7 @@
  * Only aborts caused by a timeout reach here, as `timeout`.
  */
 import { errorCode } from "../../contracts/errors.js";
+import { ProviderAuthError } from "../../contracts/providers/auth-failure.js";
 import { ProviderConnectionError } from "../../contracts/providers/connection-failure.js";
 import { isContextOverflowError } from "../compaction/overflow.js";
 
@@ -185,7 +186,7 @@ function classifyByMessage(msg: string): FailoverReason {
  *
  * Priority order (structured signals win over message heuristics):
  *   1. context_overflow — fallback-forbidden signal, always first
- *   2. ProviderConnectionError — the provider itself said its server was not reached
+ *   2. ProviderConnectionError, ProviderAuthError — the provider itself said what failed
  *   3. HTTP status code
  *   4. Node.js network error code
  *   5. AbortSignal timeout / DOMException TimeoutError / the SDKs' own time limit
@@ -204,8 +205,9 @@ export function classifyError(error: unknown): FailoverReason {
     return "context_overflow";
   }
 
-  // 2. A provider that recognized its own connection failure. Before every stage that may read the message.
+  // 2. A provider that recognized its own failure. Before every stage that may read the message.
   if (error instanceof ProviderConnectionError) return "network";
+  if (error instanceof ProviderAuthError) return "auth";
 
   // 3. HTTP status (structured signal — more reliable than message text).
   const byStatus = classifyByStatus(error);

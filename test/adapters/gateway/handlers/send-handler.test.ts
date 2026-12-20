@@ -26,11 +26,11 @@ describe("send-handler — send", () => {
     });
   });
 
-  it("channel=webchat 이면 명시적 에러", async () => {
+  it("channel=webchat 은 채널 이름이 아니다 — 없는 채널과 같은 에러", async () => {
     const handlers = buildSendHandler({ agentService: makeAgentService(), logger });
     await expect(
       handlers["send"]!({ to: "123", message: "hi", channel: "webchat", idempotencyKey: "k1" }),
-    ).rejects.toMatchObject({ message: "use chat.send for WebChat" });
+    ).rejects.toMatchObject({ message: 'unknown channel type "webchat"' });
   });
 
   it("W1 channel=ws 는 채널 이름이 아니다 — INVALID_REQUEST (T-1533)", async () => {

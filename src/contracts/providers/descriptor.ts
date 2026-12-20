@@ -165,7 +165,14 @@ const DESCRIPTORS = [
     setupLabel: "Google (Gemini)",
     setupGroup: "primary",
     keyHint: "AIza...",
-    keyPattern: { name: "google_api_key", pattern: /AIza[0-9A-Za-z_-]{30,}/ },
+    // Two shapes: standard keys (`AIza`) and the authorization keys AI Studio creates since 2026-05-28. Google's docs do
+    // not state the shape of the second: `AQ.`, its letters and its length (about 53 in all) come from user reports and
+    // other secret scanners, so the minimum is well below that. The left boundary keeps "FAQ." out, except after the
+    // letter of an escaped newline, return or tab in JSON text. `scripts/export-leak-scan.mjs` holds the same shape.
+    keyPattern: {
+      name: "google_api_key",
+      pattern: /AIza[0-9A-Za-z_-]{30,}|(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))AQ\.[A-Za-z0-9_-]{30,}/,
+    },
     fallbackModel: "gemini-2.5-flash-lite",
     defaultContextWindow: 1_048_576,
     modelListing: "live",

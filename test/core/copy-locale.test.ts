@@ -157,7 +157,7 @@ describe("위자드 입력 검증 (T-15·T-16)", () => {
   it("한국어 문구는 옮기기 전 그대로다", () => {
     const messages = cases("ko").map(([, state]) => validateStep(state)).filter((m) => m !== null);
     expect([...new Set(messages)]).toEqual([
-      "최소 하나의 AI 프로바이더를 선택하세요.",
+      "최소 하나의 AI 공급자를 선택하세요.",
       "API 키를 입력하세요.",
       "모델을 선택하세요.",
       "Telegram Bot Token을 입력하세요.",

@@ -29,7 +29,7 @@ import {
   savedLocalDefaultProfile,
   staticModelProfiles,
 } from "../../../core/models/static-profiles.js";
-import { PROVIDER_DESCRIPTORS, isLocalModelServer } from "../../../contracts/providers/descriptor.js";
+import { PROVIDER_DESCRIPTORS, PROVIDER_IDS, isLocalModelServer } from "../../../contracts/providers/descriptor.js";
 import { selectDefaultProfile, createProfileFetcher } from "../../../app/bootstrap/model-selection.js";
 import { createProfilesAccessor } from "../../../platform/models/profiles-accessor.js";
 import type { Foundation } from "./foundation.js";
@@ -85,7 +85,10 @@ export async function assembleModelCatalog(
     fetchProfiles,
     logger,
     configPath,
-    modelCachePath,
+    modelCache: {
+      path: modelCachePath,
+      enabledProviders: PROVIDER_IDS.filter((id) => env.providers[id] !== undefined),
+    },
     learnedContextWindows,
     addedProfiles: addedModelProfiles(env.providers, env.providerModels, env.providerSettings),
     providerSettings: env.providerSettings,

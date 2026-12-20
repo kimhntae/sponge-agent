@@ -71,11 +71,11 @@ function withProjectNew(help: string, locale: "ko" | "en"): string {
 const T1201_DOCTOR = {
   ko: {
     after: "                    플래그: --json, --fix",
-    line: "  doctor            옛 버전에서 없어진 도구 이름이 예약 지시문·스킬·memory.md 에 남았는지 찾아 고칠 방법을 알려 줍니다 (읽기만)",
+    line: "  doctor            설정 파일의 틀린 항목·읽지 못하는 파일·없는 도구 이름·실행 중인 Gateway 의 문제를 점검하고 고칠 방법을 알려 줍니다 (읽기만)",
   },
   en: {
     after: "                    Flags: --json, --fix",
-    line: "  doctor            Find tool names removed by an upgrade that remain in scheduled instructions, skills or memory.md, and say how to fix them (read-only)",
+    line: "  doctor            Check the config file for wrong entries, files that cannot be read, names of tools that do not exist, and problems the running Gateway reports, and say how to fix them (read-only)",
   },
 } as const;
 function withDoctor(help: string, locale: "ko" | "en"): string {
@@ -86,16 +86,38 @@ function withDoctor(help: string, locale: "ko" | "en"): string {
   return [...lines.slice(0, at + 1), line, ...lines.slice(at + 1)].join("\n");
 }
 
+/**
+ * T-2117 added the `--version, -v` line as the last command, right after the `gateway <install|uninstall>`
+ * description. The baseline predates it, so the line is inserted here after that description line.
+ */
+const T2117_VERSION = {
+  ko: {
+    after: "                    Gateway를 OS 서비스로 등록·제거합니다 — 상시 모드 (launchd · systemd --user)",
+    line: "  --version, -v     빌드 버전을 한 줄로 보여 주고 끝납니다 (설치본은 0.1.0 같은 버전, 소스 폴더는 커밋이 붙은 값)",
+  },
+  en: {
+    after: "                    Register or remove the Gateway as an OS service — always-on mode (launchd · systemd --user)",
+    line: "  --version, -v     Print the build version on one line and exit (a release prints a version like 0.1.0; a source checkout adds the commit)",
+  },
+} as const;
+function withVersion(help: string, locale: "ko" | "en"): string {
+  const { after, line } = T2117_VERSION[locale];
+  const lines = help.split("\n");
+  expect(lines.filter((l) => l === after)).toHaveLength(1);
+  const at = lines.indexOf(after);
+  return [...lines.slice(0, at + 1), line, ...lines.slice(at + 1)].join("\n");
+}
+
 /** The path the baseline render printed — passing it keeps the letter-for-letter comparison (T-368). */
 const BASELINE_CONFIG_FILE = "~/.sponge/config/sponge.config.json";
 
 describe("T-130 sponge 도움말 렌더", () => {
-  it("C-38 help 렌더 결과 = 기준값 copy (ko·en) + T-137 provider 5줄 + T-149 2줄 + T-331 project new 두 줄 + T-1201 doctor 한 줄", () => {
+  it("C-38 help 렌더 결과 = 기준값 copy (ko·en) + T-137 provider 5줄 + T-149 2줄 + T-331 project new 두 줄 + T-1201 doctor 한 줄 + T-2117 --version 한 줄", () => {
     expect(spongeText("ko").help(BASELINE_CONFIG_FILE)).toBe(
-      withDoctor(withProjectNew(withT137Lines(baseline.copy.ko.help), "ko"), "ko"),
+      withVersion(withDoctor(withProjectNew(withT137Lines(baseline.copy.ko.help), "ko"), "ko"), "ko"),
     );
     expect(spongeText("en").help(BASELINE_CONFIG_FILE)).toBe(
-      withDoctor(withProjectNew(withT137Lines(baseline.copy.en.help), "en"), "en"),
+      withVersion(withDoctor(withProjectNew(withT137Lines(baseline.copy.en.help), "en"), "en"), "en"),
     );
   });
 

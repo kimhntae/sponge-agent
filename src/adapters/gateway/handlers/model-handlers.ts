@@ -15,17 +15,16 @@ export function buildModelHandlers(options: {
   fetchProfiles?: FetchProfiles;
   logger: StructuredLogger;
   configPath?: string;
-  modelCachePath?: string;
   profilesAccessor?: ProfilesAccessor;
   learnedContextWindows?: ContextWindowRegistry;
   /** Display language of error sentences shown to the user. */
   locale: Locale;
 }): Record<string, MethodHandler> {
-  const { modelProfiles, fetchProfiles, logger, configPath, modelCachePath } = options;
+  const { modelProfiles, fetchProfiles, logger, configPath } = options;
 
   const { getProfiles, refreshLocalServers } =
     options.profilesAccessor ??
-    createProfilesAccessor({ modelProfiles, fetchProfiles, logger, configPath, modelCachePath, ...(options.learnedContextWindows ? { learnedContextWindows: options.learnedContextWindows } : {}) });
+    createProfilesAccessor({ modelProfiles, fetchProfiles, logger, configPath, ...(options.learnedContextWindows ? { learnedContextWindows: options.learnedContextWindows } : {}) });
 
   return {
     "models.list": async (params: unknown) => {

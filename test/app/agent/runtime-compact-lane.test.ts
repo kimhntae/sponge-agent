@@ -23,7 +23,10 @@ const OTHER_KEY = "project:other:cli";
 type Entries = ReadonlyArray<{ role: string; content: unknown }>;
 
 const dirs: string[] = [];
-afterEach(() => {
+const writers: JsonlTranscriptWriter[] = [];
+// A finished run's last line may still be queued; a write landing while the folder is removed fails `rmdir` (T-2122).
+afterEach(async () => {
+  for (const writer of writers.splice(0)) await writer.settle();
   for (const dir of dirs.splice(0)) cleanupDir(dir);
 });
 
@@ -60,6 +63,7 @@ function boot(options: { compact?: CompactMock; locale?: "ko" | "en"; noManager?
   dirs.push(dataDir);
   const logger = new InMemoryStructuredLogger();
   const writer = new JsonlTranscriptWriter({ dataDir, logger, debugEnabled: false });
+  writers.push(writer);
   const sessionStore = new FileBackedSessionStore(
     { dataDir, files: new SessionStoreFiles(), conversationFiles: new ConversationListFiles() },
     logger,

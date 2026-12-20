@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { SPONGE_VERSION } from "../../src/contracts/gateway/client-hello.js";
 
 /**
  * 실제 진입점(`bin/sponge.js`)을 띄운다 — 사용자가 친 명령과 같은 경로. 데이터 디렉토리는 격리한다.
@@ -51,6 +52,18 @@ describe("sponge bin 디스패치 (실제 진입점)", () => {
       }
       expect(help.stdout).not.toMatch(/daemon/i);
     }
+  });
+
+  it("T-2117 --version·-v 는 빌드 식별 값 한 줄을 내고 0 으로 끝나며 데이터 폴더를 만들지 않는다", async () => {
+    const freshDir = path.join(dataDir, "version-untouched");
+    for (const flag of ["--version", "-v"]) {
+      const result = await runIn(freshDir, {}, flag);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toMatch(/^\S+\n$/);
+      expect(result.stdout.startsWith(SPONGE_VERSION)).toBe(true);
+      expect(result.stderr).toBe("");
+    }
+    expect(fs.existsSync(freshDir)).toBe(false);
   });
 
   it("U-69 sponge daemon은 알 수 없는 명령이다 (별칭 없음)", async () => {

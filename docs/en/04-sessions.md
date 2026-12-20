@@ -7,7 +7,7 @@ Understanding sessions makes conversation history, concurrency, and data reset c
 
 ## sessionKey
 
-The unique identifier of a session. Format (since the project context system of 2026-07-06):
+The unique identifier of a session. Format:
 
 ```
 project:<projectId>:<identifier>
@@ -95,8 +95,7 @@ may be mixed into prompts, so it is opt-in). Even when on, an entry is skipped i
 
 - **API providers** (Anthropic, OpenAI, Gemini): the system prompt the request carried (`system` — the base prompt and
   the project context; Anthropic sends a fixed and a changing block, the others one piece) and the conversation history with this message (`messages`).
-- **Claude Code**: the system prompt value passed to the CLI (`systemPrompt` — its contents, also when it went through a
-  temp file because it was long) and the text written to standard input (`prompt` — the leading `<project_context>` block, the history and this message).
+- **Claude Code**: the system prompt and the text written to standard input (`prompt` — the leading `<project_context>` block, the history and this message).
 - Only the first request of an attempt is recorded. Tool definitions and the follow-up requests that carry tool results are
   not (tool results are in the conversation's `tool` entries).
 
@@ -156,7 +155,6 @@ A **conversation** (`sessionId`, one record file) belongs to the project, and a 
 - When a seat enters a project (opening the CLI, `/project use`, the first Telegram message) it attaches to your most recently used conversation in that project (open conversations only). A seat that is already attached follows only when another seat has written a newer one.
 - A Telegram topic keeps its own conversation — a topic's screen cannot be redrawn, so what it shows has to match the conversation. Opening the CLI, though, carries on the conversation you were having in a Telegram topic (topic conversations count as "your most recent conversation" too). Continuation runs one way, Telegram → CLI: a conversation you start fresh in the CLI with `/clear` never replaces a topic's.
 - Conversations from scheduled runs and sub-agents never appear in your list.
-- A seat that existed before this version keeps the conversation it was showing the first time it enters after the update; from then on it follows the rule above.
 - The list lives in `state/projects/<name>/conversations.json` and has no cap. Without the file the list starts empty; record files are not rewritten. If the file is broken, it is moved aside (`.corrupt-<time>`), the list restarts empty and the owner gets one warning; if it cannot be read, or is broken and cannot be moved aside, the file is left in place (nothing is saved to it) and the owner is warned once each time the Gateway starts (rollback candidates and structure-review records follow the same rule). A file a newer version wrote (its `version` is above what this version knows, or it has fields this version does not know) is not moved aside as broken: it is kept read-only and the owner is told once at Gateway start — see [09-troubleshooting.md](09-troubleshooting.md). If the file reads but some conversations do not fit the expected shape (a newer version may have written a value this one does not know), they are not used and stay in the file as they are (every save writes them back), and the owner is told once at Gateway start how many there are and which file holds them.
 - `/clear` starts a new conversation for that seat only. Other seats showing the same conversation do not follow.
 - A CLI window showing the same conversation sees a turn running on another seat (such as a Telegram 1:1) live. Its user line and answer carry the same `[telegram]` mark a redraw gives them, and a window opened midway follows the turn in progress. If the CLI window moves to another conversation meanwhile (`/clear`, `/project use` and so on), it lets go of that turn (no progress indicator is left behind; the turn runs to its end on its own seat).
@@ -168,9 +166,6 @@ A **conversation** (`sessionId`, one record file) belongs to the project, and a 
 - The list always shows the conversation you are in, marked `(current)`; picking it moves nothing and says "This is already the current conversation".
 - Moving is not a session end, so folder approvals and `/bypass` are neither cleared nor restored. Both follow the **seat**: a `/bypass` turned on in the CLI does not apply to a Telegram message in the same conversation.
 - It is refused while a run in that conversation is in progress (whichever seat started it), and the current conversation stays as it is. `/stop` and the "busy" check are per conversation too.
-
-> In earlier versions there were two commands, `/clear` and `/new`, and **both only** cleared the screen (the server session
-> stayed). They are now merged into the single `/clear`, which really resets the session. `/new` has been removed.
 
 To **completely erase** the conversation history, down to the file:
 

@@ -50,6 +50,7 @@ import type { StructuredLogger } from "../../../platform/observability/structure
 import { executeToolCall, toolOutcome, type ExecutorDeps, type ToolOutcome } from "./tool-executor.js";
 import { recordTokenUsage, callOccupancy, hasReportedUsage } from "./token-utils.js";
 import type { ModelPicture } from "../../../contracts/tools/tool-picture.js";
+import { withoutKeyEcho } from "./key-echo.js";
 import { isBadRequest, type PictureRefusalMemory } from "./picture-refusal.js";
 import { MODEL_COPY } from "../../../contracts/model-copy/catalog.js";
 import { errorMessage } from "../../../contracts/errors.js";
@@ -132,6 +133,8 @@ export async function runToolLoop(params: {
   deps: ExecutorDeps;
   model: string;
   providerName: string;
+  /** The key the calls are made with: an error that quotes it loses it here, before anything logs it (`key-echo.ts`). */
+  apiKey?: string | undefined;
   usageAggregator?: UsageAggregator | undefined;
   logger?: StructuredLogger | undefined;
   /** Emits a warn log when no usage was aggregated at all (the existing anthropic behavior). */
@@ -185,8 +188,13 @@ export async function runToolLoop(params: {
   let lastStart: number | undefined;
 
   const callModel = async (turn: number, wrapUp?: string): Promise<ToolLoopTurn> => {
-    const callOnce = (): Promise<ToolLoopTurn> =>
-      params.callModel(turn, wrapUp, streamTurnText(accumulatedText, (text) => params.onChunk?.(text)));
+    const callOnce = async (): Promise<ToolLoopTurn> => {
+      try {
+        return await params.callModel(turn, wrapUp, streamTurnText(accumulatedText, (text) => params.onChunk?.(text)));
+      } catch (error) {
+        throw withoutKeyEcho(error, params.apiKey);
+      }
+    };
     try {
       return await callOnce();
     } catch (error) {

@@ -39,7 +39,6 @@ export type GatewayOptions = {
   methodHandlers?: Record<string, MethodHandler>;
   modelProfiles?: ModelProfileEntry[];
   fetchProfiles?: () => Promise<ModelProfileEntry[]>;
-  modelCachePath?: string;
   channels?: Map<string, ChannelAdapter>;
   usageAggregator?: UsageAggregator;
   /** Path to sponge.config.json. The model.set handler uses it to save defaultModel. */
@@ -157,7 +156,6 @@ export class InMemoryWsGateway {
           logger: this.logger.child({ component: "gateway-handlers" }),
           modelProfiles: options.modelProfiles,
           fetchProfiles: options.fetchProfiles,
-          modelCachePath: options.modelCachePath,
           channels: options.channels,
           usageAggregator: options.usageAggregator,
           configPath: options.configPath,

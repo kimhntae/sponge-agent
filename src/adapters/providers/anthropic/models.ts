@@ -10,7 +10,8 @@ import { defaultContextWindow } from "../../../core/models/context-window.js";
 import { failureOfError, type ListModelsInput } from "../_common/list-models.js";
 
 export async function listAnthropicModels(input: ListModelsInput): Promise<ModelProfileEntry[]> {
-  const { providerId, apiKey, baseUrl, fallback, defaultContextWindow: windowDefault, timeoutMs, onFailure } = input;
+  const { providerId, apiKey, baseUrl, fallback, knownContextWindow, defaultContextWindow: windowDefault, timeoutMs, onFailure } =
+    input;
   try {
     const client = new Anthropic({
       apiKey,
@@ -23,9 +24,9 @@ export async function listAnthropicModels(input: ListModelsInput): Promise<Model
     for await (const m of page) {
       // The fable family is moving to metered billing, so the live list also excludes it on purpose.
       if (m.id.startsWith("claude-") && !m.id.includes("fable")) {
-        // Live max_input_tokens is the most accurate. Else the family default; else a conservative 200k.
+        // Live max_input_tokens is the most accurate. Else the caller's known window, the family default, then 200k.
         const contextWindow =
-          m.max_input_tokens ?? defaultContextWindow(m.id) ?? windowDefault;
+          m.max_input_tokens ?? knownContextWindow?.(m.id) ?? defaultContextWindow(m.id) ?? windowDefault;
         entries.push({ profileId: m.id, provider: providerId, model: m.id, isDefault: false, contextWindow });
       }
     }

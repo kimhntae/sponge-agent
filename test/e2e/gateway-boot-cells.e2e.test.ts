@@ -13,6 +13,7 @@
  * 대역: 전역 `fetch`는 Anthropic 호스트를 401로 받는다(키 갈래의 프로파일 캐시 갱신이 밖으로 나가지 않게).
  */
 import { afterAll, beforeAll, describe, expect, it, vi, type MockInstance } from "vitest";
+import { runtimeText } from "../../src/app/agent/runtime-text.js";
 import { boot, connectClient, failureOf, type Booted, type Frame } from "../helpers/gateway-boot.js";
 import { assertRunEndedAs } from "../helpers/scripted-gateway-diagnostics.js";
 
@@ -80,7 +81,7 @@ describe("카탈로그 accessor 값 전달 — run 이 프로파일 클로저를
       // run that stalls or fails for another reason surfaces here instead of in the warning checks below.
       assertRunEndedAs(
         { runId: String(runId), waited, judgedAt: new Date().toISOString(), logSources: [() => app.logs()] },
-        { status: "error", errorIncludes: "401" },
+        { status: "error", errorIncludes: runtimeText("ko").authRefused({ kind: "key", provider: "Anthropic" }) },
       );
       const events = app.logs().map((entry) => entry.event);
       expect(events).not.toContain("agent.run.candidate_chain_failed");

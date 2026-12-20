@@ -43,13 +43,12 @@ export function buildGatewayMethodHandlers(options: {
   locale: Locale;
   modelProfiles?: ModelProfileEntry[];
   fetchProfiles?: () => Promise<ModelProfileEntry[]>;
-  modelCachePath?: string;
   channels?: Map<string, ChannelAdapter>;
   usageAggregator?: UsageAggregator;
   configPath?: string;
   sessionStore?: SessionStore;
   skillLoader?: SkillLoader;
-  /** Enables skill.* RPCs (list, get, approve, delete); when not injected, they are not registered. */
+  /** Enables skill.* RPCs (list, show, approve, delete, trash, restore); when not injected, they are not registered. */
   skillDraftService?: SkillDraftAdmin;
   /**
    * The owner commands (`grants.*`, `bypass.*`, `structure.*`, `project.*`, `browser.*`). Each group is registered
@@ -114,13 +113,12 @@ export function buildGatewayMethodHandlers(options: {
       fetchProfiles: options.fetchProfiles,
       logger: log,
       configPath: options.configPath,
-      modelCachePath: options.modelCachePath,
     });
 
-  // ⚠️ Groups `sessions.*`·`project.*`·`config.*`·`skill(s).*`·`health`·`status`·grant·bypass are
-  // conditional: without a dependency (`sessionStore`·`projectStore`·`configPath`·`skillLoader`…),
-  // the group is dropped and calls return `unknown method`. `connect` is handled by the handshake
-  // in `ws-connection.ts`, not by this table.
+  // ⚠️ Groups `sessions.*`·`config.*`·`skill(s).*`·`health`·`status` are conditional: without a dependency
+  // (`sessionStore`·`configPath`·`skillLoader`…), the group is dropped and calls return `unknown method`.
+  // The owner command groups (`grants.*`·`bypass.*`·`project.*`·`structure.*`·`browser.*`) follow
+  // `ownerCommands.available` instead. `connect` is handled by the handshake in `ws-connection.ts`, not by this table.
   return {
     "system.ping": async () => ({ pong: true, ts: Date.now() }),
     // configPath is the file that `agents.*` CRUD reads and writes, and that `agent.identity.get` reads.
@@ -139,7 +137,6 @@ export function buildGatewayMethodHandlers(options: {
       fetchProfiles: options.fetchProfiles,
       logger: log,
       configPath: options.configPath,
-      modelCachePath: options.modelCachePath,
       profilesAccessor,
       locale: options.locale,
     }),

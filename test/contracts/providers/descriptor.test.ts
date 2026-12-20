@@ -189,11 +189,13 @@ describe("T-130 기술자 칸", () => {
       const { name, pattern } = byId(id).keyPattern!;
       return { name, source: pattern.source, flags: pattern.flags };
     };
-    for (const id of ["anthropic", "google"]) {
-      const shape = keyShape(id);
-      expect(shape).toEqual(t130.credentialPatterns.find((c) => c.name === shape.name)!);
-    }
-    // openai 는 T-130 뒤에 새 키 형식을 더했다 — 기준 파일은 그때의 기록이라 두고 여기 적는다.
+    expect(keyShape("anthropic")).toEqual(t130.credentialPatterns.find((c) => c.name === "anthropic_api_key")!);
+    // openai·google 은 T-130 뒤에 새 키 형식을 더했다 — 기준 파일은 그때의 기록이라 두고 여기 적는다.
+    expect(keyShape("google")).toEqual({
+      name: "google_api_key",
+      source: String.raw`AIza[0-9A-Za-z_-]{30,}|(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))AQ\.[A-Za-z0-9_-]{30,}`,
+      flags: "",
+    });
     expect(keyShape("openai")).toEqual({
       name: "openai_api_key",
       source:

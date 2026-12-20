@@ -289,17 +289,22 @@ describe("session-mgmt-handlers — /resume (T-021)", () => {
   const KEY = "project:daily:cli:main";
   const userLine = (text: string, runId = "r1") => ({ role: "user", text, runId });
 
-  const dirs: string[] = [];
-  afterEach(() => {
-    for (const dir of dirs.splice(0)) cleanupDir(dir);
+  const setups: Array<{ dataDir: string; writer: JsonlTranscriptWriter }> = [];
+  // A finished run's last line may still be queued: a write landing while the folder is removed makes `rmdir`
+  // fail with ENOTEMPTY (T-2116), so the writer's queue is emptied first.
+  afterEach(async () => {
+    for (const { dataDir, writer } of setups.splice(0)) {
+      await writer.settle();
+      cleanupDir(dataDir);
+    }
   });
 
   /** A real runtime sharing the handlers' store, writing jsonl so a resumed id has a record to reload. */
   function realSetup() {
     const dataDir = makeTempDir("sponge-resume-handlers-");
-    dirs.push(dataDir);
     const sessionStore = new InMemorySessionStore();
     const writer = new JsonlTranscriptWriter({ dataDir, logger, debugEnabled: false });
+    setups.push({ dataDir, writer });
     const runtime = new SpongeAgentRuntime({ locale: "ko", logger, sessionStore, transcriptWriter: writer });
     const agentService = new AgentService({ runtime, logger });
     return { runtime, sessionStore, agentService, writer };

@@ -21,7 +21,7 @@ import { PROVIDER_DESCRIPTORS, isLocalModelServer } from "../../contracts/provid
 import { savedModelProfile } from "../../core/models/static-profiles.js";
 import type { ProviderSettings } from "../../contracts/providers/endpoint.js";
 import type { ContextWindowRegistry } from "./context-window-registry.js";
-import { readModelCache, writeModelCache, type ModelCacheFile } from "./model-cache.js";
+import { readModelCacheFor, writeModelCache, type ModelCacheFile } from "./model-cache.js";
 import type { FetchProfiles, ProfilesAccessor } from "../../contracts/models/profiles-accessor.js";
 import { errorMessage } from "../../contracts/errors.js";
 
@@ -60,7 +60,11 @@ export function createProfilesAccessor(options: {
   fetchProfiles?: FetchProfiles;
   logger: StructuredLogger;
   configPath?: string;
-  modelCachePath?: string;
+  /**
+   * The cache file and the providers switched on now (names only). They come together so that no caller can read the
+   * file without the check that its list was made with the same providers. Omitted: the list lives in memory only.
+   */
+  modelCache?: { readonly path: string; readonly enabledProviders: readonly string[] };
   /** Context windows measured after runs. When present, they take precedence over
    *  the profile's static and live values. */
   learnedContextWindows?: ContextWindowRegistry;
@@ -88,7 +92,7 @@ export function createProfilesAccessor(options: {
    */
   fallbacks?: readonly ConfiguredFallback[];
 }): GatewayProfilesAccessor {
-  const { modelProfiles, fetchProfiles, logger, configPath, modelCachePath, learnedContextWindows } = options;
+  const { modelProfiles, fetchProfiles, logger, configPath, modelCache, learnedContextWindows } = options;
   const addedProfiles = options.addedProfiles ?? [];
   const nowMs = options.nowMs ?? (() => Date.now());
 
@@ -99,8 +103,15 @@ export function createProfilesAccessor(options: {
     return learned === undefined ? p : { ...p, contextWindow: learned };
   };
 
-  // Load the file cache at startup (initial value of the in-memory cache)
-  let cache: ModelCacheFile | null = modelCachePath ? readModelCache(modelCachePath) : null;
+  // Load the file cache at startup (initial value of the in-memory cache). A list made with other providers counts as
+  // no list: the first read fetches, and a provider that fails then gets its built-in list, not its stored entries.
+  // The switched-on providers are fixed for the process, so this is the only place that compares them.
+  let cache: ModelCacheFile | null = modelCache ? readModelCacheFor(modelCache.path, modelCache.enabledProviders) : null;
+  /** The one way the cache changes: memory and file together, the file always naming its providers. */
+  function store(next: Omit<ModelCacheFile, "providers">): void {
+    cache = next;
+    if (modelCache) writeModelCache(modelCache.path, { ...next, providers: [...modelCache.enabledProviders] }, logger);
+  }
   let refetchPending = options.refetchOnStart === true;
   /** The full re-list in progress. Every caller that needs one while it runs waits on this one, so the cache is
    *  written once and the providers are called once. Cleared when it settles, so a failure is not replayed. */
@@ -127,8 +138,7 @@ export function createProfilesAccessor(options: {
       const onListFailed = (id: string): void => void failed.add(id);
       const profiles = await fetch(previous ? { previous } : undefined, onListFailed);
       const unlisted = stillUnlisted(failed, previous ?? []);
-      cache = { profiles, fetchedAt: nowMs(), ...(unlisted.length > 0 ? { unlisted } : {}) };
-      if (modelCachePath) writeModelCache(modelCachePath, cache, logger);
+      store({ profiles, fetchedAt: nowMs(), ...(unlisted.length > 0 ? { unlisted } : {}) });
       return profiles;
     })();
     fullFetchInFlight = run;
@@ -241,12 +251,11 @@ export function createProfilesAccessor(options: {
         ...(current.unlisted ?? []).filter((id) => !LOCAL_PROVIDER_NAMES.has(id)),
         ...stillUnlisted(failed, previous),
       ];
-      cache = {
+      store({
         ...(unlisted.length > 0 ? { unlisted } : {}),
         profiles: [...current.profiles.filter((p) => !LOCAL_PROVIDER_NAMES.has(p.provider)), ...local],
         fetchedAt: current.fetchedAt,
-      };
-      if (modelCachePath) writeModelCache(modelCachePath, cache, logger);
+      });
     } catch (err) {
       logger.warn("models.local-refresh-failed", { message: errorMessage(err) });
     }

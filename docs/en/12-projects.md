@@ -32,11 +32,11 @@ In Sponge a **project is the home of one line of work**. Create a project for ea
 - Right after creation the agent fills a draft of `PROJECT.md`, guessing from the name or using the description you added as what the project does.
 - Deleting does not erase: the project is moved to an archive folder (`~/.sponge/state/archive/`) and its scheduled runs stop. There is no command to restore it.
 - With no project at all, the first `sponge chat` asks how to create the first one.
-- Details → [02-cli-repl.md](02-cli-repl.md#built-in-commands) (the `/project` row) · [01-installation.md](01-installation.md) (`sponge project new`) · [05-telegram.md](05-telegram.md#owner-setup-and-project-switching-2026-07-06).
+- Details → [02-cli-repl.md](02-cli-repl.md#built-in-commands) (the `/project` row) · [01-installation.md](01-installation.md) (`sponge project new`) · [05-telegram.md](05-telegram.md#owner-setup-and-project-switching).
 
 ## Telegram topic = project
 
-With the bot's topic mode on, the owner's 1:1 chat gets topics (tabs) and **one topic is one project**. Conversations and scheduled runs in a topic belong to that project, and the results of its schedules arrive in that topic. Deleting a topic leaves the project intact and only cuts the link. With topic mode off, you move around with `/project use` in a single room. Details → [05-telegram.md](05-telegram.md#one-topic-per-project--topic-mode-2026-10-23).
+With the bot's topic mode on, the owner's 1:1 chat gets topics (tabs) and **one topic is one project**. Conversations and scheduled runs in a topic belong to that project, and the results of its schedules arrive in that topic. Deleting a topic leaves the project intact and only cuts the link. With topic mode off, you move around with `/project use` in a single room. Details → [05-telegram.md](05-telegram.md#one-topic-per-project--topic-mode).
 
 ## How memory tidies itself
 

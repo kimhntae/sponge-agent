@@ -33,7 +33,7 @@ echo 'export ANTHROPIC_API_KEY=sk-ant-api03-...' >> ~/.zshrc && source ~/.zshrc
 `sponge.config.json` is not valid JSON (a missing comma, quote, or bracket, etc.). The Gateway **does not start** and exits with code 78 —
 with a corrupt file it cannot see which providers or Telegram you turned off with `enabled: false`, so a key in an environment variable alone could switch them back on.
 
-- `sponge gateway start`, `restart`, `status`, `sponge gateway install`, `sponge chat`, `sponge project new`, and `sponge setup` (when applying the run mode starts a Gateway) show this line, and the same content is left in the boot log (`[error] …`) and in `gateway.log` (`config.corrupt_refused`, with the reason in English). In always-on mode (an OS service) on macOS, the start is retried once a minute, so the same line can keep piling up in the boot log (`daemon.log`). Linux (systemd) does not restart the Gateway on this exit code (an older service that has not been re-registered with `sponge gateway install` is the exception → [03-gateway.md](03-gateway.md)).
+- `sponge gateway start`, `restart`, `status`, `sponge gateway install`, `sponge chat`, `sponge project new`, and `sponge setup` (when applying the run mode starts a Gateway) show this line, and the same content is left in the boot log (`[error] …`) and in `gateway.log` (`config.corrupt_refused`, with the reason in English). In always-on mode (an OS service) on macOS, the start is retried once a minute, so the same line can keep piling up in the boot log (`daemon.log`). Linux (systemd) does not restart the Gateway on this exit code.
 - A JSON syntax error comes with the line and column of the first wrong place (the end of the file if it is cut off). The file contents are not quoted in the message (so that keys are not leaked).
 - After fixing the file, `sponge gateway start` makes it go away. If it is hard to fix, delete the file and run `sponge setup` again.
 - If you run `sponge setup` with the config file broken, or open `sponge chat` without an API key environment variable, it does not start the wizard; it shows the file path and the reason and exits with exit code 1 (because saving would be refused even if you filled in the whole wizard).
@@ -45,19 +45,22 @@ with a corrupt file it cannot see which providers or Telegram you turned off wit
 
 ### A notice says files written by a newer sponge are kept read-only
 
-If you use Telegram, the owner gets this notice once when the Gateway starts. The same text also appears in the lines `sponge chat` prints when it connects, in `sponge gateway status`, and in `sponge doctor` — so you can see it there even if you use only the CLI, without Telegram. These three check the files again each time you run them, so once you put a file back, it no longer appears. It means a newer sponge wrote state files (the schedule `cron.json`, the conversation list `conversations.json`, the project list and `project.json`, and so on) that this version cannot fully read — usually because you went back to an older version after using a newer one.
+If you use Telegram, the owner gets this notice once when the Gateway starts. The same text also appears in the lines `sponge chat` prints when it connects, in `sponge gateway status`, and in `sponge doctor`; these three check the files again each time you run them. It means a newer sponge wrote files (the schedule `cron.json`, the conversation lists `conversations.json` and `sessions.json`, the project list and `project.json`, the model usage state `profiles.json`, the settings file, and so on) that this version cannot fully read — usually because you went back to an older version after using a newer one.
 
-- Those files are not moved to `.corrupt-<time>` and not rewritten. Their contents stay as they are.
-- What this version reads depends on where the file differs. If it only gained unknown top-level fields, this version reads the parts it knows (the file that holds missed notifications is the exception: its notifications are not handed over even then, and wait for the newer version). If the file's `version` is above what this version knows, or an unknown field sits inside it (inside an item), **not even the known parts are read** (schedule items and the settings file, below, are exceptions).
-- Changes that would have to be saved into such a file (adding a schedule, updating the conversation list, and so on) are not saved.
-- When only some schedules or conversations hold a value this version does not know (a new channel, a new schedule kind, and so on), or only some schedules hold a field it does not know, the whole file is not made read-only. Those items are not run or shown and stay in the file as they are (every save writes them back), and the other items are saved as usual.
-- For the settings file (`sponge.config.json`), the Gateway still starts with the fields it knows even when its `version` is above what this version knows. The setup wizard does not open, though (`sponge setup` prints one line and exits with code 1), and saving the default model or changing settings is refused with "Not saved: the config file was written by a newer sponge".
-- When a newer sponge wrote the project skill approval record (`skill-approvals.json`), this version reads none of it, whatever differs, so **every skill of that project is off** — the notice says so on that file's line. `/skills list` says why in one line, and `/skills approve`, `delete` and `restore` are refused with "written by a newer sponge" without moving any skill. The approvals made in the newer version stay in the record.
-- The conversation list `sessions.json` and the model usage state `profiles.json` are covered by this notice too. A file whose version (`$version`) is above what this version knows is kept read-only; a file without the marker is read as version 1.
-- A file whose only mismatch is fields this version does not know comes in its own group in the notice, worded as "a newer sponge wrote it, or it was edited by hand" — it does not claim which.
-- Conversely, a file of a **lower version** than this one knows comes in yet another group, "older-format files that could not be moved". A sponge whose format changed moves old files to the current version when the Gateway starts, leaving a copy (`<file>.v<old version>.bak`). A file it could not move (no step for that version, a copy of that name with different content already exists, or the move failed) is kept as it is, read-only, and changes that would have to be saved to it are not saved. The Gateway log says why. If a copy with different content stopped the move (the reason in the log ends in `EEXIST`), rename that copy and start the Gateway again — the file is moved then.
-- Line-based records (conversation transcripts `sessions/*.jsonl`, system job run history, browser visit log) carry a version (`v`) on every line. A line a newer sponge wrote is skipped on its own and left in the file; the log records it as a `…newer_lines` event (`count` is the number of lines), apart from broken lines. A line in an older version is brought up to the current version as it is read, without changing the file; one that cannot be brought up is skipped, left in the file, and logged as an `…older_lines` event. When there are lines from a newer sponge, the screen says so too for a conversation transcript — see [the notice about lines from a newer sponge](#n-lines-written-by-a-newer-sponge-are-not-shown-in-this-version). Job run history and the browser visit log stay log-only.
-- Moving back up to the newer version carries on as before (except for a conversation transcript that this version compacted — see the section below). There is no need to delete or edit the files by hand — deleting the approval record would lose the approvals made in the newer version.
+**What to do**: move back up to the newer version and everything carries on as before (except for a conversation transcript that this version compacted — see the section below). Do not delete or edit the files by hand — deleting the approval record would lose the approvals made in the newer version.
+
+While you stay on the older version:
+
+- **The files are kept.** They are not moved and not rewritten. Changes that would have to be saved into such a file (adding a schedule, updating the conversation list, and so on) are not saved.
+- **Some contents are not shown.** If a file only gained unknown top-level fields, this version reads the parts it knows (missed notifications are not handed over and wait for the newer version); otherwise it reads none of the file. When only some schedules or conversations hold something this version does not know, just those items are not run or shown and stay in the file, and the others are saved as usual.
+- **The settings file** (`sponge.config.json`): the Gateway still starts with the fields it knows. The setup wizard does not open (`sponge setup` prints one line and exits with code 1), and saving the default model or changing settings is refused with "Not saved: the config file was written by a newer sponge".
+- **The project skill approval record** (`skill-approvals.json`): **every skill of that project is off.** `/skills list` says why, and `/skills approve`, `delete` and `restore` are refused with "written by a newer sponge".
+- **Line-based records** (conversation transcripts `sessions/*.jsonl`, system job run history, browser visit log): only the lines a newer sponge wrote are skipped, and they stay in the file. The log records a `…newer_lines` event (`count` is the number of lines), and for a conversation transcript the screen says so too — see [the notice about lines from a newer sponge](#n-lines-written-by-a-newer-sponge-are-not-shown-in-this-version).
+
+Two other groups can come in the same notice.
+
+- **"a newer sponge wrote it, or it was edited by hand"** — files whose only mismatch is fields this version does not know. If you edited the file yourself, check those fields.
+- **"older-format files that could not be moved"** — a sponge whose format changed moves old files to the current version when the Gateway starts, leaving a copy (`<file>.v<old version>.bak`). A file it could not move is kept as it is, read-only, and the Gateway log says why. If the reason ends in `EEXIST`, a copy of that name with different content already exists: rename that copy and start the Gateway again — the file is moved then. In line-based records, an older line that could not be brought up is skipped, left in the file, and logged as an `…older_lines` event.
 
 ---
 
@@ -211,7 +214,7 @@ rm -rf ~/.sponge/
 
 ### Response cut off midway / error response
 
-For model API errors, fallback to the next candidate model happens automatically. When it moves on, `<model> failed (<reason>) → trying the next candidate` is shown; when every candidate fails, `All N candidates failed — last: …`. If the run ended because the network is down, `Could not connect to the network — …` is shown instead of a model name.
+For model API errors, fallback to the next candidate model happens automatically. When it moves on, `<model> failed (<reason>) → trying the next candidate` is shown; when every candidate fails, `All N candidates failed — last: …`. If the run ended because the network is down, `Could not connect to the network — …` is shown instead of a model name. If it ended because authentication failed, the provider name and what to do are shown — for a provider that uses an API key, enter the key again in `sponge setup`; for Claude Code, run `claude` in a terminal and log in again. The original error from the provider is kept in the Gateway log.
 When `sponge chat` runs without a terminal (a pipe, etc.) it cannot take back text it already printed, so if a candidate wrote part of an answer before the switch, the next candidate's answer follows a line break and the line `Answering again with the next model`.
 The candidates are the model in use for this run (the one picked with `/model`, or the default model) first, followed by the rest of the model list, up to 3. How the default model is decided and the `models` settings → [01-installation.md](01-installation.md#choosing-the-model)
 
@@ -304,12 +307,6 @@ the shell of every session cannot connect to the keychain service — in the own
 
 Do work that needs authentication (push, private repositories, `gh` commands) in a terminal outside sponge.
 
-### Many `sponge-oneshot-…` and `sponge-web-search-…` folders pile up in `~/.claude/projects`
-
-If you use claudecode, Claude Code's `~/.claude/projects` may hold hundreds of empty folders whose names contain `sponge-oneshot-` or `sponge-web-search-`.
-Earlier versions started each one-shot call, such as a conversation summary or a web search, in a new temporary working folder, and Claude Code left one folder behind per call.
-The current version uses one fixed working folder per kind of call inside the sponge data folder, so no more pile up. sponge does not remove the old ones (they are outside its data folder); you can delete them yourself — they hold no conversation history.
-
 ---
 
 ### A notice says a file is broken, a write failed, or an internal error occurred
@@ -353,7 +350,7 @@ This happens when you use `channel: "telegram"` while there is no bot token in e
 3. Check in BotFather that the bot is active (`/mybots`)
 4. If there is no response even in the owner's DM, check that `ownerId` is registered — if it is not, even the owner's DM is blocked and a `telegram.admission.owner_unset` warning is logged (register it with `sponge setup`).
 
-The bot responds **only in the 1:1 conversation with the owner**. No response in any other chat is not a malfunction but the admission gate → [05-telegram.md](05-telegram.md#chats-that-get-a-response--only-the-owners-11-dm-2026-10-05).
+The bot responds **only in the 1:1 conversation with the owner**. No response in any other chat is not a malfunction but the admission gate → [05-telegram.md](05-telegram.md#chats-that-get-a-response--only-the-owners-11-dm).
 
 ### Replies arrive up to 17 minutes late while the Mac sleeps
 

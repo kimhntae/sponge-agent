@@ -28,6 +28,7 @@ import {
   type Booted,
   type Frame,
 } from "../helpers/gateway-boot.js";
+import { runtimeText } from "../../src/app/agent/runtime-text.js";
 import { getDefaultConfigPath } from "../../src/platform/config/default-paths.js";
 import { cleanupDir, makeTempDir } from "../helpers/temp-dir.js";
 
@@ -136,8 +137,9 @@ describe("키 갈래 — ANTHROPIC_API_KEY가 있으면 provider가 등록된다
     expect(result["status"]).toBe("error");
     // 경로가 빠지면 라우터가 `No executor registered for provider`를 던진다.
     expect(String(result["error"])).not.toContain("No executor registered for provider");
-    // 실행기가 실제로 요청을 보냈고 대역의 인증 실패(401)가 사유로 돌아왔다.
-    expect(String(result["error"])).toContain("401");
+    // 실행기가 실제로 요청을 보냈고 대역의 인증 실패(401)가 할 일 안내로 돌아왔다. 응답 원문은 로그에만 남는다.
+    expect(String(result["error"])).toContain(runtimeText("ko").authRefused({ kind: "key", provider: "Anthropic" }));
+    expect(String(result["error"])).not.toContain("authentication_error");
     expect(anthropicCalls()).toContain(`${ANTHROPIC_HOST}v1/messages`);
     expect(otherCalls()).toEqual([]);
   });
@@ -151,12 +153,12 @@ const OPENAI_HOST = "https://api.openai.com/";
 const GOOGLE_HOST = "https://generativelanguage.googleapis.com/";
 
 // Anthropic 갈래와 같은 모양 — 키 하나만 있는 구성에서 그 provider의 실행기가 라우터에 등록되고 run이 거기까지 닿는다.
-const KEY_BRANCHES: ReadonlyArray<{ name: string; env: Record<string, string>; host: string; provider: string }> = [
-  { name: "OpenAI", env: { OPENAI_API_KEY: "sk-fake0123456789012345678901" }, host: OPENAI_HOST, provider: "openai" },
-  { name: "Google", env: { GOOGLE_API_KEY: "AIzaFake0123456789012345678901234567" }, host: GOOGLE_HOST, provider: "google" },
+const KEY_BRANCHES: ReadonlyArray<{ name: string; env: Record<string, string>; host: string; provider: string; displayName: string }> = [
+  { name: "OpenAI", env: { OPENAI_API_KEY: "sk-fake0123456789012345678901" }, host: OPENAI_HOST, provider: "openai", displayName: "OpenAI" },
+  { name: "Google", env: { GOOGLE_API_KEY: "AIzaFake0123456789012345678901234567" }, host: GOOGLE_HOST, provider: "google", displayName: "Google Gemini" },
 ];
 
-describe.each(KEY_BRANCHES)("키 갈래 — $name 키만 있으면 그 provider가 등록된다", ({ env, host, provider }) => {
+describe.each(KEY_BRANCHES)("키 갈래 — $name 키만 있으면 그 provider가 등록된다", ({ env, host, provider, displayName }) => {
   let app: Booted;
   let client: Client;
 
@@ -184,7 +186,7 @@ describe.each(KEY_BRANCHES)("키 갈래 — $name 키만 있으면 그 provider�
     const result = await runOnce(client, await attach(client));
     expect(result["status"]).toBe("error");
     expect(String(result["error"])).not.toContain("No executor registered for provider");
-    expect(String(result["error"])).toContain("401");
+    expect(String(result["error"])).toContain(runtimeText("ko").authRefused({ kind: "key", provider: displayName }));
     // 이 provider의 호스트로만 요청이 나갔다 — 다른 갈래는 새지 않는다.
     expect(outbound.length).toBeGreaterThan(0);
     expect(outbound.every((url) => url.startsWith(host))).toBe(true);

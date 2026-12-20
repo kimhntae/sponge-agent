@@ -425,6 +425,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
 
   // What the live area draws besides the approval window or a picker. The same flags drive the drawing below and the
   // row count the window is fitted to, so a line added here is counted as soon as it is drawn (T-1158, T-1163).
+  // Not counted: the `!command` output block (`shellLive`), which is drawn but has no row in `otherRows`.
   const runningTools = state.isRunning
     ? state.entries.flatMap((e) => (e.type === "tool" && e.status === "running" ? [e] : []))
     : [];

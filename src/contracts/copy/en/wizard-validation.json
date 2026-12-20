@@ -1,6 +1,7 @@
 {
   "providerRequired": "Select at least one AI provider.",
   "apiKeyRequired": "Enter the API key.",
+  "apiKeyRejected": "The {{provider}} API key is wrong or has expired. Enter it again.",
   "modelRequired": "Select a model.",
   "channelTokenRequired": "Enter the {{channel}} Bot Token."
 }

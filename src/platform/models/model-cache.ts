@@ -1,8 +1,9 @@
 /**
  * platform/models/model-cache.ts
  *
- * File cache IO for the live `/model` list lookup result. The gateway handler (24h TTL) and startup
- * alias resolution (which uses the last value regardless of expiry) share the same file.
+ * File cache IO for the live `/model` list lookup result. The profile accessor (24h TTL, and only a list made with
+ * the providers switched on now: `readModelCacheFor`) and startup alias resolution (which uses the last value
+ * regardless of expiry) share the same file.
  */
 import fs from "node:fs";
 import { writeFileAtomic } from "../fs/atomic.js";
@@ -22,6 +23,20 @@ export function readModelCache(cachePath: string): ModelCacheFile | null {
     // intentional: a missing or corrupt cache file is normal; a live fetch or the static fallback follows.
     return null;
   }
+}
+
+/**
+ * The cache file when its list was made with exactly the providers switched on now, else `null`: after a provider
+ * is switched on or off the stored list lacks the new one's models or still shows the old one's (T-2121). Names are
+ * compared as a set. They are read from the file's `providers`, not from its entries, because a switched-on provider
+ * may have listed nothing.
+ */
+export function readModelCacheFor(cachePath: string, enabledProviders: readonly string[]): ModelCacheFile | null {
+  const file = readModelCache(cachePath);
+  if (!file?.providers) return null;
+  const stored = new Set(file.providers);
+  const enabled = new Set(enabledProviders);
+  return stored.size === enabled.size && [...enabled].every((id) => stored.has(id)) ? file : null;
 }
 
 export function writeModelCache(cachePath: string, data: ModelCacheFile, logger?: StructuredLogger): void {

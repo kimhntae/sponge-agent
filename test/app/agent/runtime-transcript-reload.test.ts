@@ -27,7 +27,10 @@ const KEY = "project:main:cli";
 type History = ReadonlyArray<{ role: "user" | "assistant"; content: string }>;
 
 const dirs: string[] = [];
-afterEach(() => {
+const writers: JsonlTranscriptWriter[] = [];
+// A finished run's last line may still be queued; a write landing while the folder is removed fails `rmdir` (T-2122).
+afterEach(async () => {
+  for (const writer of writers.splice(0)) await writer.settle();
   for (const dir of dirs.splice(0)) cleanupDir(dir);
 });
 
@@ -40,6 +43,7 @@ function newDataDir(): string {
 function boot(dataDir: string, options: { compactionManager?: CompactionManager; runStore?: InMemoryRunStore } = {}) {
   const logger = new InMemoryStructuredLogger();
   const writer = new JsonlTranscriptWriter({ dataDir, logger, debugEnabled: false });
+  writers.push(writer);
   const loadSpy = vi.spyOn(writer, "load");
   const sessionStore = new FileBackedSessionStore({ dataDir, files: new SessionStoreFiles(), conversationFiles: new ConversationListFiles() }, logger);
   const histories: History[] = [];

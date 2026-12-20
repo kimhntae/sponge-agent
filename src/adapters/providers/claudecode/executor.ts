@@ -56,6 +56,7 @@ import { normalizeSandboxSpec } from "../../../platform/sandbox/normalize.js";
 import { isNotFound } from "../../../platform/fs/errors.js";
 import type { EmptyFolderWatch } from "../../../platform/fs/empty-folder-watch.js";
 import { errorCode, errorMessage } from "../../../contracts/errors.js";
+import { ProviderAuthError } from "../../../contracts/providers/auth-failure.js";
 import { ProviderConnectionError } from "../../../contracts/providers/connection-failure.js";
 import { claudeCliEnv } from "../../../platform/config/claude-cli-env.js";
 import {
@@ -167,6 +168,20 @@ const SYSTEM_PROMPT_INLINE_LIMIT = 4096;
 const CLI_CONNECTION_FAILED = "connection_failed";
 
 /**
+ * What the same field holds when the CLI has no login to call with (T-2119, measured 2026-12-19 on claude 2.1.353).
+ * A credential the API refused leaves the field null and gives the HTTP status in `api_error_status` instead.
+ */
+const CLI_NO_CREDENTIAL = "no_credential";
+
+/** The error for a failed `result` line, typed when its fields say why. `message` is what the user and the log get. */
+function failureOfResult(line: Record<string, unknown>, message: string): Error {
+  if (line["api_error"] === CLI_CONNECTION_FAILED) return new ProviderConnectionError(message);
+  const status = line["api_error_status"];
+  if (line["api_error"] === CLI_NO_CREDENTIAL || status === 401 || status === 403) return new ProviderAuthError(message);
+  return new Error(message);
+}
+
+/**
  * The text a `tool_result` block leaves in the record.
  *
  * A result with a picture records only its first text block — the result text sponge's MCP server always sends first
@@ -224,7 +239,8 @@ export type ClaudeCodeExecutorOptions = {
   /** Structured log sink. When not passed, this executor does not log. */
   logger?: StructuredLogger;
   /**
-   * MCP tool sovereignty wiring. Required: an mcp-config is built per run so that `claude -p` uses only
+   * MCP tool sovereignty wiring. Required: an mcp-config is built per process (a run's, or a kept
+   * process's life) so that `claude -p` uses only
    * sponge tools, and the `init` event verifies that this isolation actually holds. There is no path that
    * starts `claude` with its native tools open; a run without tools goes through `toolsDisabled`.
    */
@@ -566,7 +582,7 @@ export class ClaudeCodeAttemptExecutor {
 
     const effectiveSystemPrompt =
       input.systemContext?.stable || (input.toolsDisabled === true ? ONESHOT_SYSTEM_PROMPT : undefined);
-    // The value itself, not the temp file path: that file is deleted when the run ends. What is reported is
+    // The value itself, not the temp file path: that file is deleted when the process ends (the run, or a kept process's life). What is reported is
     // what goes to stdin first — on a resume, this turn only. Reported once per attempt: the flat resend
     // after a failed resume is visible through `claudecode.session.resume_failed` instead.
     input.onPromptSent?.({ kind: "prompt", systemPrompt: effectiveSystemPrompt, prompt: promptFor(plan) });
@@ -1105,8 +1121,7 @@ export class ClaudeCodeAttemptExecutor {
           }
           for (const id of unfinished) pendingToolNames.delete(id);
           if (!isClaudeSuccessResult({ is_error: msg["is_error"], subtype: msg["subtype"] })) {
-            const failure = this.text.runFailed(String(msg["result"] ?? "unknown error"));
-            fail(msg["api_error"] === CLI_CONNECTION_FAILED ? new ProviderConnectionError(failure) : new Error(failure));
+            fail(failureOfResult(msg, this.text.runFailed(String(msg["result"] ?? "unknown error"))));
           } else {
             // An alias (`sonnet`) is resolved by the CLI to the latest model; the real model ID
             // appears only in `modelUsage` keys, so log it when it differs from the request.

@@ -37,6 +37,7 @@ function build(locale: Locale) {
     apiKey: {
       ...c.apiKey,
       title: (name: string): string => fillTemplate(c.apiKey.title, { name }),
+      unconfirmed: (name: string): string => fillTemplate(c.apiKey.unconfirmed, { name }),
     },
     // One line per keyed search backend, so a new backend needs no copy of its own.
     tools: {

@@ -52,3 +52,22 @@ describe("parseProfileStateFile", () => {
     }
   });
 });
+
+describe("parseModelCacheFile — providers (T-2121)", () => {
+  const file = { fetchedAt: 1, profiles: [ENTRY], unlisted: ["openai"] };
+
+  it("T-2121 C01 업체 이름 목록을 읽고, 칸이 없는 옛 파일은 없는 채로 읽는다", () => {
+    expect(parseModelCacheFile({ ...file, providers: ["anthropic", "openai"] })).toEqual({ ...file, providers: ["anthropic", "openai"] });
+    const old = parseModelCacheFile(file);
+    expect(old).toEqual(file);
+    expect(old?.providers).toBeUndefined();
+  });
+
+  it("T-2121 C02 모양이 틀린 칸은 통째로 없는 것이 되고 나머지는 그대로다", () => {
+    for (const providers of ["anthropic", null, {}, ["anthropic", 1]]) {
+      const parsed = parseModelCacheFile({ ...file, providers });
+      expect(parsed, JSON.stringify(providers)).toEqual(file);
+      expect(parsed?.providers).toBeUndefined();
+    }
+  });
+});

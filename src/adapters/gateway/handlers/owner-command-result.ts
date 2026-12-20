@@ -1,7 +1,7 @@
 /**
  * adapters/gateway/handlers/owner-command-result.ts
  *
- * What the owner command RPCs (`grants.*`, `bypass.*`, `structure.*`, `project.*`) share: who the caller
+ * What the owner command RPCs (`grants.*`, `bypass.*`, `structure.*`, `project.*`, `browser.*`) share: who the caller
  * is, and how a service result becomes an RPC answer. The service (`contracts/commands/owner-commands.ts`)
  * decides and words everything; these handlers only validate parameters and translate.
  *

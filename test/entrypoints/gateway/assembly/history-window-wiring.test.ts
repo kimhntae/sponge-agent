@@ -17,6 +17,7 @@ import { cleanupDirAsync, makeTempDirAsync } from "../../../helpers/temp-dir.js"
 describe("기록 창 묶음 조립 (T-1862)", () => {
   const saved = { data: process.env["SPONGE_DATA_DIR"], cwd: process.env["SPONGE_WORKING_DIR"] };
   let dir: string;
+  const writers: Array<{ settle(): Promise<void> }> = [];
 
   beforeEach(async () => {
     dir = await makeTempDirAsync("sponge-history-window-");
@@ -25,6 +26,8 @@ describe("기록 창 묶음 조립 (T-1862)", () => {
     await mkdir(path.dirname(getDefaultConfigPath()), { recursive: true });
   });
   afterEach(async () => {
+    // A finished run's last line may still be queued; a write landing while the folder is removed fails `rmdir` (T-2122).
+    for (const writer of writers.splice(0)) await writer.settle();
     if (saved.data === undefined) delete process.env["SPONGE_DATA_DIR"];
     else process.env["SPONGE_DATA_DIR"] = saved.data;
     if (saved.cwd === undefined) delete process.env["SPONGE_WORKING_DIR"];
@@ -48,6 +51,7 @@ describe("기록 창 묶음 조립 (T-1862)", () => {
       wakeSignal: foundation.wakeSignal,
       installRoot: undefined,
     });
+    writers.push(state.transcriptWriter);
     expect(state.projectStore.createProject({ name: "win", tone: "concise and natural." }).ok).toBe(true);
     const seen: Array<AttemptInput["history"]> = [];
     for (let i = 0; i < 22; i++) {
@@ -87,6 +91,7 @@ describe("기록 창 묶음 조립 (T-1862)", () => {
       wakeSignal: foundation.wakeSignal,
       installRoot: undefined,
     });
+    writers.push(state.transcriptWriter);
     expect(state.projectStore.createProject({ name: "rec", tone: "concise and natural." }).ok).toBe(true);
     const recordsSentAfter = async (conversation: string, count: number): Promise<number> => {
       const sessionKey = `project:rec:cli:${conversation}`;
@@ -134,6 +139,7 @@ describe("기록 창 묶음 조립 (T-1862)", () => {
       wakeSignal: foundation.wakeSignal,
       installRoot: undefined,
     });
+    writers.push(state.transcriptWriter);
     expect(state.projectStore.createProject({ name: "trc", tone: "concise and natural." }).ok).toBe(true);
     const seen: string[] = [];
     for (let i = 0; i < 11; i++) {

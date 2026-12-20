@@ -134,9 +134,9 @@ describe("정책 도달성 (Test B)", () => {
  * 게이트만 조용히 비는 상태 — `filesystem-sandbox.md` §3이 MCP에 대해 지적한
  * 것과 같은 구조다.
  *
- * `Record<PathDeclaringToolName, PathDeclarer>`가 컴파일 시점에 완전성을 강제하지만,
- * 그건 "이름을 union에 넣었을 때"만 작동한다. 이 테스트는 union에 넣는 것
- * 자체를 잊은 경우를 잡는다.
+ * 선언 맵은 `checkedDeclarers`가 모듈 로드 때 `PATH_DECLARING_TOOL_NAMES`(카탈로그의 `declaresPaths`에서
+ * 파생)와 대조한다. 이 테스트는 실제로 조립된 도구 중 `declarePathsFor`가 알아보는 것이 그 목록과
+ * 같은지 본다.
  */
 describe("경로 선언 도달성 (Test C)", () => {
   it("경로를 인자로 받는 도구는 전부 선언 맵에 등록돼 있다", async () => {

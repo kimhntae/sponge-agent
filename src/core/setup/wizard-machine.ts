@@ -1,5 +1,6 @@
 import { FALLBACK_LOCALE, type Locale } from "../../contracts/config/locale.js";
-import { isKeyedProvider, type ProviderId } from "../../contracts/providers/descriptor.js";
+import { isKeyedProvider, isProviderId, providerDescriptor, type ProviderId } from "../../contracts/providers/descriptor.js";
+import { normalizeModelRef } from "../models/model-ref.js";
 import {
   DEFAULT_SETUP_ENVIRONMENT,
   canChooseService,
@@ -29,6 +30,18 @@ export type WizardStep =
   | "done";
 
 export type ProviderKeyMap = Partial<Record<ProviderId, string>>;
+
+/**
+ * What asking the provider about a key gave (T-2119). `unconfirmed`: no answer about the key itself — offline, a
+ * timeout, or a provider whose models are not listed live. Only `rejected` stops the wizard.
+ */
+export type KeyCheckResult = "accepted" | "rejected" | "unconfirmed";
+
+/**
+ * The key check on screen. `checking` and `rejected` belong to the key step of `provider`; `unconfirmed` is the
+ * warning the next step shows about the key just left, gone on the next move. An accepted key leaves nothing.
+ */
+export type KeyCheck = { readonly kind: "checking" | "rejected" | "unconfirmed"; readonly provider: ProviderId };
 
 /**
  * The one remote channel the wizard offers. Which channel it is comes from the channel's setup descriptor
@@ -65,6 +78,8 @@ export type WizardState = {
   tools: ToolsConfig;
   /** which apikey step index we're on (0-based within providersNeedingKey list) */
   apiKeyIndex: number;
+  /** Absent when no key is being checked and nothing is left to say about one. */
+  keyCheck?: KeyCheck;
   /** Gateway and service state read when the wizard opens. Does not change within the wizard. */
   environment: SetupEnvironment;
   /** Run mode the user chose. Until one is chosen, `selectedRunMode` supplies the default. */
@@ -82,6 +97,10 @@ export type WizardAction =
   | { type: "set_language"; language: Locale }
   | { type: "toggle_provider"; provider: ProviderId }
   | { type: "set_api_key"; provider: ProviderId; key: string }
+  /** The current key step's key is being asked about. Does nothing without a key. */
+  | { type: "key_check_started" }
+  /** The answer about `key`. Dropped unless that key of that provider is still being checked on screen. */
+  | { type: "key_checked"; provider: ProviderId; key: string; result: KeyCheckResult }
   | { type: "set_model"; model: string }
   | { type: "toggle_channel" }
   | { type: "set_channel_token"; token: string }
@@ -118,9 +137,11 @@ export const STEP_ORDER: readonly WizardStep[] = [
 
 export const TOTAL_STEPS = 7;
 
+const API_KEY_STEP_NUMBER = 2;
+
 export const STEP_NUMBER: Partial<Record<WizardStep, number>> = {
   provider: 1,
-  apikey: 2,
+  apikey: API_KEY_STEP_NUMBER,
   model: 3,
   tools: 4,
   channel: 5,
@@ -129,11 +150,21 @@ export const STEP_NUMBER: Partial<Record<WizardStep, number>> = {
   review: 7,
 };
 
-/** The `[n/total]` in the header. Steps without a number (language, welcome, owner_claim, applying,
- * done) are undefined. */
-export function stepProgress(step: WizardStep): readonly [number, number] | undefined {
+/**
+ * The `[n/total]` in the header. Steps without a number (language, welcome, owner_claim, applying,
+ * done) are undefined. Only the steps the user really goes through are counted: when no picked provider needs an
+ * API key the apikey step is skipped, so the later numbers and the total drop by one. Without `state` every
+ * numbered step is counted.
+ */
+export function stepProgress(
+  step: WizardStep,
+  state?: Pick<WizardState, "selectedProviders">,
+): readonly [number, number] | undefined {
   const n = STEP_NUMBER[step];
-  return n === undefined ? undefined : [n, TOTAL_STEPS];
+  if (n === undefined) return undefined;
+  const skipsApiKey = state !== undefined && providersNeedingKey(state).length === 0;
+  if (!skipsApiKey) return [n, TOTAL_STEPS];
+  return [n > API_KEY_STEP_NUMBER ? n - 1 : n, TOTAL_STEPS - 1];
 }
 
 /** The run mode chosen now — the default if the user has not chosen one. */
@@ -165,8 +196,18 @@ export function restartAnswer(state: WizardState): RestartAnswer | undefined {
 }
 
 /** Picked providers that need an API key (keyless ones have no key step). */
-function providersNeedingKey(state: WizardState): ProviderId[] {
+function providersNeedingKey(state: Pick<WizardState, "selectedProviders">): ProviderId[] {
   return [...state.selectedProviders].filter(isKeyedProvider);
+}
+
+/**
+ * The default model to keep once the provider choice is settled: empty when it names a provider that is not picked,
+ * since every chat would then fail on a model nothing can run (T-2118). A name no known provider claims (an alias, a
+ * newer build's provider) is kept — dropping it would silently switch the user's model.
+ */
+function defaultModelForPicked(state: WizardState): string {
+  const { provider } = normalizeModelRef(state.defaultModel);
+  return isProviderId(provider) && !state.selectedProviders.has(provider) ? "" : state.defaultModel;
 }
 
 export function createInitialState(
@@ -222,6 +263,9 @@ export function validateStep(state: WizardState): ValidationError {
       const providers = providersNeedingKey(state);
       const current = providers[state.apiKeyIndex];
       if (!current) return null;
+      if (state.keyCheck?.kind === "rejected" && state.keyCheck.provider === current) {
+        return text.apiKeyRejected(providerKeyName(current));
+      }
       const key = state.apiKeys[current] ?? "";
       return key.trim().length === 0 ? text.apiKeyRequired : null;
     }
@@ -237,6 +281,26 @@ export function validateStep(state: WizardState): ValidationError {
     default:
       return null;
   }
+}
+
+/** The provider's name as its key step says it. */
+export function providerKeyName(provider: ProviderId): string {
+  const { keyLabel, displayName } = providerDescriptor(provider);
+  return keyLabel ?? displayName;
+}
+
+/** The state with the key check dropped — what every move and every new key does to it. */
+function withoutKeyCheck(state: WizardState): WizardState {
+  const { keyCheck: _dropped, ...rest } = state;
+  return rest;
+}
+
+/** The state with this provider's key gone, a kept one included, so the step asks for a new one. */
+function withoutKey(state: WizardState, provider: ProviderId): WizardState {
+  const { [provider]: _dropped, ...apiKeys } = state.apiKeys;
+  const keptKeys = new Set(state.keptSecrets.apiKeys);
+  keptKeys.delete(provider);
+  return { ...state, apiKeys, keptSecrets: { ...state.keptSecrets, apiKeys: keptKeys } };
 }
 
 export function currentApikeyProvider(state: WizardState): ProviderId | undefined {
@@ -273,10 +337,31 @@ export function reduce(state: WizardState, action: WizardAction): WizardState {
       const keptKeys = new Set(state.keptSecrets.apiKeys);
       keptKeys.delete(action.provider);
       return {
-        ...state,
+        ...withoutKeyCheck(state),
         apiKeys: { ...state.apiKeys, [action.provider]: action.key },
         keptSecrets: { ...state.keptSecrets, apiKeys: keptKeys },
       };
+    }
+
+    case "key_check_started": {
+      const provider = currentApikeyProvider(state);
+      if (state.step !== "apikey" || provider === undefined || validateStep(state) !== null) return state;
+      return { ...state, keyCheck: { kind: "checking", provider } };
+    }
+
+    case "key_checked": {
+      // A late answer must not move another step: the user may have gone back, or be checking another key.
+      const { provider, key, result } = action;
+      const waiting =
+        state.step === "apikey" &&
+        state.keyCheck?.kind === "checking" &&
+        state.keyCheck.provider === provider &&
+        currentApikeyProvider(state) === provider &&
+        state.apiKeys[provider] === key;
+      if (!waiting) return state;
+      if (result === "rejected") return { ...withoutKey(state, provider), keyCheck: { kind: "rejected", provider } };
+      const moved = reduce(withoutKeyCheck(state), { type: "next" });
+      return result === "unconfirmed" ? { ...moved, keyCheck: { kind: "unconfirmed", provider } } : moved;
     }
 
     case "set_language":
@@ -356,14 +441,18 @@ export function reduce(state: WizardState, action: WizardAction): WizardState {
 
     case "next": {
       if (validateStep(state) !== null) return state;
+      // Only the answer (`key_checked`) leaves a key step whose key is being checked.
+      if (state.keyCheck?.kind === "checking") return state;
+      if (state.keyCheck !== undefined) return reduce(withoutKeyCheck(state), action);
       // While applying or after completion, only `apply_done` moves the step.
       if (state.step === "applying" || state.step === "done") return state;
       // Only `confirm_channel_owner` leaves the claim step forward.
       if (state.step === "owner_claim") return state;
 
-      // provider step → if no provider needs an API key, skip the apikey step
-      if (state.step === "provider" && providersNeedingKey(state).length === 0) {
-        return { ...state, step: "model", apiKeyIndex: 0 };
+      // provider step → drop a default model of a provider left unpicked; if none needs an API key, skip the apikey step
+      if (state.step === "provider") {
+        const step = providersNeedingKey(state).length === 0 ? "model" : "apikey";
+        return { ...state, step, apiKeyIndex: 0, defaultModel: defaultModelForPicked(state) };
       }
 
       if (state.step === "apikey") {
@@ -389,6 +478,7 @@ export function reduce(state: WizardState, action: WizardAction): WizardState {
     }
 
     case "prev": {
+      if (state.keyCheck !== undefined) return reduce(withoutKeyCheck(state), action);
       if (state.step === "apikey" && state.apiKeyIndex > 0) {
         return { ...state, apiKeyIndex: state.apiKeyIndex - 1 };
       }

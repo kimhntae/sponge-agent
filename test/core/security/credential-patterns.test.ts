@@ -286,3 +286,90 @@ describe("openai 키의 지금 형식 (K1–K11)", () => {
     if (count !== undefined) expect(result.count).toBe(count);
   });
 });
+
+describe("google 키의 지금 형식 (G1–G8)", () => {
+  // 전부 지어낸 글자다. 비밀 검사에 걸리지 않게 키 모양은 조각을 이어 만든다.
+  const AQ = "A" + "Q.";
+  const AIZA = "AI" + "za";
+  const MARK = "[REDACTED:google_api_key]";
+  const body = (n: number) => "aB3-x_9Z".repeat(Math.ceil(n / 8)).slice(0, n);
+  const KEY = AQ + body(50);
+  const untouched = (text: string) => {
+    expect(scanForCredentials(text), text).toBeUndefined();
+    expect(maskCredentials(text), text).toEqual({ masked: text, patterns: [], count: 0 });
+  };
+
+  it.each([42, 50, 52, 200])("G1 몸통 %i자 — 감지되고 키의 일부가 남지 않는다", (n) => {
+    const text = `key=${AQ}${body(n)} 끝`;
+    expect(scanForCredentials(text)).toBe("google_api_key");
+    expect(maskCredentials(text)).toEqual({ masked: `key=${MARK} 끝`, patterns: ["google_api_key"], count: 1 });
+  });
+
+  it("G2 몸통 30자는 잡고 29자는 잡지 않는다", () => {
+    expect(scanForCredentials(AQ + body(30))).toBe("google_api_key");
+    untouched(AQ + body(29));
+  });
+
+  it.each(["", " ", "=", '"', "_", "\n"].flatMap((before) => ['"', ",", ".", "은", ""].map((after) => [before, after] as const)))(
+    "G3 앞 %j 뒤 %j — 키 자리만 가린다",
+    (before, after) => {
+      expect(maskCredentials(before + KEY + after).masked).toBe(before + MARK + after);
+    },
+  );
+
+  it.each([
+    ["\n", "\\n"],
+    ["\r", "\\r"],
+    ["\t", "\\t"],
+  ])("G4 JSON 글의 %j 바로 뒤에 온 키도 가린다", (control, escaped) => {
+    const text = JSON.stringify({ out: `x${control}${KEY}` });
+    expect(scanForCredentials(text)).toBe("google_api_key");
+    expect(maskCredentials(text).masked).toBe(`{"out":"x${escaped}${MARK}"}`);
+  });
+
+  it.each([
+    `F${AQ}${body(40)}`,
+    `2${AQ}${body(40)}`,
+    `\\nF${AQ}${body(40)}`,
+    `aq.${body(40)}`,
+    `AQx${body(40)}`,
+    `${AQ}getOwnPropertyDescriptor`,
+    "FAQ. 자주 묻는 질문",
+  ])("G5 보통 글은 가리지 않는다: %s", (text) => untouched(text));
+
+  it("G6 옛 형식·Bearer 와 섞여 있어도 모두 가린다", () => {
+    const old = AIZA + body(35);
+    expect(maskCredentials([old, KEY, old].join(" "))).toEqual({
+      masked: [MARK, MARK, MARK].join(" "),
+      patterns: ["google_api_key"],
+      count: 3,
+    });
+    expect(maskCredentials(`Bearer ${KEY}`)).toEqual({ masked: `Bearer ${MARK}`, patterns: ["google_api_key"], count: 1 });
+  });
+
+  it("G7 옛 형식의 경계는 그대로다", () => {
+    expect(scanForCredentials(AIZA + body(30))).toBe("google_api_key");
+    untouched(AIZA + body(29));
+    expect(scanForCredentials(`x${AIZA}${body(30)}`)).toBe("google_api_key");
+  });
+
+  it.each([
+    ["접두사 반복", AQ],
+    ["이스케이프와 접두사 반복", `\\n${AQ}`],
+    ["한 자 짧은 몸통 반복", `${AQ}${"a".repeat(29)} `],
+    ["FAQ 반복", `F${AQ}`],
+  ])("G8 큰 입력(%s)에서 느려지지 않는다", (_label, seed) => {
+    const text = seed.repeat(Math.ceil((256 * 1024) / seed.length));
+    const startedAt = performance.now();
+    const result = maskCredentials(text);
+    expect(performance.now() - startedAt).toBeLessThan(3_000);
+    expect(result.count).toBe(0);
+  });
+
+  it("G8 몸통이 아주 길어도 통째로 빠르게 가린다", () => {
+    const text = AQ + body(256 * 1024);
+    const startedAt = performance.now();
+    expect(maskCredentials(text).masked).toBe(MARK);
+    expect(performance.now() - startedAt).toBeLessThan(3_000);
+  });
+});

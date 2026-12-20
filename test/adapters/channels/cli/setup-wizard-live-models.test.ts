@@ -95,3 +95,63 @@ describe("WizardApp — fetchLiveModels 주입 (C-41)", () => {
     }
   });
 });
+
+describe("WizardApp — 업체를 바꿔 돌아온 모델 단계 (T-2118)", () => {
+  const ESC = "\u001B";
+  const DOWN = "\u001B[B";
+  const live = (profileId: string, provider: string) => ({ profileId, provider, model: profileId, isDefault: false });
+
+  it("T-2118 새 조회가 끝나기 전 첫 화면부터 옛 업체의 실시간 목록을 쓰지 않고, 끝나면 새 목록이 나온다", async () => {
+    let finishSecond: (models: unknown[]) => void = () => {};
+    const fetchLiveModels = vi
+      .fn()
+      .mockResolvedValueOnce([live("cc-live-old", "claudecode")])
+      .mockImplementationOnce(() => new Promise((resolve) => (finishSecond = resolve)));
+    const wizard = await toModelStep(fetchLiveModels);
+    try {
+      await vi.waitFor(() => expect(wizard.frame()).toContain("cc-live-old"));
+      wizard.press(ESC);
+      await vi.waitFor(() => expect(wizard.frame()).toContain(wizard.en.provider.title));
+      // claudecode off; Ollama (keyless, so no key step) on.
+      wizard.press(SPACE);
+      await vi.waitFor(() => expect(wizard.frame()).not.toContain("[x]"));
+      for (let i = 0; i < 30 && !/>[^\n]*Ollama/.test(wizard.frame()); i++) {
+        const before = wizard.frame();
+        wizard.press(DOWN);
+        await vi.waitFor(() => expect(wizard.frame()).not.toBe(before));
+      }
+      wizard.press(SPACE);
+      await vi.waitFor(() => expect(wizard.frame()).toMatch(/\[x\][^\n]*Ollama/));
+
+      const frames: string[] = [];
+      wizard.stdout.on("data", (chunk: Buffer) => frames.push(chunk.toString()));
+      wizard.press(ENTER);
+      await vi.waitFor(() => expect(wizard.frame()).toContain(wizard.en.model.loading));
+      expect(frames.filter((frame) => frame.includes("cc-live-old"))).toEqual([]);
+
+      finishSecond([live("ollama:new-model", "ollama")]);
+      await vi.waitFor(() => expect(wizard.frame()).toContain("> ollama:new-model"));
+      expect(wizard.frame()).not.toContain("cc-live-old");
+    } finally {
+      wizard.app.unmount();
+    }
+  });
+
+  it("T-2118 업체를 바꾸지 않고 돌아오면 조회 중에도 앞서 받은 목록을 보인다", async () => {
+    const fetchLiveModels = vi
+      .fn()
+      .mockResolvedValueOnce([live("cc-live-old", "claudecode")])
+      .mockImplementationOnce(() => new Promise(noop));
+    const wizard = await toModelStep(fetchLiveModels);
+    try {
+      await vi.waitFor(() => expect(wizard.frame()).toContain("cc-live-old"));
+      wizard.press(ESC);
+      await vi.waitFor(() => expect(wizard.frame()).toContain(wizard.en.provider.title));
+      wizard.press(ENTER);
+      await vi.waitFor(() => expect(wizard.frame()).toContain(wizard.en.model.loading));
+      expect(wizard.frame()).toContain("cc-live-old");
+    } finally {
+      wizard.app.unmount();
+    }
+  });
+});

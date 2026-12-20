@@ -29,6 +29,8 @@ const R1 = entry("anthropic", "r1");
 const R2 = entry("openai", "r2");
 const L1 = entry("ollama", "l1");
 const L2 = entry("ollama", "l2");
+/** 켜진 업체 — 캐시 파일에 함께 적힌다(T-2121). */
+const PROVIDERS = ["anthropic", "openai", "ollama"];
 
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 function deferred<T>(): Deferred<T> {
@@ -70,7 +72,7 @@ function setup(options: { localServersOn?: boolean; refetchOnStart?: boolean; wi
     fetchProfiles,
     logger,
     nowMs: () => clock.t,
-    ...(options.withFile === false ? {} : { modelCachePath: cachePath }),
+    ...(options.withFile === false ? {} : { modelCache: { path: cachePath, enabledProviders: PROVIDERS } }),
     localServersOn: options.localServersOn ?? true,
     ...(options.refetchOnStart ? { refetchOnStart: true } : {}),
   });
@@ -120,7 +122,7 @@ describe("createProfilesAccessor — 로컬 서버만 다시 받기", () => {
     t.clock.t = T0 + HOUR;
     await expect(t.accessor.refreshLocalServers()).resolves.toBeUndefined();
     expect(await t.ids()).toEqual(["r1", "r2", "l1"]);
-    expect(readModelCache(cachePath)).toEqual({ profiles: [R1, R2, L1], fetchedAt: T0 });
+    expect(readModelCache(cachePath)).toEqual({ profiles: [R1, R2, L1], fetchedAt: T0, providers: PROVIDERS });
   });
 
   it("T-155 A10 refreshLocalServers 는 {only:'local', previous: 직전 캐시의 로컬 항목} 으로 fetcher 를 부른다", async () => {
@@ -168,7 +170,7 @@ describe("createProfilesAccessor — 백그라운드 갱신(refreshIfStale)", ()
     t.state.full = () => Promise.reject(new Error("network"));
     t.clock.t = T0 + 23 * HOUR;
     await expect(t.accessor.refreshIfStale()).rejects.toThrow("network");
-    expect(readModelCache(cachePath)).toEqual({ profiles: [R1, R2, L1], fetchedAt: T0 });
+    expect(readModelCache(cachePath)).toEqual({ profiles: [R1, R2, L1], fetchedAt: T0, providers: PROVIDERS });
   });
 
   it("T-155 A09 refreshIfStale 은 previous=직전 캐시를 넘기고 refetchOnStart 첫 fetch 는 넘기지 않는다", async () => {

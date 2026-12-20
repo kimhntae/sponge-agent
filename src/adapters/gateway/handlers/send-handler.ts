@@ -90,10 +90,6 @@ export function buildSendHandler(options: {
       }
       const p = parsed.value;
 
-      if (p.channel === "webchat") {
-        throw invalidRequest("use chat.send for WebChat");
-      }
-
       const seen = recent.find(p.idempotencyKey);
       if (seen) return seen;
 

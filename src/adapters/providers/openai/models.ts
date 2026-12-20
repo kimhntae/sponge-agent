@@ -18,7 +18,8 @@ export async function listOpenAIModels(
   input: ListModelsInput,
   keep: (model: ListedModel) => boolean = () => true,
 ): Promise<ModelProfileEntry[]> {
-  const { providerId, apiKey, baseUrl, fallback, defaultContextWindow: windowDefault, timeoutMs, onFailure } = input;
+  const { providerId, apiKey, baseUrl, fallback, knownContextWindow, defaultContextWindow: windowDefault, timeoutMs, onFailure } =
+    input;
   try {
     const client = new OpenAI({
       apiKey,
@@ -30,7 +31,9 @@ export async function listOpenAIModels(
     const entries: ModelProfileEntry[] = [];
     for await (const m of page) {
       if (keep(m)) {
-        entries.push({ profileId: m.id, provider: providerId, model: m.id, isDefault: false, contextWindow: windowDefault });
+        // `/v1/models` says nothing about the window.
+        const contextWindow = knownContextWindow?.(m.id) ?? windowDefault;
+        entries.push({ profileId: m.id, provider: providerId, model: m.id, isDefault: false, contextWindow });
       }
     }
     entries.sort((a, b) => {

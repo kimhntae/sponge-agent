@@ -4,7 +4,7 @@
  * Primary `web_search` backend: if the claudecode provider is enabled, it spawns the `claude` CLI
  * as a search-only child process to use Anthropic's server-side WebSearch.
  *
- * **Unrelated to the main run's isolation**: this spawn is not the `_spawn` in `claudecode/executor.ts`
+ * **Unrelated to the main run's isolation**: this spawn is not the one `CliProcess` makes for `claudecode/executor.ts`
  * (the process running the main session); it shares neither `--tools ""` (native-tools.ts) nor MCP
  * wiring. The invariant required here is the opposite (see `isolatesToClaudeNativeSearch`): the advertised
  * tools are exactly `{StructuredOutput, WebSearch}`, with zero MCP servers.

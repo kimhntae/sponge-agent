@@ -313,12 +313,14 @@ describe("위자드의 화면 언어 (D3)", () => {
       await vi.waitFor(() => expect(wizard.frame()).toContain("(●) 한국어"));
       wizard.press(ENTER);
       await vi.waitFor(() => expect(wizard.frame()).toContain("Enter로 설정 시작  ·  Esc / Ctrl+C로 취소"));
+      // T-2120: Space 를 듣지 않는 화면의 하단 안내는 Space 를 말하지 않는다.
+      expect(wizard.frame()).not.toContain("Space");
       wizard.press(ENTER);
-      await vi.waitFor(() => expect(wizard.frame()).toContain("AI 프로바이더 선택"));
+      await vi.waitFor(() => expect(wizard.frame()).toContain("AI 공급자 선택"));
       expect(wizard.frame()).toContain("↑↓ 이동  ·  Space 선택  ·  Enter 다음  ·  Esc 이전  ·  Ctrl+C 취소");
-      expect(wizard.frame()).toContain("Provider 선택");
+      expect(wizard.frame()).toContain("공급자 선택");
       wizard.press(ENTER);
-      await vi.waitFor(() => expect(wizard.frame()).toContain("최소 하나의 AI 프로바이더를 선택하세요."));
+      await vi.waitFor(() => expect(wizard.frame()).toContain("최소 하나의 AI 공급자를 선택하세요."));
     } finally {
       wizard.app.unmount();
     }

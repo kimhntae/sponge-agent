@@ -50,6 +50,7 @@ import { shouldAutoCompact } from "../../core/compaction/trigger.js";
 import { CompactionFailureError } from "../../core/compaction/overflow.js";
 import type { ToolRegistry } from "../../contracts/tools/registry.js";
 import { AttemptController, isAbortError, type AttemptControlParams } from "./attempt-controller.js";
+import { authFailureOf } from "../../core/models/auth-failure.js";
 import { classifyError, isTimeoutError } from "../../core/models/failover.js";
 import { decideNextAttempt, shouldFailOverCutOff } from "../../core/models/attempt-policy.js";
 import { MAX_CANDIDATES, buildCandidateChain } from "../../core/models/candidate-chain.js";
@@ -1221,9 +1222,11 @@ export class SpongeAgentRuntime implements RuntimeLike {
           // Over every attempt of the run: a tool an earlier candidate called has had its effect all the same.
           const toolsUsed = toolIdsSeen.size > 0 || sawUnknownToolResult;
           const extra = { attempt, model, errorKind: failoverReason, toolsUsed };
-          // What ended the run is the connection, not the last model: one sentence, whatever failed before it. The
+          // What ended the run is the connection, not the last model: one sentence, whatever failed before it. A refused
+          // key or login says what to fix first; how the candidates before it failed may follow. Either way the
           // provider's own message stays in the `agent.run.attempt_error` log.
-          const ownMessage = failoverReason === "network" ? this.text.networkUnreachable : undefined;
+          const authRefused = failoverReason === "auth" ? this.text.authRefused(authFailureOf(model)) : undefined;
+          const ownMessage = failoverReason === "network" ? this.text.networkUnreachable : authRefused;
           if (decision.reason === "attempts_exhausted") {
             // When several candidates died, summarize the attempt history. With a single candidate,
             // buildExhaustionMessage returns "" and the provider's original message is used as is.
@@ -1232,8 +1235,9 @@ export class SpongeAgentRuntime implements RuntimeLike {
               trace: record.modelTrace.slice(),
               lastReason: failoverReason,
             });
+            const summary = buildExhaustionMessage(failures, this.locale);
             await this.lifecycle.failed(record, {
-              message: ownMessage ?? (buildExhaustionMessage(failures, this.locale) || message),
+              message: authRefused !== undefined && summary ? `${authRefused}\n${summary}` : ownMessage ?? (summary || message),
               extra,
             });
           } else {

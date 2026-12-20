@@ -262,3 +262,30 @@ describe("listGeminiModels — 요청 URL (T-1553)", () => {
     expect(url).not.toContain("v1beta/v1beta");
   });
 });
+
+describe("T-2111 호출자가 아는 창", () => {
+  it("C6·C8 응답의 inputTokenLimit → knownContextWindow → defaultContextWindow 순서", async () => {
+    const methods = { supportedGenerationMethods: ["generateContent"] };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse({
+          models: [
+            { name: "models/gemini-3.5-flash", inputTokenLimit: 5, ...methods },
+            { name: "models/gemini-3.1-pro-preview", ...methods },
+            { name: "models/gemini-3.5-new", ...methods },
+          ],
+        }),
+      ),
+    );
+    const result = await listGeminiModels({
+      providerId: "google", apiKey: "k", baseUrl: null, fallback, defaultContextWindow: 77, timeoutMs: 5_000,
+      knownContextWindow: (model) => (model === "gemini-3.5-new" ? undefined : 999),
+    });
+    expect(Object.fromEntries(result.map((p) => [p.model, p.contextWindow]))).toEqual({
+      "gemini-3.5-flash": 5,
+      "gemini-3.1-pro-preview": 999,
+      "gemini-3.5-new": 77,
+    });
+  });
+});

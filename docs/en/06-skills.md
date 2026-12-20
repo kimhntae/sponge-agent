@@ -9,7 +9,7 @@ You call one with `/skill-name <message>` — in the CLI REPL and in Telegram al
 
 - A skill is defined by a single `SKILL.md` file
 - You can specify activation conditions (binary presence, environment variables)
-- Only skills whose conditions are met are loaded, and the system prompt receives **only metadata (name, description)** — the agent reads the body and the skill's folder location with the `skill_view` tool at the point of use (lazy-load, since 2026-07-06). The base context does not grow as skills are added
+- Only skills whose conditions are met are loaded, and the system prompt receives **only metadata (name, description)** — the agent reads the body and the skill's folder location with the `skill_view` tool at the point of use (lazy-load). The base context does not grow as skills are added
 - The Gateway loads skills; the CLI REPL fetches the list it uses for completion and the picker from the Gateway
 
 ---
@@ -79,12 +79,12 @@ If `requires` is absent entirely, the skill is **always active**.
 > `requires.env`). Unknown **top-level** keys, on the other hand, are allowed, so you can keep
 > other tools' metadata on the same line.
 
-> ✅ **Conversely, if `metadata` itself is broken, the skill is not loaded** (since 2026-08-16). JSON syntax
+> ✅ **Conversely, if `metadata` itself is broken, the skill is not loaded**. JSON syntax
 > errors, an empty `metadata:` value, and malformed declarations (such as `"bins": 42` or `"env": null`, where
 > a string array is expected) all **exclude the skill** and log a `skills.metadata.malformed` warning.
 > A skill loaded with a broken gating declaration would be exposed without any requirement check.
 > If a skill suddenly disappears from the list, check this warning first — a typo in the `metadata` line may be the cause.
-> A skill with **no** `metadata` line at all loads normally, as before (it has no intent to gate).
+> A skill with **no** `metadata` line at all loads normally (it has no intent to gate).
 
 ### Skill approval and scheduled runs
 
@@ -99,10 +99,9 @@ no content hash is compared and no re-approval is asked. Scheduled runs cannot m
 The agent answers questions like "show the skill's status" with the `skill_status` tool — on, approval needed, off because a newer version wrote the approval record, draft pending, or not a project skill.
 
 **A skill is not a tool that runs commands.** If a skill needs a command, write it in the SKILL.md body and the agent runs it with `bash`.
-The same holds in scheduled runs. The old `skill_run` tool and the run-line declaration (`sponge.run`, `sponge.files`) are gone.
-A skill whose frontmatter still has the old `run`, `files` or `exec` under `sponge` does not load (log `skills.metadata.malformed`) — write the commands in the body and remove them from the frontmatter.
+The same holds in scheduled runs.
 
-> ℹ️ **Policy is unchanged**: dangerous commands (`sudo`, `rm -rf`, etc.) and changes to the project's personal memory (`memory.md`, `todo.md`) and the approval record are blocked,
+> ℹ️ **What is blocked**: dangerous commands (`sudo`, `rm -rf`, etc.) and changes to the project's personal memory (`memory.md`, `todo.md`) and the approval record are blocked,
 > and in scheduled runs paths outside the project folder are refused without a prompt ([10-folder-access.md](10-folder-access.md)).
 > A scheduled run's bash cannot read personal files; in exchange it reaches the external network.
 
@@ -170,7 +169,7 @@ metadata: {"sponge": {"requires": {"env": ["NOTION_API_KEY"]}}}
 
 ## Adding a skill
 
-### Method 1 — Create it in conversation (new 2026-08-10)
+### Method 1 — Create it in conversation
 
 When you want to turn work you just did into a skill:
 
@@ -254,5 +253,5 @@ conversation works the same way: the agent looks at the metadata (name, descript
 2. `metadata.sponge.requires.bins` → check that each is executable on PATH
 3. `metadata.sponge.requires.env` → check that `process.env[key]` is non-empty
 4. Load only the skills that pass the conditions
-5. The system prompt receives only each skill's name and description + an instruction to "read the instructions with `skill_view` before use" (inlining the body was retired; the skill's folder location is in the `skill_view` result)
+5. The system prompt receives only each skill's name and description + an instruction to "read the instructions with `skill_view` before use" (the body is not inlined; the skill's folder location is in the `skill_view` result)
 6. The per-run assembly (ProjectContextService) injects them, including the current project's skill tier

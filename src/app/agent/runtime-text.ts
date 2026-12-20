@@ -2,7 +2,7 @@
  * app/agent/runtime-text.ts
  *
  * What the runtime tells the user directly: why `/compact` did nothing, that a run moved on to
- * the next model, that the network could not be reached, and that an answer was cut off. Reason codes (`rate_limit` and the like) and model names are inserted as they are —
+ * the next model, that the network could not be reached, that a key or login was refused, and that an answer was cut off. Reason codes (`rate_limit` and the like) and model names are inserted as they are —
  * they are the same values the logs carry, so what the user saw can be found there.
  *
  * The words are in `contracts/copy/<locale>/runtime.json`; this file only binds them.
@@ -11,6 +11,7 @@ import { mapLocales, type Locale } from "../../contracts/config/locale.js";
 import { CATALOGS } from "../../contracts/copy/catalogs.js";
 import { fillTemplate } from "../../core/text/template.js";
 import type { CompactionSkipReason } from "../../core/compaction/types.js";
+import type { AuthFailure } from "../../core/models/auth-failure.js";
 import type { AttemptCutOff } from "../../contracts/execution.js";
 
 function build(locale: Locale) {
@@ -33,6 +34,19 @@ function build(locale: Locale) {
     failover: (model: string, reason: string): string => fillTemplate(c.failover, { model, reason }),
     /** The run ended because no connection was made: no model name, since the model is not at fault (T-1973). */
     networkUnreachable: c.networkUnreachable,
+    /** The run ended because the provider refused the key or login: whose it is and what to do about it (T-2119). */
+    authRefused: (failure: AuthFailure): string => {
+      switch (failure.kind) {
+        case "key":
+          return fillTemplate(c.authKeyRefused, { provider: failure.provider });
+        case "login":
+          return fillTemplate(c.authLoginRefused, { provider: failure.provider });
+        case "server":
+          return fillTemplate(c.authServerRefused, { provider: failure.provider });
+        case "unknown":
+          return c.authUnknownRefused;
+      }
+    },
     /** Why the answer the user just got is not the whole answer, one sentence per `AttemptCutOff` value. */
     answerCutOff: {
       "output-limit": c.answerCutOffOutputLimit,

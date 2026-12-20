@@ -1,7 +1,7 @@
 /**
  * adapters/gateway/handlers/submit-response.ts
  *
- * How a run-submitting RPC (`agent`, `chat.send`) answers its own connection: bind the run to the
+ * How a run-submitting RPC (`agent`, `chat.send`, `skill.new`) answers its own connection: bind the run to the
  * connection, send the `accepted` response at once, then send the `final` response with the same request
  * id when the run settles. Both RPCs share this one tail so the two responses cannot drift (T-554 D7).
  *

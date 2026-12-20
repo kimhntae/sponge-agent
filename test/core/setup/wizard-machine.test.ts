@@ -467,6 +467,19 @@ describe("실행 방식 스텝 (3단계)", () => {
       expect(stepProgress(step)).toBeUndefined();
     }
   });
+
+  it("T-2120 키 단계를 건너뛰면 번호와 총수에서 뺀다 — 거치는 단계만 센다", () => {
+    const keyless = { selectedProviders: new Set(["claudecode" as const]) };
+    const keyed = { selectedProviders: new Set(["anthropic" as const]) };
+    expect(stepProgress("provider", keyless)).toEqual([1, 6]);
+    expect(stepProgress("model", keyless)).toEqual([2, 6]);
+    expect(stepProgress("channel", keyless)).toEqual([4, 6]);
+    expect(stepProgress("restart", keyless)).toEqual([5, 6]);
+    expect(stepProgress("review", keyless)).toEqual([6, 6]);
+    expect(stepProgress("model", keyed)).toEqual([3, 7]);
+    expect(stepProgress("review", keyed)).toEqual([7, 7]);
+    expect(stepProgress("owner_claim", keyless)).toBeUndefined();
+  });
 });
 
 // ── 언어 단계 (맨 앞, 번호 없음) ─────────────────────────────────────────
@@ -587,5 +600,59 @@ describe("owner 확인 (T-1806, PM-31)", () => {
     expect(answer(withSaved({ enabled: true, botToken: TOKEN }, environment))).toEqual(forced);
     // 채널을 끔
     expect(answer(withSaved({}, environment))).toEqual(asked);
+  });
+});
+
+describe("T-2118 업체를 바꾸면 옛 업체의 모델을 기본값으로 두지 않는다", () => {
+  const at = (selected: WizardState["selectedProviders"], defaultModel: string): WizardState => ({
+    ...createInitialState(telegramSetupDescriptor.displayName),
+    step: "provider",
+    selectedProviders: selected,
+    defaultModel,
+  });
+  const run = (state: WizardState, ...actions: WizardAction[]) => actions.reduce(reduce, state);
+  const next: WizardAction = { type: "next" };
+  const toggle = (provider: "anthropic" | "claudecode" | "openai"): WizardAction => ({ type: "toggle_provider", provider });
+
+  it("T-2118 키 단계를 건너뛰는 길: 고르지 않은 업체의 저장 모델은 next 에서 비워진다", () => {
+    const s = run(at(new Set(["anthropic"]), "claude-sonnet-5-5"), toggle("anthropic"), toggle("claudecode"), next);
+    expect(s).toMatchObject({ step: "model", defaultModel: "" });
+  });
+
+  it("T-2118 키 단계를 거치는 길도 같다", () => {
+    const s = run(at(new Set(["anthropic"]), "claude-sonnet-5-5"), toggle("anthropic"), toggle("openai"), next);
+    expect(s).toMatchObject({ step: "apikey", defaultModel: "" });
+  });
+
+  it("T-2118 이번에 고른 모델도 돌아가 업체를 바꾸면 비워진다", () => {
+    const picked = run(at(new Set(["claudecode"]), ""), next, { type: "set_model", model: "cc-opus" }, next);
+    expect(picked).toMatchObject({ step: "tools", defaultModel: "cc-opus" });
+    const back = run(picked, { type: "prev" }, { type: "prev" });
+    expect(back.step).toBe("provider");
+    expect(run(back, toggle("claudecode"), toggle("openai"), next).defaultModel).toBe("");
+  });
+
+  it("T-2118 '<업체>:<모델>' 로 적힌 모델도 앞의 업체로 판정한다", () => {
+    expect(run(at(new Set(["claudecode"]), "ollama:llama3.1"), next).defaultModel).toBe("");
+    expect(run(at(new Set(["ollama"]), "ollama:llama3.1"), next).defaultModel).toBe("ollama:llama3.1");
+  });
+
+  it("T-2118 고른 업체의 모델은 목록에 없어도 next 에서 남는다", () => {
+    expect(run(at(new Set(["claudecode"]), "cc-retired-model"), next).defaultModel).toBe("cc-retired-model");
+  });
+
+  it.each(["sonnet", "unknownvendor:x"])("T-2118 업체를 알 수 없는 이름(%s)은 next 에서 그대로 둔다", (model) => {
+    expect(run(at(new Set(["claudecode"]), model), next).defaultModel).toBe(model);
+  });
+
+  it("T-2118 업체를 껐다 next 전에 다시 켜면 저장 모델이 남는다", () => {
+    const s = run(at(new Set(["claudecode"]), "cc-opus"), toggle("claudecode"), toggle("claudecode"), next);
+    expect(s.defaultModel).toBe("cc-opus");
+  });
+
+  it("T-2118 여러 업체 중 모델의 업체가 남아 있으면 유지하고, 그 업체만 끄면 비운다", () => {
+    const both = at(new Set(["anthropic", "claudecode"]), "claude-sonnet-5-5");
+    expect(run(both, next).defaultModel).toBe("claude-sonnet-5-5");
+    expect(run(both, toggle("anthropic"), next).defaultModel).toBe("");
   });
 });

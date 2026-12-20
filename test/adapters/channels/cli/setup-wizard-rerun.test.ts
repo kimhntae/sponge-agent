@@ -235,6 +235,40 @@ describe("TC-DAEMON-54 다시 돌린 setup — 저장된 설정에서 시작하�
     }
   });
 
+  it("T-2118 Anthropic 을 끄고 Claude Code 를 켠 뒤 Enter 만 쳐도 저장 모델은 Claude Code 의 것이다", async () => {
+    const { claudecode: _off, ...providers } = CANARY_CONFIG.providers;
+    const configPath = writeConfig({ ...CANARY_CONFIG, providers, defaultModel: "claude-sonnet-5-5" });
+    const wizard = await startWizard(configPath);
+    const frames: Record<string, string> = {};
+    try {
+      await step(wizard, "(●) 한국어", ENTER, frames, "language");
+      await step(wizard, ko.welcomeHint, ENTER, frames, "welcome");
+      // Claude Code is the first row, Anthropic the second.
+      await step(wizard, ko.provider.title, " ", frames, "provider");
+      await vi.waitFor(() => expect(wizard.terminal.frame()).toMatch(/\[x\][^\n]*Claude Code/));
+      wizard.terminal.press("\u001B[B");
+      await vi.waitFor(() => expect(wizard.terminal.frame()).toMatch(/>[^\n]*Anthropic/));
+      wizard.terminal.press(" ");
+      await vi.waitFor(() => expect(wizard.terminal.frame()).not.toMatch(/\[x\][^\n]*Anthropic/));
+      wizard.terminal.press(ENTER);
+      await step(wizard, ko.model.title, ENTER, frames, "model");
+      await step(wizard, ko.tools.title, ENTER, frames, "tools");
+      await step(wizard, ko.channel.title, ENTER, frames, "channel");
+      await step(wizard, ko.runMode.title, ENTER, frames, "runMode");
+      await step(wizard, ko.review.hint, ENTER, frames, "review");
+      await vi.waitFor(() => expect(wizard.apply).toHaveBeenCalledTimes(1));
+
+      expect(frames["model"]).not.toContain("claude-");
+      expect(frames["model"]).not.toContain("현재 설정");
+      // Enter saves the row the cursor starts on, which is one of Claude Code's.
+      const cursorModel = />\s*(cc-\S+) \(claudecode\)/.exec(frames["model"]!)?.[1];
+      expect(cursorModel).toBeDefined();
+      expect(readConfig(configPath)).toMatchObject({ providers: { claudecode: { enabled: true } }, defaultModel: cursorModel });
+    } finally {
+      wizard.app.unmount();
+    }
+  });
+
   it("W-4 화면 수집기는 그려진 글자를 실제로 모은다 — canary 0건이 빈 수집으로 거짓 통과하지 않는다", async () => {
     const terminal = fakeTerminal();
     terminal.stdout.write("first canary-probe frame");
