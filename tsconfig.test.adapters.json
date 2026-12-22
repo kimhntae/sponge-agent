@@ -1,0 +1,5 @@
+{
+  // One of the three parts `pnpm typecheck:test` runs — see tsconfig.test.json.
+  "extends": "./tsconfig.test.json",
+  "include": ["test/adapters/**/*.ts"]
+}

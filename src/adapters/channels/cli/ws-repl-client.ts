@@ -492,8 +492,8 @@ export class WsReplClient {
    * background refresh, so only a request that was never sent is reported.
    */
   fetchModels(openPicker = true): void {
-    // Opening the picker asks the Gateway to list the local model servers again, so a model pulled since the last
-    // listing shows without a restart. The connect-time request does not, so connecting never waits on a server.
+    // Opening the picker asks the Gateway to list the models again, local servers and remote providers alike, so a
+    // model that is new since the last listing shows. The connect-time request does not, so connecting never waits.
     this.request("models.list", openPicker ? { refreshLocal: true } : {}, {
       onAnswer: (payload) => {
         // An RPC error frame is not an empty list: do not open an empty picker. The English detail goes to the

@@ -164,6 +164,10 @@ const t130 = JSON.parse(
 const byId = (id: string) => providerDescriptor(id as ProviderId);
 
 describe("T-130 기술자 칸", () => {
+  it("T-2160 anthropic 의 fallbackModel 은 정적 목록의 첫 항목이다", () => {
+    expect(byId("anthropic").fallbackModel).toBe(STATIC_MODELS.anthropic[0]!.model);
+  });
+
   it("C-01 새 칸의 값이 설계표와 같다", () => {
     expect(PROVIDER_DESCRIPTORS.slice(0, 4).map((d) => [d.id, d.api])).toEqual([
       ["claudecode", "claude-cli"],
@@ -176,7 +180,7 @@ describe("T-130 기술자 칸", () => {
       expect(d.setupGroup).toBe("primary");
       expect(d.modelListing).toBe(d.id === "claudecode" ? "static" : "live");
     }
-    expect(byId("anthropic").fallbackModel).toBe("claude-sonnet-5-5");
+    expect(byId("anthropic").fallbackModel).toBe("claude-sonnet-5-6");
     expect(byId("openai").fallbackModel).toBe("gpt-6-luna");
     expect(byId("google").fallbackModel).toBe("gemini-2.5-flash-lite");
     expect(byId("claudecode").fallbackModel).toBeNull();
@@ -352,5 +356,11 @@ describe("T-138 로컬 모델 서버 기술자", () => {
       "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "GROQ_API_KEY", "TOGETHER_API_KEY", "FIREWORKS_API_KEY",
       "MINIMAX_API_KEY", "KIMI_API_KEY",
     ]);
+  });
+});
+
+describe("T-2057 출력 한도를 빼도 되는 업체", () => {
+  it("T-2057 C22 공식 문서로 확인한 ollama 하나뿐이다", () => {
+    expect(PROVIDER_DESCRIPTORS.filter((d) => d.outputLimitOmittable === true).map((d) => d.id)).toEqual(["ollama"]);
   });
 });

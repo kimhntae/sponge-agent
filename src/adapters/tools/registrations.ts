@@ -286,6 +286,7 @@ export const TOOL_REGISTRATIONS: readonly ToolRegistration[] = [
     register: (env, session) => {
       const cron = env.cron;
       if (!cron) return [];
+      const browser = env.browser;
       const authorize = authorizeFor(env, session);
       return createCronTools({
         registrar: cron.registrar,
@@ -303,6 +304,13 @@ export const TOOL_REGISTRATIONS: readonly ToolRegistration[] = [
         // The "register without the pre-check?" window, scope `once`, never through the grant store.
         requestApproval: session.requestApproval,
         ...(authorize ? { authorizeAddresses: authorize } : {}),
+        // The same store `browser_open` records in, so `/grants` lists and revokes these too (T-2162).
+        ...(browser
+          ? {
+              approveSiteAlways: ({ site, domain }) =>
+                browser.grants.add(session.key, { site, domain, window: "anonymous" }, "persistent", session.getChannelType()),
+            }
+          : {}),
         ...withLogger(env),
       });
     },

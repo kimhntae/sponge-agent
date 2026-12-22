@@ -72,9 +72,12 @@ export const parseNavigationHistory = parserFor(
   }),
 );
 
-/** `Page.frameNavigated` — a frame finished navigating. A frame without `parentId` is the top frame. */
+/**
+ * `Page.frameNavigated` — a frame finished navigating. A frame without `parentId` is the top frame. `loaderId` names the
+ * document it now shows; optional, so that an event without it still counts as a navigation (T-1950).
+ */
 export const parseFrameNavigated = parserFor(
-  Type.Object({ frame: Type.Object({ parentId: Type.Optional(Type.String()) }) }),
+  Type.Object({ frame: Type.Object({ parentId: Type.Optional(Type.String()), loaderId: Type.Optional(Type.String()) }) }),
 );
 
 /**
@@ -134,9 +137,10 @@ export const FetchRequestPausedSchema = Type.Object({
 export type FetchRequestPaused = Static<typeof FetchRequestPausedSchema>;
 export const parseFetchRequestPaused = parserFor(FetchRequestPausedSchema);
 
-/** `Network.responseReceived` — one response the page received. */
+/** `Network.responseReceived` — one response the page received. `loaderId` names the document that asked for it. */
 export const NetworkResponseReceivedSchema = Type.Object({
   requestId: Type.String(),
+  loaderId: Type.Optional(Type.String()),
   type: Type.String(),
   response: Type.Object({
     url: Type.String(),

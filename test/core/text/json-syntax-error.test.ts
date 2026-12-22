@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { findJsonSyntaxError, findJsonSyntaxPosition } from "../../../src/core/text/json-syntax-error.js";
+import { startCpuTimer } from "../../helpers/cpu-time.js";
 
 const END_OF_INPUT = "Unexpected end of JSON input";
 
@@ -197,9 +198,9 @@ describe("T-1721 크기", () => {
     ["긴 이스케이프", () => `"${"\\n".repeat(2_000_000)}`, 4_000_001],
   ])("%s", (_name, build, offset) => {
     const text = build();
-    const started = performance.now();
+    const used = startCpuTimer();
     const found = findJsonSyntaxError(text);
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(used()).toBeLessThan(5_000);
     expect(found).toBe(offset);
   });
 });

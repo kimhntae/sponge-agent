@@ -338,7 +338,7 @@ CLI REPL 전용 채팅 전송. 스트리밍 응답을 `agent` 이벤트로 받�
 | `cron` | 선택, `kind: "cron"` — `{ project, schedule, watch?, prompt, purpose, action? }` |
 | `rollback` | 선택, `kind: "rollback"` — `{ project, file, sources, lines, changedSince }` |
 | `project` | 선택, `kind: "project"` — `{ action, name, purpose?, archiveDir? }` (`action`: `create` · `delete`, 경로 없음·답은 `once` 뿐) |
-| `browser` | 선택, `kind: "browser"` — `{ site, window, domain? }` (`window`: `anonymous` · `logged-in`) |
+| `browser` | 선택, `kind: "browser"` — `{ site, window, domain?, purpose? }` (`window`: `anonymous` · `logged-in`. `purpose: "schedule"` 은 저장한 예약이 그 사이트를 열 수 있게 영구 허용할지 묻는 창 — `scopes` 에 영구 답만 옴) |
 | `browserAction` | 선택, `kind: "browser-action"` — `{ site, windowSite?, action, element: { kind, label }, text?, state?, why? }` (`site` 는 요소가 있는 사이트, `windowSite` 는 요소가 다른 사이트의 페이지 안 프레임에 있을 때만 오는 창의 사이트 — 오면 둘 다 보여 주세요. `action`: `click` · `type` · `submit`, `text` 는 칠 글자 전부, `state` 는 라디오·체크박스·스위치·토글 버튼을 누를 때만 오는 지금 상태 `on` · `off` · `mixed`, `why` 는 이 사이트 누르기를 "이 세션" 동안 묻지 않기로 했는데도 다시 묻는 이유 — `danger-word`(이름표에 위험한 낱말) · `no-text`(이름표에 읽을 글자가 없음) · `obscured`(이름표가 뜻을 가리는 꼴로 쓰임) · `marked`(에이전트가 이 누르기가 사이트에 무언가를 남긴다고 표시), 모르는 값은 무시. 고를 수 있는 답은 `scopes` — `once` 와 `session` 뿐이고 영구 답은 오지 않음) |
 | `webAddress` | 선택, `kind: "web-address"` — `{ site, addresses, from, domain?, command?, purpose? }` (`addresses` 는 주소 전체, `from` 은 주소가 나온 자리 — `page`(읽은 웹 글) · `agent`(에이전트가 만듦) · `redirect`(열던 사이트가 넘김), `command` 는 셸 명령일 때만, `purpose: "schedule"` 이면 열기가 아니라 예약 저장을 묻는 창. `domain` 이 없으면 도메인 답은 `scopes` 에서 빠짐) |
 
@@ -425,7 +425,9 @@ CLI `/skills new <이름>` 이 씁니다. 이 메서드는 Gateway 가 스킬 �
 
 API 키가 있는 공급자와 켜진 로컬 모델 서버의 모델만 목록에 포함됩니다.
 
-선택 인자 `{ "refreshLocal": true }`를 보내면 켜진 로컬 모델 서버(`ollama`·`lmstudio`·`vllm`)의 목록을 다시 받은 뒤 응답합니다(원격 업체 목록은 하루 캐시 그대로). 서버가 꺼져 있거나 늦어도 기존 목록으로 응답합니다. 인자를 생략하면 캐시만 읽습니다.
+`anthropic` 모델은 haiku·sonnet·opus마다 최신 2개 버전만 담습니다. 기본 모델과 설정(`providers.<id>.models`·`models.fallbacks`)에 적은 모델은 항상 담습니다. 여기에 없는 옛 모델도 `model.set`으로 고를 수 있습니다. `chat.send`의 `default-model-mismatch` 응답에 담기는 `profiles`도 같은 기준입니다.
+
+선택 인자 `{ "refreshLocal": true }`를 보내면 켜진 업체 전체의 목록을 다시 받은 뒤 응답합니다 — 이름과 달리 원격 업체도 포함합니다. 전체를 받은 지 5분이 지나지 않았으면 로컬 모델 서버(`ollama`·`lmstudio`·`vllm`)만 다시 받습니다. 응답이 없거나 늦는 업체는 기존 목록을 그대로 보여 줍니다. 인자를 생략하면 캐시만 읽습니다.
 
 ---
 
@@ -706,7 +708,7 @@ user→assistant 쌍으로 삼아 그 세션의 in-memory transcript를 교체�
 - 압축은 그 대화의 대기열에서 **이미 진행 중인 run 뒤에** 실행됩니다(어느 채널의 run 이든). 그 run 의 줄이 사라지지 않고 요약에 들어가게 하기 위해서이고, 그래서 응답이 그 run 길이만큼 늦을 수 있습니다. 기다렸으면 세 응답 중 어느 것에든 `notice`(그 사실을 알리는 한 줄, Gateway 언어)가 실립니다 — CLI 는 결과 앞에 이 줄을 보여 줍니다.
 - 디스크 jsonl transcript는 건드리지 않습니다(감사·디버깅용 append-only). 요약 쌍이 파일에
   append돼 압축 경계 마커가 됩니다.
-- 자동 압축(컨텍스트 80% 도달)은 RPC 없이 서버가 수행하고, `agent` 이벤트의
+- 자동 압축(컨텍스트 80% 도달, 또는 대화 공간이 차서 답이 잘린 때)은 RPC 없이 서버가 수행하고, `agent` 이벤트의
   `stream: "compaction"`으로 클라이언트에 알립니다.
 
 ---
@@ -1066,7 +1068,7 @@ project 승인과 별개로 **다시 스캔**합니다 — 노출 범위가 프�
 | `profileStoreWriteErrors` | 선택 필드(1 이상의 정수): 뜬 뒤 실패한 모델 프로필 상태(`profiles.json` — 모델마다 오류 횟수·쿨다운) 쓰기 수 — 읽을 수 없는 파일이라 거부된 쓰기도 셉니다. 그 상태는 메모리에만 있어 재시작하면 사라집니다. 표시는 `transcriptWriteErrors` 와 같고, 실패가 없으면 필드가 없습니다 |
 | `notices` | 선택 필드(1개 이상의 `{ "id", "text" }` 목록): Gateway 가 알리는 건강 문제를 `sponge gateway status` 가 그리는 문장 그대로 담습니다 — 읽지 못한 저장소·더 새 형식의 파일·디스크에 쓰지 못한 기록 등. 클라이언트는 이 목록이 있으면 위의 개별 필드를 하나씩 읽지 않고 이 줄들을 보이면 됩니다. 개별 필드도 함께 실립니다. 문제가 없으면 필드가 없습니다 |
 
-`keepAlive` 항목의 `kind`: `service`(상시 모드 — 서비스가 띄운 Gateway) · `telegram`(Telegram 채널 동작 중) · `cron`(`jobs`: 사용자 예약 건수) · `run`(`runs`: 실행 중인 작업 수) · `maintenance`(`jobs`: 진행 중인 시스템 작업 수 — 증류·구조 점검 등). `defaultModel`은 기본 모델이 없으면 빠집니다.
+`keepAlive` 항목의 `kind`: `service`(상시 모드 — 서비스가 띄운 Gateway) · `telegram`(Telegram 채널 동작 중) · `cron`(`jobs`: 사용자 예약 건수) · `run`(`runs`: 실행 중인 작업 수) · `maintenance`(`jobs`: 진행 중인 시스템 작업 수 — 증류·구조 점검 등). `defaultModel`은 기본 모델이 없거나, 모델 목록 조회가 실패하거나 1초 안에 끝나지 않아 알 수 없으면 빠집니다.
 시스템 작업 한 번이 시작하고 끝날 때 서버는 연결된 모든 클라이언트에 `systemJobActivity` 이벤트를 보냅니다 — `payload`: `job` · `projectId`(전역 작업은 없음) · `status`(`started`·`finished`). 사용자 예약의 `cronActivity` 와는 다른 이벤트입니다. CLI 상태바는 자기 프로젝트와 전역 작업만 표시합니다.
 
 사용자 예약은 `cronActivity` 이벤트로 알립니다 — 연결된 모든 클라이언트에 보내며 `payload`: `jobId` · `name` · `projectId`(예약을 등록한 프로젝트) · `status`(`running`·`idle`) · `nextRunAtMs`(`idle`일 때 다음 회차, 없으면 예정된 회차가 없음). `running`은 실행이 접수될 때, `idle`은 **그 실행이 실제로 끝났을 때** 나갑니다(세션이 바빠 건너뛰었거나 접수가 실패하면 바로 `idle`). 예약을 등록·복원하면 `nextRunAtMs`를 단 `idle`, 지우면 `nextRunAtMs` 없는 `idle`이 나갑니다. CLI 상태바는 자기 프로젝트 예약만 예약별로 들고, 하나라도 실행 중이면 `⟳ 예약 실행 중`, 아니면 10분 안 가장 이른 회차를 `⟳ 예약 Nm`으로 보입니다. `projectId`가 없는 이벤트(예약을 등록한 프로젝트를 알 수 없는 경우)는 어느 프로젝트 창에서나 보입니다.

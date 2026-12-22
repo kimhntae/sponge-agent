@@ -7,7 +7,7 @@ import { createCronTools } from "../../../../src/adapters/tools/cron/index.js";
 import { CATALOGS } from "../../../../src/contracts/copy/catalogs.js";
 import type { CronDryRunReport } from "../../../../src/contracts/cron/dry-run.js";
 import type { CronRegistrar } from "../../../../src/contracts/cron/registrar.js";
-import { okDryRunReport } from "../../../helpers/passing-dry-run.js";
+import { okDryRunReport, noRobots } from "../../../helpers/passing-dry-run.js";
 import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
 
 const createCronToolRegistry = (deps: Parameters<typeof createCronTools>[0]) =>
@@ -31,7 +31,7 @@ async function register(
     registrar,
     getSessionKey: () => "project:p1:cron:job-1",
     now: () => new Date("2026-09-06T12:00:00Z"),
-    dryRun: { inspect },
+    dryRun: { checkRobots: noRobots, inspect },
     getNotice: () => notice,
     ...(over.skip ? { requestApproval: async () => "once" as const } : {}),
   });

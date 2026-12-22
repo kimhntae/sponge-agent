@@ -11,8 +11,9 @@
  *    schedule starts over after it, even when that push reports everything out: the new item may have been kept
  *    after the push took the inbox.
  *  - each fire calls `push`: `true` means every target went out or had nothing (stop), `false` or a throw means
- *    something is still kept (next wait). After the last wait it stops and logs it; from then on the owner's next
- *    message or receive recovery shows the inbox, as before.
+ *    something is still kept (next wait). Stopping that way logs which attempt it was; "cleared", not "delivered",
+ *    because the owner's own message may have shown the inbox in the meantime. After the last wait it stops and logs
+ *    it; from then on the owner's next message or receive recovery shows the inbox, as before.
  *  - `settle()`: the inbox went out another way (receive recovery's push) — the pending retries are dropped.
  *    `stop()`: the adapter stopped. Both work by generation: `PollingTimers` has no clear, so a stale timer that
  *    fires finds its generation gone and does nothing.
@@ -104,6 +105,7 @@ export class HeldInboxRepush {
       return;
     }
     if (clear) {
+      this.deps.logger?.info("telegram.missed.repush_cleared", { attempt: this.attempt + 1 });
       this.settle();
       return;
     }

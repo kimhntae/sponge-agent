@@ -96,4 +96,10 @@ export type CronToolDeps = {
    * `registrations.ts`.
    */
   readonly authorizeAddresses?: AuthorizeWebAddresses;
+  /**
+   * Records that the user approved a site always, for the anonymous window of the project browser (spec PM-30,
+   * T-2162). Narrower than the grant store on purpose: a cron tool can write no other approval. Absent (no browser in
+   * this environment): the registration asks about no site.
+   */
+  readonly approveSiteAlways?: (target: { readonly site: string; readonly domain: boolean }) => { readonly ok: boolean };
 };

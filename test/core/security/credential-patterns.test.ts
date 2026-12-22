@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { GENERIC_CREDENTIAL_PATTERNS, scanForCredentials, CREDENTIAL_PATTERNS, maskCredentials } from "../../../src/core/security/credential-patterns.js";
+import { startCpuTimer } from "../../helpers/cpu-time.js";
 
 describe("자격증명 스캔", () => {
   it("깨끗한 텍스트 → undefined 반환", () => {
@@ -280,9 +281,9 @@ describe("openai 키의 지금 형식 (K1–K11)", () => {
     ["옛 형식보다 한 자 짧은 글 반복", `${SK}${"a".repeat(19)} `, 0],
   ])("K11 큰 입력(%s)에서 느려지지 않는다", (_label, seed, count) => {
     const text = seed.repeat(Math.ceil((256 * 1024) / seed.length));
-    const startedAt = performance.now();
+    const used = startCpuTimer();
     const result = maskCredentials(text);
-    expect(performance.now() - startedAt).toBeLessThan(3_000);
+    expect(used()).toBeLessThan(3_000);
     if (count !== undefined) expect(result.count).toBe(count);
   });
 });
@@ -360,16 +361,16 @@ describe("google 키의 지금 형식 (G1–G8)", () => {
     ["FAQ 반복", `F${AQ}`],
   ])("G8 큰 입력(%s)에서 느려지지 않는다", (_label, seed) => {
     const text = seed.repeat(Math.ceil((256 * 1024) / seed.length));
-    const startedAt = performance.now();
+    const used = startCpuTimer();
     const result = maskCredentials(text);
-    expect(performance.now() - startedAt).toBeLessThan(3_000);
+    expect(used()).toBeLessThan(3_000);
     expect(result.count).toBe(0);
   });
 
   it("G8 몸통이 아주 길어도 통째로 빠르게 가린다", () => {
     const text = AQ + body(256 * 1024);
-    const startedAt = performance.now();
+    const used = startCpuTimer();
     expect(maskCredentials(text).masked).toBe(MARK);
-    expect(performance.now() - startedAt).toBeLessThan(3_000);
+    expect(used()).toBeLessThan(3_000);
   });
 });

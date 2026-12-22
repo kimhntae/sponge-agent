@@ -7,6 +7,7 @@ import type { CronDryRunPort } from "../../../../src/contracts/cron/dry-run.js";
 import type { ApprovalAnswer, ApprovalRequest } from "../../../../src/contracts/security/approval.js";
 import type { Locale } from "../../../../src/contracts/config/locale.js";
 import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
+import { noRobots } from "../../../helpers/passing-dry-run.js";
 
 const createCronToolRegistry = (deps: Parameters<typeof createCronTools>[0]) =>
   new CompositeToolRegistry(createCronTools(deps));
@@ -32,7 +33,7 @@ function setup(over: { locale?: Locale; timeZone?: string } = {}) {
     blockedTools: [],
     unavailableTools: [],
     readsExternalContent: false,
-    writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [],
+    writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false,
     
   }));
   const registry = createCronToolRegistry({
@@ -41,7 +42,7 @@ function setup(over: { locale?: Locale; timeZone?: string } = {}) {
     getSessionKey: () => "project:daily:cli:main",
     getOrigin: () => ({ channelType: "cli", sessionKey: "project:daily:cli:main" }),
     now: () => FIXED_NOW,
-    dryRun: { inspect: dryRun },
+    dryRun: { checkRobots: noRobots, inspect: dryRun },
     requestApproval,
     ...(over.timeZone !== undefined ? { timeZone: over.timeZone } : {}),
   });

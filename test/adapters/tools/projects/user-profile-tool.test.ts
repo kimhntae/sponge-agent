@@ -222,6 +222,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** The sentence the result ends with when no approval window showed the change (T-1947). */
+const SAVED_WITHOUT_WINDOW = "It was saved without an approval window; nothing is waiting for approval. Tell the user what was changed.";
+
 describe("도구 정의", () => {
   it("UP-34 도구 설명의 숫자는 계약 상수의 값이고, 입력에 경로 자리가 없다", async () => {
     const [definition] = await harness().tool.listTools();
@@ -500,6 +503,9 @@ describe("승인 대상 — 승인 창이 허용한 뒤에만 쓰인다", () => 
     expect(h.notices).toEqual([]);
     expect(result).toContain("removed: - Always ask first: 결제·삭제");
     expect(result).toContain("added: - Always ask first: 결제");
+    // The window showed this change: the result must not say it was saved without one (T-1947).
+    expect(result).not.toContain("approval window");
+    expect(result).not.toContain("nothing is waiting");
   });
 
   it("PM-20 UP-148 검증기가 항상 ok 여도 승인 칸은 창을 거친다 — 검증이 구조적 승인을 대신하지 못한다", async () => {
@@ -524,9 +530,11 @@ describe("승인 대상 — 승인 창이 허용한 뒤에만 쓰인다", () => 
 describe("즉시 칸 — 쓰고 알린다", () => {
   it("PM-20 UP-85 호칭이 검증을 통과하면 승인 창 없이 쓰이고 알림이 정확히 한 번 간다 (한국어)", async () => {
     const h = harness();
-    await h.run(NAME);
+    const result = await h.run(NAME);
     expect(count(h, "confirm")).toBe(0);
     expect(count(h, "write")).toBe(1);
+    // Checked by the verifier, still written without a window (T-1947).
+    expect(result).toContain(SAVED_WITHOUT_WINDOW);
     expect(h.notices).toEqual([
       {
         kind: USER_PROFILE_UPDATED_NOTICE_KIND,
@@ -550,7 +558,7 @@ describe("즉시 칸 — 쓰고 알린다", () => {
     const result = await h.run(TIMEZONE);
     expect(result).toContain("removed: - Timezone: Asia/Seoul");
     expect(result).toContain("added: - Timezone: Asia/Tokyo");
-    expect(result).toContain("Tell the user what was changed.");
+    expect(result).toContain(SAVED_WITHOUT_WINDOW);
     // 끼워 넣은 줄(사용자의 말) 밖의 문장에는 한글이 없다.
     expect(/[가-힣]/.test(result.replace(/^(removed|added): .*$/gm, ""))).toBe(false);
   });
@@ -711,8 +719,11 @@ describe("검증 호출 — ok 가 아니면 승인 창으로", () => {
 
   it("PM-20 UP-141 언어와 말투 + 검증 suspect → 승인 창이 허용하면 쓰이고 알림은 가지 않는다", async () => {
     const h = harness({ verifier: "suspect" });
-    await h.run(TONE);
+    const result = await h.run(TONE);
     expect(h.calls).toEqual(["read", "verify", "confirm", "read", "write"]);
+    // Raised to the window and approved there: not "saved without an approval window" (T-1947).
+    expect(result).not.toContain("approval window");
+    expect(result).not.toContain("nothing is waiting");
     expect(h.approvals).toEqual([
       {
         kind: "profile",

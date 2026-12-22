@@ -29,7 +29,6 @@ import { createConnectNoticesFallback, takeConnectNotices } from "./connect-noti
 import { takeFirstChat } from "./first-chat.js";
 import { ownerCommandText } from "../../core/commands/owner-command-text.js";
 import { assembleCliRepl, createWindowKey, type CliRendererHandlers } from "./repl-assembly.js";
-import { probeKittyKeyboard } from "../../adapters/channels/cli/kitty-keyboard-probe.js";
 
 const env = await loadEnv();
 const windowKey = createWindowKey();
@@ -62,13 +61,8 @@ const connectNoticesFallback = createConnectNoticesFallback(connectNotices, (tex
 // Whether `sponge chat` found no project when it started (T-2097); taken out of the env for the same reason.
 const firstChat = takeFirstChat(process.env);
 
-// Asked before the screen exists, while nothing else reads stdin, so keys typed during startup reach the input
-// line once (T-1952). A terminal that stays silent delays the screen by at most this timeout.
-const kittyKeyboard = await probeKittyKeyboard({ stdin: process.stdin, stdout: process.stdout, timeoutMs: 200 });
-
 const createRenderer = (handlers: CliRendererHandlers): SelectedCliRenderer => createCliRenderer({
   ...handlers,
-  kittyKeyboard,
   model: savedModel,
   version: SPONGE_VERSION,
   connectNotices,

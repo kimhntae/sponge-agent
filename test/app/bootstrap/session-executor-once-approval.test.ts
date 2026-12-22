@@ -22,6 +22,7 @@ import { normalizeStoreSessionKey } from "../../../src/core/routing/session-key.
 import { fakeFleetDeps } from "../../helpers/fake-browser.js";
 import { makeSandboxOptions } from "../../helpers/sandbox-options.js";
 import { noSurfaceApproval, requiredExecutorDeps } from "../../helpers/session-executor-deps.js";
+import { noRobots } from "../../helpers/passing-dry-run.js";
 
 const OWNER = { reach: "owner-only", trust: "live-owner" } as const;
 const SIGNAL = new AbortController().signal;
@@ -53,7 +54,7 @@ function harness(opts: { answer?: ApprovalAnswer; noSurface?: true } = {}) {
     readsExternalContent: false,
     writesPersistentLayers: false,
     robotsDisallowed: [],
-    robotsUnchecked: [],
+    robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false,
   }));
   const jobs: unknown[] = [];
   const bundle = createSessionAwareExecutor({
@@ -102,7 +103,7 @@ function harness(opts: { answer?: ApprovalAnswer; noSurface?: true } = {}) {
         updateJob: () => ({ ok: false, reason: "not-found" }) as const,
         removeJob: () => ({ ok: true }) as const,
       },
-      dryRun: { inspect },
+      dryRun: { checkRobots: noRobots, inspect },
     },
   });
 

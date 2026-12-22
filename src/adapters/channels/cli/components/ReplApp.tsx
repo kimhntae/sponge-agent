@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Box, Static, Text, useApp, useStdout } from "ink";
+import { Box, Static, Text, useApp } from "ink";
+import { useTerminalStdout } from "./use-terminal-stdout.js";
 import type { ReplEventEmitter } from "./repl-events.js";
 import { withSkillCatalog, type SlashCommandHandler } from "../slash-handler.js";
 import { BannerBox, CHARACTER_BANNER_ROWS, CHARACTER_MIN_COLUMNS } from "./BannerBox.js";
@@ -157,7 +158,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
   // Redraws the screen from the top. Content <Static> already printed is erased only by an ANSI clear
   // and is printed again only after a remount, so the two must always run as a pair.
   // The clear and the size both use the stream Ink draws on (the process's stdout outside tests).
-  const { stdout: inkStdout } = useStdout();
+  const inkStdout = useTerminalStdout();
   const resetScreen = useCallback(() => {
     clearScreen(inkStdout);
     bumpStaticKey();

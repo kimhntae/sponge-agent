@@ -170,14 +170,28 @@ describe("T-110 로 더한 항목 (run 20261019_model-copy-labels)", () => {
     }
   });
 
-  it("C-R2 모델 쪽 문장은 지금 영어 표시 문구와 글자가 같다 — 원본은 따로다", () => {
+  it("C-R2 모델 쪽 문장은 브라우저 사유 둘(browser-site T-1946 · browser-logged-in T-2161)만 빼고 영어 표시 문구와 글자가 같다 — 원본은 따로다", () => {
     const en = cronToolText("en");
     expect(MODEL_COPY.results.cronPrecheck.checkFailed).toBe(en.checkFailed);
     expect(MODEL_COPY.results.cronPrecheck.skipped).toBe(en.skipped);
     expect(fillTemplate(MODEL_COPY.results.cronPrecheck.blocked, { tools: "x" })).toBe(en.blocked("x"));
-    expect(MODEL_COPY.results.cronPrecheck.blockReasons).toEqual(CATALOGS.en.cronTool.blockReasons);
+    const { "browser-site": modelSite, "browser-logged-in": modelLoggedIn, ...modelRest } = MODEL_COPY.results.cronPrecheck.blockReasons;
+    const { "browser-site": _screenSite, "browser-logged-in": _screenLoggedIn, ...screenRest } = CATALOGS.en.cronTool.blockReasons;
+    expect(modelRest).toEqual(screenRest);
+    // 모델 행동을 재서 고른 문장이라 글자로 고정한다 (T-1946·T-2161).
+    expect(modelSite).toBe(
+      "a site that stays blocked until the user approves it always (opening it in this conversation does not count), or one the browser never opens",
+    );
+    expect(modelLoggedIn).toBe(
+      "the logged-in window, which a scheduled run never opens, even for a site the user approved always — so this job cannot read a page that needs the user's login",
+    );
     expect(asApi(fillTemplate(MODEL_COPY.results.cronPrecheck.unavailable, { tools: "x" }))).toBe(en.unavailable("x"));
     expect(MODEL_COPY.results.sessionModeCronNotice).toBe(gatewayText("en").sessionModeCronNotice);
+  });
+
+  it("T-1946 browser-site 화면 문구는 모델 문장과 따로 간다 — ko·en 그대로", () => {
+    expect(CATALOGS.ko.cronTool.blockReasons["browser-site"]).toBe("영구 승인되지 않았거나 열 수 없는 사이트");
+    expect(CATALOGS.en.cronTool.blockReasons["browser-site"]).toBe("a site not approved always, or one the browser never opens");
   });
 
   it("C-S1 structure-review 사실 머리말 7개", () => {

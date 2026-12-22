@@ -122,7 +122,7 @@ describe("assembleModels — 켜진 로컬 서버 여부 전달", () => {
     const models = assembleModels({
       logger,
       runtime: { setCompactionManager: () => undefined } as never,
-      defaultProfile: catalog.defaultProfile,
+      resolveDefaultModel: catalog.resolveDefaultModel,
       profilesAccessor: catalog.profilesAccessor,
       prompts: {} as never,
       router: { execute: async () => ({ assistantText: "" }) } as never,
@@ -133,11 +133,11 @@ describe("assembleModels — 켜진 로컬 서버 여부 전달", () => {
     return { ...models, profilesAccessor: catalog.profilesAccessor };
   }
 
-  it("T-155 W04 설정에 ollama 가 켜져 있으면 refreshLocalServers 가 fetcher 를 {only:'local'} 로 부른다", async () => {
+  it("T-155 W04 설정에 ollama 가 켜져 있으면 refreshForPicker 가 fetcher 를 {only:'local'} 로 부른다", async () => {
     const models = await assemble({ ollama: true });
     try {
       expect(fetcher.requests).toHaveLength(1);
-      await models.profilesAccessor.refreshLocalServers();
+      await models.profilesAccessor.refreshForPicker();
       expect(fetcher.requests).toHaveLength(2);
       expect(fetcher.requests[1]).toMatchObject({ only: "local" });
     } finally {
@@ -145,11 +145,11 @@ describe("assembleModels — 켜진 로컬 서버 여부 전달", () => {
     }
   });
 
-  it("T-155 W04 로컬 서버가 하나도 없으면 refreshLocalServers 는 fetcher 를 부르지 않는다", async () => {
+  it("T-155 W04 로컬 서버가 하나도 없으면 refreshForPicker 는 fetcher 를 부르지 않는다", async () => {
     const models = await assemble({ anthropic: "sk-test" });
     try {
       const before = fetcher.requests.length;
-      await models.profilesAccessor.refreshLocalServers();
+      await models.profilesAccessor.refreshForPicker();
       expect(fetcher.requests).toHaveLength(before);
     } finally {
       await models.backgroundRefresh.dispose();

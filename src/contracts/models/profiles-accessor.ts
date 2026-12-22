@@ -33,6 +33,11 @@ export type FetchProfiles = (
 export type ProfilesAccessor = {
   getProfiles(): Promise<{ profiles: ModelProfileEntry[]; defaultModelMismatch: DefaultModelMismatch }>;
   /**
+   * The part of a `getProfiles()` list that a model picker shows: older Claude versions are left out unless one is
+   * the default model or named in the config. For screens only — whether a model exists is asked of the full list.
+   */
+  pickerProfiles(profiles: readonly ModelProfileEntry[]): ModelProfileEntry[];
+  /**
    * Reads only the current in-memory cache, without any network fetch.
    *
    * Meant for the path that runs after every run (auto-compaction threshold check): calling
@@ -48,12 +53,13 @@ export type ProfilesAccessor = {
    */
   getContextWindow(modelRef: string): number | undefined;
   /**
-   * Lists the switched-on local model servers again and merges the result into the cache, leaving the remote
-   * providers' entries and the cache's fetch time alone (so their day-long limit is not pushed back). Does nothing
-   * when no local server is on. Only the `/model` picker path calls it: the message path keeps reading the cache, so
-   * a message never waits on a local server. Never rejects; a failed listing keeps the previous entries.
+   * Brings the cache up to date for a user opening the `/model` picker: every provider is listed again, so a model
+   * released today can be picked today. When the last full listing is only minutes old, just the switched-on local
+   * model servers are listed again, so reopening the picker does not wait on a slow remote provider each time.
+   * Only the picker path calls it: the message path keeps reading the cache, so a message never waits on a listing.
+   * Never rejects; a provider whose listing fails keeps its previous entries.
    */
-  refreshLocalServers(): Promise<void>;
+  refreshForPicker(): Promise<void>;
   /**
    * Re-lists every provider when the cache is close to expiry, so the day-long refetch happens in the background
    * instead of in front of a message. The Gateway's hourly timer calls it. Rejects when the fetch fails; the cache

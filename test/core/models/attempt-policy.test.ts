@@ -106,7 +106,7 @@ describe("shouldFailOverCutOff — 잘린 답의 다음 후보 판정 (T-1266)",
     expect(shouldFailOverCutOff({ ...base, cutOff: "empty", attempt: 2 })).toBe(false);
   });
 
-  it.each(["output-limit", "turn-limit", "refusal"] as const)("U5 %s 는 넘어가지 않는다", (cutOff) => {
+  it.each(["output-limit", "context-full", "turn-limit", "refusal"] as const)("U5 %s 는 넘어가지 않는다", (cutOff) => {
     expect(shouldFailOverCutOff({ cutOff, toolsStarted: 0, attempt: 1, maxAttempts: 3 })).toBe(false);
   });
 

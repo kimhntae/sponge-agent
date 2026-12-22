@@ -17,6 +17,7 @@ import { TtlCache } from "../../../../src/adapters/tools/web/cache.js";
 import { BLOCK_NOTICE, EMPTY_PAGE_NOTICE, detectBlockInErrorMessage } from "../../../../src/adapters/tools/web/block-detect.js";
 import { makeLogger } from "../../../helpers/logger.js";
 import { sanitizeGeminiSchema } from "../../../../src/adapters/providers/gemini/schema-sanitize.js";
+import { startCpuTimer } from "../../../helpers/cpu-time.js";
 
 const SAMPLE_HTML = `<!doctype html>
 <html><head><title>Test</title></head>
@@ -667,9 +668,9 @@ describe("web_fetch — 같은 글자가 길게 이어진 응답 (T-2063)", () =
     ["text/html · 110만 자 · <", htmlResponse(`<html>a${long("<", 1_100_000)}`), "markdown"],
   ])("HML-06 %s", async (_name, response, extractMode) => {
     const config = { tools: { web: { fetch: { readability: false } } } };
-    const start = performance.now();
+    const used = startCpuTimer();
     const result = (await registry(config, fakeTransport(response)).executeTool("web_fetch", { url: "https://example.com/long", extractMode }, signal())) as WebFetchPayload;
-    expect(performance.now() - start).toBeLessThan(5_000);
+    expect(used()).toBeLessThan(5_000);
     expect(result.text).not.toBe("");
   });
 });

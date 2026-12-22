@@ -9,6 +9,7 @@ import type { CronDryRunPort } from "../../../../src/contracts/cron/dry-run.js";
 import type { ApprovalAnswer, ApprovalRequest } from "../../../../src/contracts/security/approval.js";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
+import { noRobots } from "../../../helpers/passing-dry-run.js";
 
 const createCronToolRegistry = (deps: Parameters<typeof createCronTools>[0]) =>
   new CompositeToolRegistry(createCronTools(deps));
@@ -55,7 +56,7 @@ function setup(over: Setup = {}) {
     blockedTools: [{ tool: "bash", reasons: ["policy"] }],
     unavailableTools: [],
     readsExternalContent: false,
-    writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [],
+    writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false,
     
   }));
   const notice = vi.fn();
@@ -67,7 +68,7 @@ function setup(over: Setup = {}) {
     now,
     logger,
     getNotice: () => notice,
-    ...(over.noDryRun ? {} : { dryRun: { inspect: dryRun } }),
+    ...(over.noDryRun ? {} : { dryRun: { checkRobots: noRobots, inspect: dryRun } }),
     ...(over.noApproval ? {} : { requestApproval: request }),
   });
   const create = async (input: Record<string, unknown>) => String(await registry.executeTool("cron_create", input, SIGNAL));

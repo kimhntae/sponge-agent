@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { executeRunAttempt } from "../../../src/app/agent/attempt-controller.js";
 import { SpongeAgentRuntime } from "../../../src/app/agent/runtime.js";
+import { CompactionManager } from "../../../src/app/compaction/compaction-manager.js";
+import type { ContextEntry } from "../../../src/core/compaction/types.js";
 import type { TranscriptEntry } from "../../../src/app/agent/run-store.js";
 import type { RuntimeEvent } from "../../../src/contracts/runtime-events.js";
 import type { AttemptCutOff, AttemptInput, AttemptOutput } from "../../../src/contracts/execution.js";
@@ -330,7 +332,7 @@ describe("runtime — 도구가 안 돈 잘린 답은 다음 모델로 (T-1266)"
     expect(r.failoverNotices).toHaveLength(0);
   });
 
-  it.each(["output-limit", "turn-limit", "refusal"] as const)("C7 %s 는 도구가 없어도 넘어가지 않는다", async (cutOff) => {
+  it.each(["output-limit", "context-full", "turn-limit", "refusal"] as const)("C7 %s 는 도구가 없어도 넘어가지 않는다", async (cutOff) => {
     const r = await runSteps(["model-a", "model-b"], [answer("x", cutOff), answer("ok")], `c7-${cutOff}`);
     expect(r.calledModels).toEqual(["model-a"]);
     expect(r.cutOffNotices).toHaveLength(1);
@@ -453,5 +455,192 @@ describe("runtime — 글 없이 끝난 run 뒤의 다음 요청 (T-2044)", () =
     expect(history.map((m) => m.role)).toEqual(["user", "assistant"]);
     expect(history[1]?.content).toBe(notice);
     expect(history.every((m) => m.content.trim() !== "")).toBe(true);
+  });
+});
+
+// T-2057 — 대화 공간이 차서 끊긴 답은 다음 후보로 다시 쓰지 않고, 압축을 권하는 문구로 알린다.
+describe("runtime — context-full (T-2057)", () => {
+  it("T-2057 C19 후보가 둘이어도 한 번만 돌고, 완료 전 알림 1건과 완료 로그의 cutOff 가 남는다", async () => {
+    const logger = new InMemoryStructuredLogger();
+    const runtime = new SpongeAgentRuntime({ sessionStore: new InMemorySessionStore(), locale: "ko", logger });
+    const events: RuntimeEvent[] = [];
+    runtime.onEvent((event) => events.push(event));
+    let attempts = 0;
+    const { runId } = runtime.run({
+      sessionKey: "project:main:t2057",
+      message: "x",
+      models: ["model-a", "model-b"],
+      async runAttempt() {
+        attempts += 1;
+        return { assistantText: "긴 답의 앞부분", cutOff: "context-full" };
+      },
+    });
+    const finished = (await runtime.wait(runId)) as Record<string, unknown>;
+    expect(attempts).toBe(1);
+    expect(finished["status"]).toBe("complete");
+    const notices = events.filter((e) => e.stream === "notice" && (e.data as Record<string, unknown>)["kind"] === "answer-cut-off");
+    expect(notices).toHaveLength(1);
+    expect((notices[0]!.data as Record<string, unknown>)["severity"]).toBe("warning");
+    expect(events.indexOf(notices[0]!)).toBeLessThan(events.findIndex((e) => e.stream === "run.completed"));
+    expect(logger.snapshot().filter((e) => e.event === "agent.run.completed")).toEqual([expect.objectContaining({ cutOff: "context-full" })]);
+  });
+
+  it("T-2057 C20 문구는 계속하라고만 하고, 다른 잘림 문구와 겹치지 않는다", () => {
+    const { ko, en } = CATALOGS;
+    expect(ko.runtime.answerCutOffContextFull).toBe('대화 공간이 가득 차 답이 잘렸습니다 — 이어서 받으려면 "계속"이라고 보내세요');
+    expect(en.runtime.answerCutOffContextFull).toBe('The answer was cut off because the conversation filled the context window — send "continue" to get the rest');
+    for (const { runtime: r } of [ko, en]) {
+      const all = [r.answerCutOffContextFull, r.answerCutOffOutputLimit, r.answerCutOffTurnLimit, r.answerCutOffRefusal, r.answerCutOffEmpty, r.answerCutOffIncompleteStream];
+      expect(new Set(all).size).toBe(all.length);
+    }
+  });
+});
+
+// T-2171 — 대화 공간이 차서 잘린 답 뒤에는 80% 판정 없이 바로 압축한다.
+describe("runtime — context-full 뒤 자동 압축 (T-2171)", () => {
+  function setup(
+    cutOff: AttemptCutOff,
+    options: { compact?: () => Promise<unknown>; occupied?: number; window?: number } = {},
+  ) {
+    const compact = vi.fn(
+      options.compact ??
+        (async () => ({
+          ok: true,
+          compacted: true,
+          entries: [{ role: "assistant", content: "요약본" }],
+          tokensBefore: 100,
+          tokensAfter: 10,
+          entriesRemoved: 1,
+          compactionCount: 1,
+          summary: "요약본",
+        })),
+    );
+    const manager = {
+      compact,
+      runWithCompaction: async <T>(
+        _session: unknown,
+        _getMessages: () => ContextEntry[],
+        run: (messages: ContextEntry[]) => Promise<T>,
+      ): Promise<T> => run([]),
+    } as unknown as CompactionManager;
+    const logger = new InMemoryStructuredLogger();
+    const window = options.window;
+    const occupied = options.occupied;
+    const runtime = new SpongeAgentRuntime({
+      sessionStore: new InMemorySessionStore(),
+      locale: "ko",
+      logger,
+      compactionManager: manager,
+      ...(window !== undefined ? { resolveContextWindow: () => window } : {}),
+      attemptExecutor: async () => ({
+        assistantText: "긴 답의 앞부분",
+        cutOff,
+        ...(occupied !== undefined
+          ? { usage: { inputTokens: 1, outputTokens: 1, model: "m1", contextOccupiedTokens: occupied } }
+          : {}),
+      }),
+    });
+    const events: RuntimeEvent[] = [];
+    runtime.onEvent((event) => events.push(event));
+    const run = async () => {
+      const { runId } = runtime.run({ sessionKey: "project:main:t2171", message: "x", models: ["m1"] });
+      return (await runtime.wait(runId)) as Record<string, unknown>;
+    };
+    const kinds = () =>
+      events.flatMap((e) =>
+        e.stream === "notice"
+          ? [String((e.data as Record<string, unknown>)["kind"])]
+          : e.stream === "compaction" || e.stream === "run.completed"
+            ? [e.stream]
+            : [],
+      );
+    return { compact, events, logger, run, kinds };
+  }
+
+  it("A1 사용량도 창 크기도 없어도 압축하고, 잘림 알림 → 압축 → 완료 순서다", async () => {
+    const t = setup("context-full");
+    expect((await t.run())["status"]).toBe("complete");
+    expect(t.compact).toHaveBeenCalledOnce();
+    expect(t.kinds()).toEqual(["answer-cut-off", "compaction", "run.completed"]);
+    expect(t.events.find((e) => e.stream === "compaction")?.data).toEqual({ trigger: "auto", summary: "요약본" });
+  });
+
+  it("A1b 점유가 10% 여도 압축한다", async () => {
+    const t = setup("context-full", { occupied: 20_000, window: 200_000 });
+    await t.run();
+    expect(t.compact).toHaveBeenCalledOnce();
+  });
+
+  it.each(["output-limit", "turn-limit", "refusal", "empty", "incomplete-stream"] as const)(
+    "A2 %s 는 80%% 아래에서 압축하지 않는다",
+    async (cutOff) => {
+      for (const options of [{}, { occupied: 100_000, window: 200_000 }]) {
+        const t = setup(cutOff, options);
+        await t.run();
+        expect(t.compact).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it('A3 압축 뒤 "계속" 의 실행은 요약과 잘린 답을 이 순서로 받는다', async () => {
+    const summarise = vi.fn(async (): Promise<ContextEntry[]> => [
+      { role: "user", content: "씨앗" },
+      { role: "assistant", content: "요약" },
+    ]);
+    const inputs: AttemptInput[] = [];
+    const runtime = new SpongeAgentRuntime({
+      sessionStore: new InMemorySessionStore(),
+      locale: "ko",
+      logger: new InMemoryStructuredLogger(),
+      compactionManager: new CompactionManager({ strategy: { summarise } }),
+      attemptExecutor: async (input) => {
+        inputs.push(input);
+        return inputs.length === 1 ? { assistantText: "긴 답의 앞부분", cutOff: "context-full" } : { assistantText: "뒷부분" };
+      },
+    });
+    for (const message of ["x", "계속"]) {
+      const { runId } = runtime.run({ sessionKey: "project:main:t2171-a3", message, models: ["m1"] });
+      await runtime.wait(runId);
+    }
+    expect(summarise).toHaveBeenCalledOnce();
+    const history = (inputs[1]?.history ?? []).map((m) => JSON.stringify(m));
+    const summaryAt = history.findIndex((line) => line.includes("요약"));
+    const cutAt = history.findIndex((line) => line.includes("긴 답의 앞부분"));
+    expect(summaryAt).toBeGreaterThanOrEqual(0);
+    expect(cutAt).toBeGreaterThanOrEqual(summaryAt);
+    expect(inputs[1]?.turn).toContain("계속");
+  });
+
+  it.each([
+    ["A4 요약 실패(ok:false)", "timeout", async () => ({ ok: false, error: "summary failed: timeout", summaryFailure: "timeout" })],
+    [
+      "A5 압축이 throw",
+      "summarisation exploded",
+      async () => {
+        throw new Error("summarisation exploded");
+      },
+    ],
+  ])("%s 여도 run 은 완료되고 실패가 알림과 로그에 남는다", async (_name, reason, compact) => {
+    const t = setup("context-full", { compact });
+    expect((await t.run())["status"]).toBe("complete");
+    expect(t.kinds()).toEqual(["answer-cut-off", "compaction.failed", "run.completed"]);
+    const failed = t.events.find((e) => e.stream === "notice" && (e.data as Record<string, unknown>)["kind"] === "compaction.failed");
+    expect(failed?.data).toEqual({
+      kind: "compaction.failed",
+      message: `요약 호출이 실패했습니다(${reason}) — 기존 대화를 그대로 두었습니다`,
+      severity: "warning",
+    });
+    expect(t.logger.snapshot().filter((e) => e.event === "runtime.autoCompact.failed")).toHaveLength(1);
+  });
+
+  it("A6 로그에 cutOff 가 남고 모르는 숫자는 적지 않는다", async () => {
+    const t = setup("context-full");
+    await t.run();
+    const logs = t.logger.snapshot().filter((e) => e.event === "runtime.autoCompact");
+    expect(logs).toHaveLength(1);
+    const log = logs[0] as unknown as Record<string, unknown>;
+    expect(log["cutOff"]).toBe("context-full");
+    expect(log["occupiedTokens"]).toBeUndefined();
+    expect(log["windowTokens"]).toBeUndefined();
   });
 });

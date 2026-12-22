@@ -13,6 +13,7 @@
   "authServerRefused": "The {{provider}} server asked for authentication and refused the request — check the authentication settings of the server",
   "authUnknownRefused": "The model provider refused to authenticate the request — check the provider settings of the model you use",
   "answerCutOffOutputLimit": "The answer was cut off at the output length limit — send \"continue\" to get the rest",
+  "answerCutOffContextFull": "The answer was cut off because the conversation filled the context window — send \"continue\" to get the rest",
   "answerCutOffTurnLimit": "Stopped before finishing: the tool call limit was reached — send \"continue\" to go on",
   "answerCutOffRefusal": "The model declined to answer this request on safety grounds — rephrase it and try again",
   "answerCutOffEmpty": "The model finished without writing an answer — ask again, or send \"continue\"",

@@ -4,13 +4,18 @@ import {
   BANNER_CHARACTER,
   LARGE_SCREENS,
   SMALL_SCREENS,
+  CHARACTER_MIN_COLUMNS,
+  ansiName,
+  ansiRows,
+  ansiRowsBeside,
   canShowCharacter,
+  fitsBesideCharacter,
   largeCharacter,
   pixelRows,
   smallCharacter,
 } from "../../../../src/adapters/channels/cli/character-art.js";
 import { BANNER_FRAMES, WELCOME_FRAMES, bannerFaceOf } from "../../../../src/adapters/channels/cli/character-motion.js";
-import { CHARACTER_COLOR as C } from "../../../../src/adapters/channels/cli/theme.js";
+import { CHARACTER_COLOR as C, COLOR } from "../../../../src/adapters/channels/cli/theme.js";
 
 describe("pixelRows", () => {
   it("위아래 도트 둘을 한 칸으로 — 위는 글자색, 아래는 배경색", () => {
@@ -145,5 +150,93 @@ describe("T-2097 시작 화면의 표정과 움직임", () => {
   it("흐린 느낌표의 색이 팔레트에 있다", () => {
     const rows = pixelRows(smallCharacter(SMALL_SCREENS.alertDim));
     expect(rows.flat().some((run) => run.color === C.r || run.backgroundColor === C.r)).toBe(true);
+  });
+});
+
+describe("ansiRows — 평문 출력용 (T-2098)", () => {
+  /** SGR 을 해석해 칸마다 (글자, 글자색, 배경색)을 되살린다. */
+  function cellsOf(line: string): { char: string; fg?: string; bg?: string }[] {
+    const cells: { char: string; fg?: string; bg?: string }[] = [];
+    let fg: string | undefined;
+    let bg: string | undefined;
+    for (const part of line.split(/(\u001b\[[0-9;]*m)/u)) {
+      const sgr = /^\u001b\[([0-9;]*)m$/u.exec(part);
+      if (sgr === null) {
+        for (const char of part) cells.push({ char, ...(fg ? { fg } : {}), ...(bg ? { bg } : {}) });
+        continue;
+      }
+      if (sgr[1] === "0") {
+        fg = undefined;
+        bg = undefined;
+        continue;
+      }
+      for (const m of (sgr[1] ?? "").matchAll(/(38|48);(2;\d+;\d+;\d+|5;\d+)/gu)) {
+        if (m[1] === "38") fg = m[2];
+        else bg = m[2];
+      }
+    }
+    expect(fg).toBeUndefined();
+    expect(bg).toBeUndefined();
+    return cells;
+  }
+
+  const rgb = (hex: string): string => `2;${[1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(";")}`;
+
+  it.each(Object.entries(SMALL_SCREENS))("%s — 24비트는 pixelRows 와 같은 칸·색이고 색이 새지 않는다", (_name, screen) => {
+    const grid = smallCharacter(screen);
+    const expected = pixelRows(grid).map((runs) =>
+      runs.flatMap((run) =>
+        [...run.text].map((char) => ({
+          char,
+          ...(run.color ? { fg: rgb(run.color) } : {}),
+          ...(run.backgroundColor ? { bg: rgb(run.backgroundColor) } : {}),
+        })),
+      ),
+    );
+    expect(ansiRows(grid, 24).map(cellsOf)).toEqual(expected);
+  });
+
+  it("256색은 번호만 쓰고 화면색과 몸통색이 다르다", () => {
+    const grid = smallCharacter(SMALL_SCREENS.off);
+    const text = ansiRows(grid, 8).join("\n");
+    expect(text).not.toContain(";2;");
+    const numbers = [...text.matchAll(/[34]8;5;(\d+)/gu)].map((m) => Number(m[1]));
+    expect(numbers.length).toBeGreaterThan(0);
+    expect(numbers.every((n) => n >= 0 && n <= 255)).toBe(true);
+    const only = (letter: string): string => ansiRows([letter, letter], 8).join("");
+    expect(only("K")).not.toBe(only("Y"));
+    expect(ansiRows(grid, 8).map((l) => cellsOf(l).map((c) => c.char).join(""))).toEqual(
+      ansiRows(grid, 24).map((l) => cellsOf(l).map((c) => c.char).join("")),
+    );
+  });
+
+  it("흐린 칸 색과 최소 폭", () => {
+    expect(SMALL_SCREENS.off.join("")).toContain("m");
+    expect(C.m).toBe("#3B7A5E");
+    expect(CHARACTER_MIN_COLUMNS).toBe(72);
+  });
+});
+
+describe("그림 옆의 글 (T-2170)", () => {
+  const grid = smallCharacter(SMALL_SCREENS.idle);
+
+  it("W1 왼쪽 한 칸·그림 10칸·두 칸 뒤에 글이 정확히 들어가면 옆, 한 칸 모자라면 아니다", () => {
+    expect(fitsBesideCharacter(grid, "abcde", 18)).toBe(true);
+    expect(fitsBesideCharacter(grid, "abcde", 17)).toBe(false);
+  });
+
+  it("W2 한글은 두 칸으로 센다", () => {
+    expect(fitsBesideCharacter(grid, "실행중", 19)).toBe(true);
+    expect(fitsBesideCharacter(grid, "실행중", 18)).toBe(false);
+  });
+
+  it("줄 수만큼만 옆에 두고, 글이 없는 줄은 그림만이다", () => {
+    const rows = ansiRows(grid, 24);
+    expect(ansiRowsBeside(grid, 24, ["a", "b", "c"])).toEqual([` ${rows[0]}  a`, ` ${rows[1]}  b`, ` ${rows[2]}  c`, ` ${rows[3]}`]);
+  });
+
+  it("이름은 시작 화면처럼 굵은 노랑이고 뒤에서 색이 되돌아온다", () => {
+    expect(ansiName("x")).toBe("\u001b[1;33mx\u001b[0m");
+    expect(COLOR.brand).toBe("yellow");
   });
 });

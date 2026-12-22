@@ -16,6 +16,11 @@ import type { StatusNotice } from "../../../contracts/gateway/status-notices.js"
 export function buildHealthHandlers(options: {
   sessionStore: SessionStore;
   modelProfiles?: ModelProfileEntry[];
+  /**
+   * The model a conversation runs on when none is picked, for `status` (`defaultModel`). When not injected, the one
+   * marked in `modelProfiles` — the start-up list, which does not know a model only the provider lists (T-2167).
+   */
+  getDefaultModel?: () => Promise<string | undefined>;
   logger?: StructuredLogger;
   /**
    * Gateway residency reason collector, passed the same function as the idle check.
@@ -61,6 +66,7 @@ export function buildHealthHandlers(options: {
   const {
     sessionStore,
     modelProfiles,
+    getDefaultModel,
     logger,
     getKeepAliveReasons,
     getSystemJobs,
@@ -95,8 +101,10 @@ export function buildHealthHandlers(options: {
 
     "status": async () => {
       const { sessionCount } = sessionStore.getDiagnostics();
-      const defaultProfile = (modelProfiles ?? []).find((p) => p.isDefault);
       logger?.info("gateway.status");
+      const defaultModel = getDefaultModel
+        ? await getDefaultModel()
+        : (modelProfiles ?? []).find((p) => p.isDefault)?.model;
       // Awaited before the values below are read, so `keepAlive` and `activity` are as of the answer.
       const newerFormatFiles = (await getNewerFormatFiles?.()) ?? [];
       const storeWriteErrors = getStoreWriteErrors?.();
@@ -108,7 +116,7 @@ export function buildHealthHandlers(options: {
         ok: true as const,
         uptime: Math.floor((Date.now() - startTime) / 1000),
         activeSessions: sessionCount,
-        defaultModel: defaultProfile?.model,
+        defaultModel,
         // Read by the `sponge gateway status` and `sponge chat` exit messages (`parseGatewayStatus`).
         ...(keepAlive !== undefined ? { pid: process.pid, keepAlive } : {}),
         // Read by `sponge gateway status` (one line per job). Never put into a prompt.

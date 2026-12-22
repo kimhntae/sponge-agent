@@ -1,5 +1,6 @@
 import React from "react";
-import { Box, Text, useStdout } from "ink";
+import { Box, Text } from "ink";
+import { useTerminalStdout } from "../use-terminal-stdout.js";
 import stringWidth from "string-width";
 import { stepProgress, type WizardState, type WizardStep } from "../../../../../core/setup/wizard-machine.js";
 import { COLOR } from "../../theme.js";
@@ -16,7 +17,7 @@ type Props = {
 export function WizardStepHeader({ step, text, tagline, selectedProviders }: Props) {
   // Steps without a title (language, welcome, applying, done) draw no progress either.
   const titles: Partial<Record<WizardStep, string>> = text;
-  const { stdout } = useStdout();
+  const stdout = useTerminalStdout();
   const cols = Math.max(40, stdout?.columns ?? 80);
   const progress = stepProgress(step, selectedProviders === undefined ? undefined : { selectedProviders });
 

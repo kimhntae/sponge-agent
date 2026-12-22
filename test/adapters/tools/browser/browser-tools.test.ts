@@ -519,6 +519,128 @@ describe("BrowserToolRegistry", () => {
     expect(await registry.executeTool("browser_responses", { response: 9 })).toBe(COPY.responseNotFound.replace("{{n}}", "9").replace("{{tool:browser_responses}}", "{{tool:browser_responses}}"));
   });
 
+  describe("T-1950 응답 목록은 지금 페이지가 받은 것만", () => {
+    /** A window on `https://a.com/`, with the events of its documents: `LA` is the document shown, `LB` the next one. */
+    async function opened(page?: PageSpec) {
+      const ctx = setup(page ? { page } : {});
+      await ctx.registry.executeTool("browser_open", { url: "https://a.com/" });
+      const sessionId = ctx.cdp().sent.find((c) => c.method === "Fetch.enable")!.sessionId!;
+      const emit = (method: string, params: Record<string, unknown>) => ctx.cdp().emit({ method, params, sessionId });
+      const received = (id: string, loaderId?: string) =>
+        emit("Network.responseReceived", {
+          requestId: id,
+          type: "Fetch",
+          ...(loaderId === undefined ? {} : { loaderId }),
+          response: { url: `https://api.example/${id}`, status: 200, mimeType: "application/json" },
+        });
+      const moved = (loaderId?: string, frame: Record<string, unknown> = {}) =>
+        emit("Page.frameNavigated", { frame: { id: "F", url: "https://a.com/next", ...(loaderId === undefined ? {} : { loaderId }), ...frame } });
+      /** The listed responses as `n:requestId`. */
+      const listed = async () => {
+        const out = String(await ctx.registry.executeTool("browser_responses", {}));
+        if (out === COPY.responsesNone) return [];
+        return out.split("\n").slice(1).map((line) => `${line.split(".")[0]!}:${line.split("/").at(-1)!}`);
+      };
+      const bodiesAsked: unknown[] = [];
+      ctx.cdp().handlers.set("Network.getResponseBody", async (params) => {
+        bodiesAsked.push(params["requestId"]);
+        return { body: `body of ${String(params["requestId"])}`, base64Encoded: false };
+      });
+      const take = async (n: number) => String(await ctx.registry.executeTool("browser_responses", { response: n }));
+      return { ...ctx, emit, sessionId, received, moved, listed, take, bodiesAsked };
+    }
+
+    it("C1·C2 새 문서로 옮기면 비우고, 그 뒤에 온 응답만 보인다", async () => {
+      const { received, moved, listed, registry } = await opened();
+      received("a1", "LA");
+      received("a2", "LA");
+      expect(await listed()).toEqual(["1:a1", "2:a2"]);
+      moved("LB");
+      expect(await registry.executeTool("browser_responses", {})).toBe(COPY.responsesNone);
+      received("b1", "LB");
+      expect((await listed()).map((r) => r.split(":")[1])).toEqual(["b1"]);
+    });
+
+    it("C3 이동 알림보다 먼저 온 새 문서의 응답은 번호 그대로 남는다", async () => {
+      const { received, moved, listed, take, bodiesAsked } = await opened();
+      received("a1", "LA");
+      received("b1", "LB");
+      moved("LB");
+      expect(await listed()).toEqual(["2:b1"]);
+      expect(await take(2)).toContain("body of b1");
+      expect(bodiesAsked).toEqual(["b1"]);
+    });
+
+    it("C4·C5 번호를 이어 세고, 앞 페이지의 번호는 없는 번호로 답한다", async () => {
+      const { received, moved, listed, take, bodiesAsked } = await opened();
+      received("a1", "LA");
+      received("a2", "LA");
+      moved("LB");
+      received("b1", "LB");
+      expect(await listed()).toEqual(["3:b1"]);
+      for (const n of [1, 2]) expect(await take(n)).toBe(COPY.responseNotFound.replace("{{n}}", String(n)));
+      expect(bodiesAsked).toEqual([]);
+      expect(await take(3)).toContain("body of b1");
+    });
+
+    it("C6a·C6b 안쪽 프레임의 이동과 같은 문서 안의 이동에서는 비우지 않는다", async () => {
+      const { received, moved, emit, listed } = await opened();
+      received("a1", "LA");
+      moved("LS", { id: "SUB", parentId: "F" });
+      expect(await listed()).toEqual(["1:a1"]);
+      emit("Page.navigatedWithinDocument", { frameId: "F", url: "https://a.com/app#x" });
+      expect(await listed()).toEqual(["1:a1"]);
+    });
+
+    it("C6c 막힌 이동에서는 비우지 않는다", async () => {
+      const { registry, cdp, received, emit, listed, sessionId } = await opened({
+        title: "A",
+        url: "https://a.com/",
+        text: "x",
+        elements: [{ n: 1, kind: "link", label: "B", href: "https://b.com/" }],
+      });
+      received("a1", "LA");
+      cdp().handlers.set("Input.dispatchMouseEvent", async (params) => {
+        if (params["type"] === "mouseReleased") {
+          emit("Fetch.requestPaused", {
+            requestId: "RB",
+            resourceType: "Document",
+            frameId: sessionId.replace("session-", ""),
+            request: { url: "https://b.com/", method: "GET" },
+          });
+          await flush();
+        }
+        return {};
+      });
+      await registry.executeTool("browser_click", { element: 1 });
+      expect(cdp().sent.filter((c) => c.method === "Fetch.fulfillRequest").map((c) => c.params?.["responseCode"])).toEqual([204]);
+      expect(await listed()).toEqual(["1:a1"]);
+    });
+
+    it("C7 새로고침도 새 문서라 비운다", async () => {
+      const { received, moved, listed } = await opened();
+      received("a1", "LA");
+      moved("LA2", { url: "https://a.com/" });
+      expect(await listed()).toEqual([]);
+    });
+
+    it("C8 이동 알림에 loaderId 가 없으면 전부 비우고, 요소 번호도 낡는다", async () => {
+      const { registry, received, moved, listed } = await opened();
+      received("a1", "LA");
+      received("a2");
+      moved();
+      expect(await listed()).toEqual([]);
+      expect(await registry.executeTool("browser_click", { element: 1 })).toBe(COPY.staleElements);
+    });
+
+    it("C9 loaderId 없이 온 응답은 이동 때 비운다", async () => {
+      const { received, moved, listed } = await opened();
+      received("a1");
+      moved("LB");
+      expect(await listed()).toEqual([]);
+    });
+  });
+
   it("E7 닫은 뒤 다시 열면 새 창(새 컨텍스트)", async () => {
     const { registry, cdp } = setup();
     await registry.executeTool("browser_open", { url: "https://a.com/" });

@@ -21,6 +21,7 @@
  * | 2a | Past-time recheck of a one-shot (`recheckOneShotTime`) | right before saving, window or not | a time that went by while the window was open refuses the registration with the same text as a past time at parse |
  * | — | Registration (`registrar.addJob`) | — | the job exists from here on |
  * | 3 | Pre-check warning (`dryRunNotice`) | **after** registering | warns only, never blocks: blocked tools, unavailable tools, and "outside text could persist" |
+ * | 3a | "Always allow this site?" windows, inside check 3 (`registration-checks.ts` header, spec PM-30) | after registering | a yes records a lasting browser approval; no answer undoes the registration |
  *
  * Check 3 comes last so a slow or failed pre-check cannot lose a registration. It sees the instruction as
  * registered; an instruction hidden in text the job reads while it runs is outside what any of these guarantee
@@ -64,10 +65,10 @@ export const CRON_CREATE_TOOL = defineTool("cron_create", MODEL_COPY.tools.cron_
 });
 
 export function createCronCreateTool(deps: CronToolDeps): Tool {
-  return implementTool(CRON_CREATE_TOOL, { execute: (input) => run(deps, input) });
+  return implementTool(CRON_CREATE_TOOL, { execute: (input, signal) => run(deps, input, signal) });
 }
 
-async function run(deps: CronToolDeps, parsed: ToolInput<typeof CRON_CREATE_TOOL>): Promise<unknown> {
+async function run(deps: CronToolDeps, parsed: ToolInput<typeof CRON_CREATE_TOOL>, signal: AbortSignal): Promise<unknown> {
 
   const message = scanInstruction(deps, parsed.prompt);
   if (message === undefined) throw toolFailure(INJECTION_REFUSED);
@@ -145,7 +146,7 @@ async function run(deps: CronToolDeps, parsed: ToolInput<typeof CRON_CREATE_TOOL
   const base = `✅ Scheduled (id: ${id}) — next run: ${nextStr}${result.schedule.kind === "cron" ? " (recurring)" : ""}`;
   const warning = skipDryRun
     ? skippedNotice(deps)
-    : await dryRunNotice(deps, message, sessionKey);
+    : await dryRunNotice(deps, message, sessionKey, { toolName: "cron_create", signal });
   // Same fact, two strings, because the receivers differ: the tool result is what the model acts on
   // (English for every user); the notice is the warning the user sees directly (the display language).
   // With only one path, the other side misses it.

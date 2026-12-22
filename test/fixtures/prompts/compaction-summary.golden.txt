@@ -1,7 +1,7 @@
 Summarize the conversation so far in compact form. The summary is used as the context for continuing the conversation.
 Cover these points concisely:
 1. What we did so far
-2. What we are doing now
+2. What we are doing now; if nothing is open, the last topic we covered
 3. The files and locations the conversation names
 4. What comes next
 Keep key decisions and code locations; leave out greetings and small talk.

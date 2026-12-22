@@ -106,8 +106,10 @@ export async function* makeSlowStream(
 export type ReasoningStreamBlock =
   | { type: "thinking"; chunks: string[]; signature?: string }
   | { type: "redacted_thinking"; data: string }
-  | { type: "text"; text: string }
-  | { type: "tool_use"; id: string; name: string; input: unknown };
+  /** `chunks` splits the text into several deltas; `text` is then their concatenation. */
+  | { type: "text"; text: string; chunks?: string[] }
+  /** `rawJson` replaces the argument text, for arguments that are not valid JSON. */
+  | { type: "tool_use"; id: string; name: string; input: unknown; rawJson?: string };
 
 /**
  * Creates a stream of mixed blocks: thinking (thinking_delta chunks, then an optional signature_delta —
@@ -153,11 +155,13 @@ export async function* makeReasoningStream(
         index,
         content_block: { type: "text", text: "" },
       } as RawEvent;
-      yield {
-        type: "content_block_delta",
-        index,
-        delta: { type: "text_delta", text: block.text },
-      } as RawEvent;
+      for (const chunk of block.chunks ?? [block.text]) {
+        yield {
+          type: "content_block_delta",
+          index,
+          delta: { type: "text_delta", text: chunk },
+        } as RawEvent;
+      }
     } else {
       hasTool = true;
       yield {
@@ -168,7 +172,7 @@ export async function* makeReasoningStream(
       yield {
         type: "content_block_delta",
         index,
-        delta: { type: "input_json_delta", partial_json: JSON.stringify(block.input) },
+        delta: { type: "input_json_delta", partial_json: block.rawJson ?? JSON.stringify(block.input) },
       } as RawEvent;
     }
     yield { type: "content_block_stop", index } as RawEvent;

@@ -200,7 +200,7 @@ delete it as above and restart the Gateway.
 
 ```
 ❯ /clear                # start a new session — no longer reads the contaminated history (the record is kept as a file)
-❯ /compact              # summary compression — keeps the same session (also runs automatically at 80%)
+❯ /compact              # summary compression — keeps the same session (also automatic at 80% or on a cut-off answer)
 ❯ /project use <other>  # switch to another project (history is independent)
 ```
 

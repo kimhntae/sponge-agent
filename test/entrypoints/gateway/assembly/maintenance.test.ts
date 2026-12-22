@@ -122,7 +122,7 @@ function assemble(overrides: Record<string, unknown> & { ownerChat?: OwnerChat; 
     systemJobQueue: systemJobs.systemJobQueue,
     systemJobHandles: systemJobs.systemJobHandles,
     retentionDeps: systemJobs.retentionDeps,
-    defaultProfile: { provider: "anthropic", model: "claude-test" } as never,
+    resolveDefaultModel: async () => ({ provider: "anthropic", model: "claude-test" }),
     outputLanguage: { forOwner: vi.fn(() => "OWNER_LANG_MARK") },
     recordOutOfBand: { record: vi.fn(), recordInbox: vi.fn() },
     ...rest,
@@ -218,7 +218,7 @@ describe("assembleMaintenance — 구조 점검 배선", () => {
 
   it("Q6 모델이 없는 Gateway 에서는 점검을 건너뛰고 그 사실을 남긴다 — 큐는 그래도 돈다", () => {
     seed();
-    const { systemJobs } = assemble({ defaultProfile: undefined });
+    const { systemJobs } = assemble({ resolveDefaultModel: undefined });
     expect(systemJobs.systemJobHandles.distill).toBeUndefined();
     expect(events("project.structure_review.unavailable")).toEqual([
       expect.objectContaining({ reason: "no_provider" }),
@@ -281,7 +281,7 @@ describe("assembleMaintenance — 일일 요약 배선 (T-173)", () => {
   });
 
   it("기본 프로필이 없으면 일일 요약 작업은 등록되지 않는다", () => {
-    const { systemJobs } = assemble({ defaultProfile: undefined });
+    const { systemJobs } = assemble({ resolveDefaultModel: undefined });
     expect(systemJobs.systemJobHandles.dailySummary).toBeUndefined();
   });
 });
@@ -306,7 +306,7 @@ describe("assembleMaintenance — 연속 실패 알림 배선 (T-179 D3·D4)", (
 
   it("C14 실패 알림 listener 는 큐가 시작되기 전에 연결된다", () => {
     const spies = captureFailureAlert();
-    assemble({ defaultProfile: undefined });
+    assemble({ resolveDefaultModel: undefined });
     expect(spies.bind).toHaveBeenCalledTimes(1);
     expect(spies.start).toHaveBeenCalledTimes(1);
     expect(spies.bind.mock.invocationCallOrder[0]!).toBeLessThan(spies.start.mock.invocationCallOrder[0]!);
@@ -314,7 +314,7 @@ describe("assembleMaintenance — 연속 실패 알림 배선 (T-179 D3·D4)", (
 
   it("C12 / T-235 N8 프로젝트 작업의 알림은 소유자 Telegram 과 그 프로젝트의 CLI main 으로 같은 한 줄씩 간다 — notice 종류의 owner 주소 (T-1227)", async () => {
     const spies = captureFailureAlert();
-    const h = assemble({ defaultProfile: undefined, cliWindows: 1 });
+    const h = assemble({ resolveDefaultModel: undefined, cliWindows: 1 });
     spies.listener()({ job: "distill", projectId: "work", failures: 3, reason: "timeout" });
     await vi.waitFor(() => expect(h.deliverNotice).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(h.ownerChat).toHaveBeenCalledTimes(1));
@@ -334,7 +334,7 @@ describe("assembleMaintenance — 연속 실패 알림 배선 (T-179 D3·D4)", (
       throw new Error("not ready");
     };
     const h = assemble({
-      defaultProfile: undefined,
+      resolveDefaultModel: undefined,
       cliWindows: 1,
       ownerChat: async () => "project:work:tg:6100",
       ...(broken === "pushToProject" ? { pushToProject: fail } : { ownerChat: async () => fail() }),
@@ -352,7 +352,7 @@ describe("assembleMaintenance — 연속 실패 알림 배선 (T-179 D3·D4)", (
 
   it("C13 / T-235 N8 전역 작업의 알림은 Telegram 과 기본 프로젝트(daily)의 CLI main 으로 간다 — notice 종류의 owner 주소 (T-1227)", async () => {
     const spies = captureFailureAlert();
-    const h = assemble({ defaultProfile: undefined, cliWindows: 1 });
+    const h = assemble({ resolveDefaultModel: undefined, cliWindows: 1 });
     spies.listener()({ job: "state-retention", failures: 3, reason: "EACCES" });
     await vi.waitFor(() => expect(h.deliverNotice).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(h.ownerChat).toHaveBeenCalledTimes(1));
@@ -369,7 +369,7 @@ describe("assembleMaintenance — 연속 실패 알림 배선 (T-179 D3·D4)", (
     async function alertWith(overrides: { ownerChat?: OwnerChat; cliWindows?: number }) {
       expect(projectStore.createProject({ name: "work", tone: "concise and natural." }).ok).toBe(true);
       const spies = captureFailureAlert();
-      const h = assemble({ defaultProfile: undefined, ...overrides });
+      const h = assemble({ resolveDefaultModel: undefined, ...overrides });
       spies.listener()({ job: "distill", projectId: "work", failures: 3, reason: "timeout" });
       await vi.waitFor(() => expect(h.outcomes).toHaveLength(1));
       // The records come after the delivery settles.
@@ -437,5 +437,46 @@ describe("assembleMaintenance — 연속 실패 알림 배선 (T-179 D3·D4)", (
     expect(byProject.get("alpha")).toBe("🧹 alpha 구조 정리 제안 1건 — /structure 로 확인하세요");
     expect(byProject.get("work")).toContain('"distill"');
     expect(byProject.get("daily")).toContain("전역 시스템 작업");
+  });
+});
+
+describe("assembleMaintenance — 업체 둘에서도 대화의 기본 모델로 돈다 (T-2167)", () => {
+  const GOOGLE = { provider: "google", model: "gemini-3.8-flash" };
+  const JOBS = ["distill", "daily-summary", "structure-review"];
+  function home(): void {
+    seed();
+    const writer = new PersonalLayerWriter(projectStore);
+    const yesterday = new Date(Date.now() - 24 * 3600_000);
+    for (let i = 0; i < 40; i += 1) writer.appendDailyLog("alpha", yesterday, `- 10:${String(i).padStart(2, "0")} [cli] chat: "${"가".repeat(40)}" → 네`);
+  }
+  type Call = { sessionKey: string; provider: string; model: string };
+  const executor = () => vi.fn(async (_input: Call) => ({ assistantText: PLAN }));
+
+  it.each([
+    ["M1 설정이 없으면 기본 모델 그대로", {}, "gemini-3.8-flash"],
+    ["M2 maintenanceModel 은 모델 이름만 바꾸고 업체는 그대로", { projects: { maintenanceModel: "m-x" } }, "m-x"],
+  ])("%s — 증류·일일 요약·구조 점검 모두", async (_name, spongeConfig, model) => {
+    home();
+    const execute = executor();
+    const { systemJobs } = assemble({ execute, spongeConfig, resolveDefaultModel: async () => GOOGLE });
+    await systemJobs.systemJobQueue.request(systemJobs.systemJobHandles.distill!, "alpha");
+    const seen = () => execute.mock.calls.map(([c]) => c);
+    await vi.waitFor(() =>
+      expect(seen().map((c) => c.sessionKey)).toEqual(expect.arrayContaining(JOBS.map((job) => `project:alpha:${job}`))),
+    );
+    for (const call of seen()) expect(call).toMatchObject({ provider: "google", model });
+  });
+
+  it("M3 기본 모델을 풀지 못하면 모델을 부르지 않고 실패한 회차로 남는다", async () => {
+    home();
+    const before = projectStore.readProjectFile("alpha", "memory.md");
+    const execute = executor();
+    assemble({ execute, resolveDefaultModel: async () => undefined });
+    await vi.waitFor(() =>
+      expect(new Set(events("system_jobs.run.failed").map((e) => e["job"]))).toEqual(new Set(JOBS)),
+    );
+    expect(events("system_jobs.run.failed").every((e) => e["reason"] === "no default model")).toBe(true);
+    expect(execute).not.toHaveBeenCalled();
+    expect(projectStore.readProjectFile("alpha", "memory.md")).toBe(before);
   });
 });

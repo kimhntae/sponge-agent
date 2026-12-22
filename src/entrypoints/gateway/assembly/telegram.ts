@@ -50,25 +50,32 @@ export const TELEGRAM_POLLING_RESTART: PollingRestartPolicy = { maxRestarts: 5, 
 export const TELEGRAM_POLLING_WATCH: PollingWatchPolicy = { marginMs: 15_000, slowBatchMs: 60_000 };
 
 /**
- * The project name reader of an empty Telegram topic (T-817): one call to the default model, without tools.
+ * The project name reader of an empty Telegram topic (T-817): one call to the default model of that moment, without tools.
  * Undefined when no default model exists (no provider key) — the topic then asks without a name.
  */
 export function buildProjectNameExtractor(
   deps: Pick<State, "prompts"> &
     Pick<McpAndRouter, "router"> &
-    Pick<ModelCatalog, "defaultProfile"> &
+    Pick<ModelCatalog, "resolveDefaultModel"> &
     Partial<Pick<Foundation, "wakeSignal">> & { readonly logger: StructuredLogger },
 ): ProjectNameExtractor | undefined {
-  const { defaultProfile } = deps;
-  if (!defaultProfile) return undefined;
-  return new LlmProjectNameExtractor({
-    executor: deps.router.execute,
-    provider: defaultProfile.provider,
-    model: defaultProfile.model,
-    template: deps.prompts.projectNameExtract,
-    logger: deps.logger,
-    ...(deps.wakeSignal ? { timer: deps.wakeSignal } : {}),
-  });
+  const { resolveDefaultModel } = deps;
+  if (!resolveDefaultModel) return undefined;
+  return {
+    extract: async (message, signal) => {
+      const target = await resolveDefaultModel();
+      // The resolver logged why; the topic asks without a name.
+      if (!target) return { kind: "failed", reason: "error" };
+      return new LlmProjectNameExtractor({
+        executor: deps.router.execute,
+        provider: target.provider,
+        model: target.model,
+        template: deps.prompts.projectNameExtract,
+        logger: deps.logger,
+        ...(deps.wakeSignal ? { timer: deps.wakeSignal } : {}),
+      }).extract(message, signal);
+    },
+  };
 }
 
 /**
@@ -124,7 +131,7 @@ export async function assembleTelegram(
     Pick<SessionExecutorAssembly, "sessionExecutor"> &
     Pick<GatewayCore, "ownerCommands"> &
     Pick<McpAndRouter, "router"> &
-    Pick<ModelCatalog, "profilesAccessor" | "defaultProfile"> & {
+    Pick<ModelCatalog, "profilesAccessor" | "resolveDefaultModel"> & {
       readonly recordOutOfBand: Pick<OutOfBandRecorder, "recordInbox">;
       /** Telegram stopped receiving for good (`createReceiveFailedNotice`). When omitted, only the log has it. */
       readonly onReceiveFailed?: (error: string) => void;

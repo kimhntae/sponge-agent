@@ -5,8 +5,10 @@
  * distillation service and the structure reviewer (spec WM-04) become the weekly system jobs, and the daily
  * summary service the daily one
  * (`registerSystemJobs` in `system-jobs.ts`, which then starts the queue). Called only **after** the port
- * claim. Awaited cells: none (`defaultProfile` receives the **value** models decided; with no key it is
+ * claim. Awaited cells: none (`resolveDefaultModel` comes from the model catalog; with no key it is
  * `undefined`, and the jobs that need a model are not registered — the queue still starts).
+ * Each run asks it for the model and builds its service for that run, so the upkeep runs on the model the
+ * conversation uses now (T-2167). A run without an answer throws: the queue records it as failed and tries again.
  *
  * None of this depends on `cron.enabled`: turning off the user's schedules does not turn off sponge's
  * upkeep.
@@ -36,8 +38,9 @@ import type { NoticeDelivery } from "../../../contracts/cron/delivery.js";
 import { notifyOwnerEverywhere, type OutOfBandRecorder } from "./out-of-band.js";
 import type { Foundation } from "./foundation.js";
 import type { State } from "./state.js";
-import type { ModelCatalog } from "./model-catalog.js";
-import { registerSystemJobs, type SystemJobsAssembly } from "./system-jobs.js";
+import type { ModelRef } from "../../../contracts/models/model-ref.js";
+import type { ModelCatalog, ResolveDefaultModel } from "./model-catalog.js";
+import { registerSystemJobs, type ModelJobDeps, type SystemJobsAssembly } from "./system-jobs.js";
 
 export function assembleMaintenance(
   deps: Pick<Foundation, "logger" | "spongeConfig" | "locale"> &
@@ -45,7 +48,7 @@ export function assembleMaintenance(
     Pick<State, "projectStore" | "personalLayerWriter" | "structureReviewStore" | "skeletonNames" | "prompts"> &
     { readonly deliverNotice: NoticeDelivery; readonly recordOutOfBand: OutOfBandRecorder } &
     Pick<SystemJobsAssembly, "systemJobQueue" | "systemJobHandles" | "retentionDeps"> &
-    Pick<ModelCatalog, "defaultProfile"> & { readonly outputLanguage: Pick<OutputLanguageResolver, "forOwner"> },
+    Pick<ModelCatalog, "resolveDefaultModel"> & { readonly outputLanguage: Pick<OutputLanguageResolver, "forOwner"> },
 ): void {
   const {
     logger,
@@ -57,10 +60,10 @@ export function assembleMaintenance(
     systemJobQueue,
     systemJobHandles,
     retentionDeps,
-    defaultProfile,
+    resolveDefaultModel,
     outputLanguage,
   } = deps;
-  if (!defaultProfile) logger.info("project.structure_review.unavailable", { reason: "no_provider" });
+  if (!resolveDefaultModel) logger.info("project.structure_review.unavailable", { reason: "no_provider" });
   // The model calls' time limits count awake time (T-1515).
   const timer = deps.wakeSignal ? { timer: deps.wakeSignal } : {};
 
@@ -72,46 +75,52 @@ export function assembleMaintenance(
   });
 
   // The upkeep jobs. The queue hands each run its (metered) executor.
-  const maintenanceModel = defaultProfile ? resolveMaintenanceModel(spongeConfig, defaultProfile) : undefined;
   registerSystemJobs({
     queue: systemJobQueue,
     handles: systemJobHandles,
     retention: retentionDeps,
-    model:
-      defaultProfile && maintenanceModel
-        ? {
-            distillation: new DistillationService({
-              store: projectStore,
-              writer: personalLayerWriter,
-              provider: defaultProfile.provider,
-              model: maintenanceModel,
-              template: prompts.distill,
-              outputLanguage: () => outputLanguage.forOwner(),
-              logger: logger.child({ component: "distillation" }),
-              ...timer,
-            }),
-            dailySummary: new DailySummaryService({
-              store: projectStore,
-              writer: personalLayerWriter,
-              provider: defaultProfile.provider,
-              model: maintenanceModel,
-              template: prompts.dailySummary,
-              outputLanguage: () => outputLanguage.forOwner(),
-              logger: logger.child({ component: "daily-summary" }),
-              ...timer,
-            }),
-            proposer: buildStructureProposer({
-              deps,
-              template: prompts.structureReview,
-              provider: defaultProfile.provider,
-              model: maintenanceModel,
-            }),
-            projectStore,
-            structureReviewStore,
-          }
-        : undefined,
+    model: resolveDefaultModel ? modelJobs(resolveDefaultModel) : undefined,
     logger: logger.child({ component: "system-jobs" }),
   });
+
+  function modelJobs(resolve: ResolveDefaultModel): ModelJobDeps {
+    const target = async (): Promise<ModelRef> => {
+      const chosen = await resolve();
+      if (!chosen) throw new Error("no default model");
+      return { provider: chosen.provider, model: resolveMaintenanceModel(spongeConfig, chosen) };
+    };
+    const common = async () => ({
+      ...(await target()),
+      store: projectStore,
+      writer: personalLayerWriter,
+      outputLanguage: () => outputLanguage.forOwner(),
+      ...timer,
+    });
+    return {
+      distillation: {
+        distillProject: async (projectId, options) =>
+          new DistillationService({
+            ...(await common()),
+            template: prompts.distill,
+            logger: logger.child({ component: "distillation" }),
+          }).distillProject(projectId, options),
+      },
+      dailySummary: {
+        summarizePending: async (projectId, options) =>
+          new DailySummaryService({
+            ...(await common()),
+            template: prompts.dailySummary,
+            logger: logger.child({ component: "daily-summary" }),
+          }).summarizePending(projectId, options),
+      },
+      proposer: {
+        review: async (projectId, options) =>
+          buildStructureProposer({ deps, template: prompts.structureReview, ...(await target()) }).review(projectId, options),
+      },
+      projectStore,
+      structureReviewStore,
+    };
+  }
 }
 
 /** Top-level skeleton folders: listed by the survey, not walked into. */

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { extractOgpMetadata } from "../../../../src/adapters/tools/web/fetch-ogp.js";
+import { startCpuTimer } from "../../../helpers/cpu-time.js";
 
 describe("extractOgpMetadata", () => {
   it("정상 OGP 태그 4종을 모두 파싱한다", () => {
@@ -59,9 +60,9 @@ describe("extractOgpMetadata", () => {
   it("HML-03 긴 글에서도 오래 걸리지 않는다", () => {
     const repeated = ["<meta ", "<meta", "<", '<meta property="'].map((unit) => unit.repeat(Math.ceil(200_000 / unit.length)));
     for (const html of [...repeated, `<meta ${" ".repeat(200_000)}>`, `<meta ${"a=".repeat(100_000)}>`]) {
-      const start = performance.now();
+      const used = startCpuTimer();
       extractOgpMetadata(html);
-      expect(performance.now() - start, html.slice(0, 20)).toBeLessThan(1_000);
+      expect(used(), html.slice(0, 20)).toBeLessThan(1_000);
     }
   });
 

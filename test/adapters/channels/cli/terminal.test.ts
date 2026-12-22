@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  clearScreen,
   enterOverlayScreen,
   leaveOverlayScreen,
   redrawOverlayScreen,
@@ -32,5 +33,13 @@ describe("임시 전체 화면 ANSI", () => {
     redrawOverlayScreen("a\nb", t.stream);
     expect(t.written()).not.toContain("1049");
     expect(t.written()).toContain("a\r\nb");
+  });
+});
+
+describe("T-1954 clearScreen", () => {
+  it("T9 a stream that only has write is enough — one write, nothing thrown", () => {
+    const write = vi.fn<(text: string) => boolean>(() => true);
+    expect(() => clearScreen({ write })).not.toThrow();
+    expect(write).toHaveBeenCalledTimes(1);
   });
 });

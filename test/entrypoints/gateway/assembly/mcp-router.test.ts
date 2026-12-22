@@ -36,6 +36,7 @@ async function assemble(env: Record<string, unknown>, locale: "ko" | "en" = "ko"
       usageAggregator: undefined as never,
       aliasMap: {},
       learnedContextWindows: { learn: () => undefined } as never,
+      profilesAccessor: { maxOutputTokens: () => undefined },
       dataLayoutPaths: dataLayout("/tmp/t1884-data"),
       stderr: (text) => written.push(text),
     },

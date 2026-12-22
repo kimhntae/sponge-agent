@@ -24,7 +24,7 @@ import { OwnerCommandService } from "../../../src/app/commands/owner-command-ser
 import { buildBypassHandlers } from "../../../src/adapters/gateway/handlers/bypass-handlers.js";
 import { KNOWN_TOOL_NAMES } from "../../helpers/canonical-tool-registry.js";
 import { realBlockPrompts } from "../../helpers/prompt-templates.js";
-import { passingDryRun } from "../../helpers/passing-dry-run.js";
+import { passingDryRun, noRobots } from "../../helpers/passing-dry-run.js";
 import { noopRemoval } from "../../helpers/project-removal.js";
 import { readableManifest, makeSandboxOptions } from "../../helpers/sandbox-options.js";
 import { normalizeStoreSessionKey } from "../../../src/core/routing/session-key.js";
@@ -239,7 +239,7 @@ describe("createSessionAwareExecutor — per-session registry + 컨텍스트 반
     const { bundle, received } = makeBundle(undefined, {
       cron: {
         registrar: cronRegistrar,
-        dryRun: { inspect: async () => ({ ok: true as const, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] }) },
+        dryRun: { checkRobots: noRobots, inspect: async () => ({ ok: true as const, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false }) },
         registrationNotice: () => ({ forModel: "MODEL_NOTE", forUser: "USER_NOTE" }),
       },
     });

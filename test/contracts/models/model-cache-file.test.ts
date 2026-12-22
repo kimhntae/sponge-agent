@@ -71,3 +71,21 @@ describe("parseModelCacheFile — providers (T-2121)", () => {
     }
   });
 });
+
+describe("parseModelCacheFile — maxOutputTokens (T-2057)", () => {
+  it("T-2057 C1 칸이 없는 옛 파일도, 있는 파일도 입력 그대로 읽힌다", () => {
+    const old = { profiles: [ENTRY], fetchedAt: 1 };
+    const parsed = parseModelCacheFile(old);
+    expect(parsed).toEqual(old);
+    expect("maxOutputTokens" in parsed!.profiles[0]!).toBe(false);
+    const current = { profiles: [{ ...ENTRY, maxOutputTokens: 128_000 }], fetchedAt: 1 };
+    expect(parseModelCacheFile(current)).toEqual(current);
+  });
+
+  it("T-2057 C2 틀린 값이 든 항목만 빠지고 파일과 다른 항목은 읽힌다", () => {
+    for (const maxOutputTokens of [0, -1, "128000", null]) {
+      const bad = { ...ENTRY, profileId: "bad", maxOutputTokens };
+      expect(parseModelCacheFile({ profiles: [ENTRY, bad], fetchedAt: 1 })?.profiles, String(maxOutputTokens)).toEqual([ENTRY]);
+    }
+  });
+});

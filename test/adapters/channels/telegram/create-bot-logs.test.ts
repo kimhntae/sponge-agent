@@ -144,6 +144,15 @@ describe("실패 로그에 토큰이 없다 (T5)", () => {
     await adapter.stop().catch(note);
 
     expect(expanded([logger.snapshot(), health, told, thrown])).not.toContain(TOKEN);
+    if (!answered) {
+      // T-2138: 실제 node-fetch 오류(문구에 토큰 주소가 있다)에서 이름만, 있으면 코드까지 남는다.
+      const lost = logger.snapshot().filter((e) => e.event === "telegram.polling.fetch_failed" || e.event === "telegram.send.transport_error");
+      expect(new Set(lost.map((e) => e.event)).size).toBe(2);
+      for (const entry of lost) {
+        expect(entry["causeName"]).toBe("FetchError");
+        if (failure === "연결 거부") expect(entry["causeCode"]).toMatch(/^E[A-Z]+$/);
+      }
+    }
     expect(second).toEqual([]);
   });
 

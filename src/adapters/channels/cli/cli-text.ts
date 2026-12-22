@@ -114,6 +114,8 @@ function build(locale: Locale) {
       projectArchive: (dir: string): string => fillTemplate(c.confirm.projectArchive, { dir }),
       /** The browser window (spec PM-26): the site to open, and the domain the whole-domain choices would open. */
       browserTitle: (site: string): string => fillTemplate(c.confirm.browserTitle, { site }),
+      /** The same window for a saved schedule (spec PM-30, T-2162). */
+      browserScheduleTitle: (site: string): string => fillTemplate(c.confirm.browserScheduleTitle, { site }),
       browserDomainLine: (domain: string): string => fillTemplate(c.confirm.browserDomainLine, { domain }),
       /** The site-action window (spec PM-29): what is about to happen, on which element, with which text. */
       browserActionTitle: {

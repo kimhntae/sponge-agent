@@ -1,12 +1,12 @@
 /**
  * core/models/default-profile.ts — Which profile is the default when the caller picked no model.
  *
- * Priority, in one place so start-up and every run agree:
+ * Priority, in one place so every reader agrees:
  *   1st: config `defaultModel`, the choice saved via the model.set RPC (matched by profile id)
  *   2nd: the first profile in the list
  *
- * Start-up (`selectDefaultProfile`) and the per-run profile accessor once each wrote their own copy and
- * drifted apart (T-321). `models.primary` used to sit between the two steps; it is retired (T-557), so
+ * Start-up and the per-run profile accessor once each wrote their own copy and drifted apart (T-321); since
+ * T-2167 start-up picks no model at all, and sponge's own calls ask the accessor each time. `models.primary` used to sit between the two steps; it is retired (T-557), so
  * `defaultModel` is the one default-model key.
  */
 import type { ModelProfileEntry } from "../../contracts/gateway/payloads.js";

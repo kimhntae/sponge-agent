@@ -323,7 +323,7 @@ When a model call fails, the next candidate is tried. The candidates put the mod
 ```json
 {
   "modelAliases": {
-    "sonnet": "anthropic:claude-sonnet-5-5",
+    "sonnet": "anthropic:claude-sonnet-5-6",
     "fast": "claude-haiku-5-5"
   },
   "models": { "fallbacks": ["fast"] }
@@ -352,7 +352,7 @@ You can use a model server running on your machine (or your network) without an 
 
 - **`baseUrl`** — set this if the server is at another address or port. It must start with `http://` or `https://`; otherwise it is ignored and a warning is logged at startup. Example: `{ "enabled": true, "baseUrl": "http://192.168.0.20:11434/v1" }`
 - **`contextWindow`** — the model's context window in tokens (an integer). It decides when conversation compaction kicks in, and defaults to **8192** if omitted. It is not detected from the server.
-- **Model list** — fetched from the server's `/v1/models` and shown in `/model`. If the server is off, the Gateway still starts and the list is simply empty. After starting the server or pulling a new model, just reopen the `/model` picker — the local server list is fetched again (no Gateway restart needed). Remote provider lists are refreshed once a day in the background. When you switch a provider on or off, the list is fetched again at the next Gateway start instead of waiting for that day. Add a model that is not listed with `"models": ["<model id>"]`.
+- **Model list** — fetched from the server's `/v1/models` and shown in `/model`. If the server is off, the Gateway still starts and the list is simply empty. After starting the server or pulling a new model, just reopen the `/model` picker — the local server list is fetched again (no Gateway restart needed). Remote provider lists are also fetched again when you open the picker — a list fetched less than 5 minutes ago is shown as is, and a provider that does not answer keeps its previous list. Even if you never open the picker, they are refreshed once a day in the background. When you switch a provider on or off, the list is fetched again at the next Gateway start instead of waiting for that day. Add a model that is not listed with `"models": ["<model id>"]`.
 - **Ollama `num_ctx`** — Ollama cannot set the context length per request, so the model's own default (`num_ctx`) applies. For long conversations, build the model with `PARAMETER num_ctx <tokens>` in its Modelfile and put the same value in `contextWindow`.
 - Servers that require an API key are not supported, and sponge never sends your environment's `OPENAI_API_KEY` to a local server.
 - You can also pick them under the "Local servers" group in the provider step of `sponge setup`, but the wizard only uses the default address — edit the settings file for any other address.

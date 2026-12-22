@@ -8,6 +8,7 @@ import type { AuthorizeWebAddresses, WebAddressOutcome, WebAddressRefusal } from
 import type { ApprovalRequest, ApprovalResult } from "../../../../src/contracts/security/approval.js";
 import { createCronTools } from "../../../../src/adapters/tools/cron/index.js";
 import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
+import { noRobots } from "../../../helpers/passing-dry-run.js";
 
 const KEY = "project:p1:cli:main";
 const REFUSALS: WebAddressRefusal[] = ["denied", "denied-before", "unanswered", "unavailable"];
@@ -22,13 +23,13 @@ function setup(outcome: WebAddressOutcome) {
   const registrar: CronRegistrar = { addJob, updateJob, removeJob: () => ({ ok: true }), listJobs: () => [job] };
   const window = vi.fn(async (_request: ApprovalRequest): Promise<ApprovalResult> => "once");
   const inspect = vi.fn<CronDryRunPort["inspect"]>(async () => ({
-    ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [],
+    ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false,
   }));
   const authorize = vi.fn<AuthorizeWebAddresses>(async () => outcome);
   const registry = new CompositeToolRegistry(
     createCronTools({
       locale: "ko", registrar, getSessionKey: () => KEY, getOrigin: () => ({ channelType: "cli", sessionKey: KEY }),
-      now: () => new Date("2026-12-14T12:00:00Z"), getNotice: () => vi.fn(), dryRun: { inspect }, requestApproval: window, authorizeAddresses: authorize,
+      now: () => new Date("2026-12-14T12:00:00Z"), getNotice: () => vi.fn(), dryRun: { checkRobots: noRobots, inspect }, requestApproval: window, authorizeAddresses: authorize,
     }),
   );
   const call = (name: string, input: object) => registry.executeTool(name, input, new AbortController().signal);

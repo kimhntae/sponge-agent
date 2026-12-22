@@ -57,12 +57,27 @@ Scheduling goes through these steps, in order.
    On Telegram, press a button or reply `yes` (skip the pre-check) / `no` (run it). Only `Register without the pre-check` skips it; any other outcome (declined, no answer within 2 minutes, or the window could not be shown) runs it. Registering without it adds a warning to the result that the responsibility is yours.
 3. **Registration** — the schedule exists from here on.
 4. **Pre-check** — **after** registering, the instruction is tried in advance under the same conditions as a scheduled run (it really reads the files and web pages the instruction reads), and anything that would get in the way is only warned about. It never blocks the registration.
+5. **The always-allow question for sites** — a scheduled run opens only sites you approved "Always". When the pre-check finds that the instruction opens a site without that approval (a site approved only for `This session` counts), a window appears for each such site. It is asked only in conversations you type in yourself.
+
+   ```
+   Always allow this site so the schedule can open it? — <site>
+
+   ▶ 1. Always allow (revoke with /grants)
+     2. Always allow — whole domain (revoke with /grants)
+     3. No (Esc)
+   ```
+
+   - If you allow it, the schedule opens the site in the anonymous window. Conversations in this project also open that site in the anonymous window without asking. It is listed in `/grants`, where you can revoke it.
+   - If you pick `No` or do not answer within 2 minutes, the schedule stays as it is and is only blocked at that site. After no answer, the remaining sites are not asked about.
+   - The pre-check stopped before opening the site, so you are told that the steps after it were not checked.
+   - On Telegram, allow with the buttons. The approval is permanent, so a `yes` reply is not taken; `no` is the same as `No`.
+   - The logged-in window is not asked about, because a scheduled run never opens it even for a site approved "Always".
 
 What the pre-check tells you:
 
 | Warning | Meaning |
 |---|---|
-| Tools the policy may block | the job would use a tool that is blocked in a scheduled run — reasons: skill or instruction file writes · personal memory · path outside the project · tool not available in scheduled runs · browser site not approved "Always" or not openable · policy |
+| Tools the policy may block | the job would use a tool that is blocked in a scheduled run — reasons: skill or instruction file writes · personal memory · path outside the project · tool not available in scheduled runs · browser site not approved "Always" or not openable · the logged-in window, which a scheduled run never opens even for a site approved "Always" · policy |
 | Tools not available | a tool this environment does not have (e.g. an OS without bash) |
 | Outside text could persist | the job reads text or screen content others wrote (web pages, browser screenshots and the results of clicks and submits) and would write into memory or instruction files that later sessions trust |
 | Path blocked by robots.txt | an address the job would open in the browser is a path the site's `robots.txt` blocks for automated visits (addresses that could not be checked are reported too). You decide whether to keep or delete the schedule |

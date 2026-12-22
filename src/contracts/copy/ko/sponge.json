@@ -62,8 +62,9 @@
       "staying": "[sponge] Gateway가 백그라운드에 남아 있습니다 (pid {{pid}}) — 사유: {{reasons}} · 끄려면: sponge gateway stop\n"
     },
     "status": {
-      "notRunning": "[sponge] Gateway: 실행 중 아님 · {{mode}}",
-      "running": "[sponge] Gateway: 실행 중 (pid {{pid}}) · {{mode}}",
+      "headline": "[sponge] Gateway: {{state}}",
+      "notRunningState": "실행 중 아님 · {{mode}}",
+      "runningState": "실행 중 (pid {{pid}}) · {{mode}}",
       "unobservable": "[sponge] Gateway: 확인할 수 없음 — {{path}} 를 읽을 수 없습니다 ({{code}})",
       "unobservableHint": "  sponge 대화의 셸 안에서 실행했다면 데이터 폴더가 봉인되고 Gateway 포트도 막혀 있어 여기서는 확인할 수 없습니다 — 그 대화가 오가고 있다면 Gateway 는 떠 있습니다",
       "foreignOnPort": "  ⚠ 포트 {{port}}에서 다른 Gateway(pid {{pid}})가 응답하고 있습니다 — 이 데이터 디렉토리의 Gateway가 아닙니다",

@@ -232,18 +232,20 @@ function formatPathlessMessage(
     ].join("\n");
   }
   // The browser question (spec PM-26) names the site and the window kind, and the domain only while its buttons are
-  // offered. Every choice it offers is a scope the generic closed lines already name.
+  // offered. Every choice it offers is a scope the generic closed lines already name. For a saved schedule (T-2162) it
+  // says what allowing opens and what refusing leaves; it offers lasting scopes only, so a typed yes is not an answer.
   if (request.kind === "browser") {
-    const { site, window, domain } = request.browser;
+    const { site, window, domain, purpose } = request.browser;
+    const schedule = purpose === "schedule";
     const domainOffered = domain !== undefined && request.scopes.some((choice) => isDomainChoice(choice));
     return [
-      text.browserTitle(site),
+      schedule ? text.browserScheduleTitle(site) : text.browserTitle(site),
       text.browserWindow[window],
       ...(domainOffered ? [text.browserDomainLine(domain)] : []),
       "",
-      text.browserNote,
+      schedule ? text.browserScheduleNote : text.browserNote,
       "",
-      closedAs ? text.closed[closedAs] : text.howToAnswer,
+      closedAs ? text.closed[closedAs] : request.scopes.includes("once") ? text.howToAnswer : text.buttonsHowToAnswer,
     ].join("\n");
   }
   // The site-action question (spec PM-29) shows what is about to happen, the element as the page named it and any
@@ -461,9 +463,9 @@ export class TelegramApprovals {
    * Waiting map that inline-button callbacks (`pa:<requestId>:<answer>`) look up: request ID → that
    * request's own handler and conversation key. A button reaches its handler through the ID alone, never
    * through the session slot above, so a button of an older request cannot resolve a newer one. The
-   * entry lives exactly as long as the request is open.
+   * entry lives exactly as long as the request is open. `takesYes`: whether a typed yes answers it.
    */
-  private readonly requests = new Map<string, { sessionKey: string; handler: ApprovalHandler }>();
+  private readonly requests = new Map<string, { sessionKey: string; handler: ApprovalHandler; takesYes: boolean }>();
 
   constructor(
     private readonly api: Api,
@@ -549,7 +551,9 @@ export class TelegramApprovals {
         previous("deny", "superseded");
       }
       this.pendingBySession.set(sessionKey, handler);
-      this.requests.set(requestId, { sessionKey, handler });
+      // A typed yes means "once", so a window that does not offer it does not take one (T-2162): it would close as
+      // approved once while the router refuses the answer. A deny-only window still takes it, as a denial.
+      this.requests.set(requestId, { sessionKey, handler, takesYes: message.denyOnly || request.scopes.includes("once") });
       closeUnsent = () => {
         if (this.pendingBySession.get(sessionKey) === handler) this.pendingBySession.delete(sessionKey);
         handler("unavailable", "unavailable");
@@ -572,7 +576,9 @@ export class TelegramApprovals {
               once: project.action === "create" ? this.text.approval.projectCreateOnce : this.text.approval.projectDeleteOnce,
               deny: this.text.approval.projectDeny,
             }
-          : this.text.approval.buttonLabel;
+          : request.kind === "browser" && request.browser.purpose === "schedule"
+            ? { ...this.text.approval.buttonLabel, deny: this.text.approval.browserScheduleDeny }
+            : this.text.approval.buttonLabel;
     approvalKeyboardRows(message.denyOnly ? [] : request.scopes).forEach((row, index) => {
       if (index > 0) keyboard.row();
       for (const answer of row) keyboard.text(label[answer], `pa:${requestId}:${answer}`);
@@ -616,13 +622,16 @@ export class TelegramApprovals {
    * A typed reply addressed to the session the message goes to (`resolveTurn`). Only a yes/no-style match on
    * that session's open approval is consumed (true); anything else — no request in this session, or another
    * reply — leaves every request open and the message goes on to later steps. Text replies only accept
-   * "once" or deny — session and persistent scopes are button-only.
+   * "once" or deny — session and persistent scopes are button-only, so a yes to a window without "once" is not
+   * consumed and leaves the window open.
    */
   answerText(sessionKey: string, message: string): boolean {
     const handler = this.pendingBySession.get(sessionKey);
     if (!handler) return false;
     const classified = classifyBashConfirmAnswer(message);
     if (!classified) return false;
+    const open = [...this.requests.values()].find((request) => request.handler === handler);
+    if (classified === "approve" && open?.takesYes === false) return false;
     this.pendingBySession.delete(sessionKey);
     handler(classified === "approve" ? "once" : "deny", "answer");
     return true;

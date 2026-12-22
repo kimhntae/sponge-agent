@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import type { StreamCollectResult, StreamUsage, AnthropicToolUseBlock } from "./types.js";
+import type { AnthropicStopReason, StreamCollectResult, StreamUsage, AnthropicToolUseBlock } from "./types.js";
 import { errorMessage } from "../../../contracts/errors.js";
+import { parseToolCallInput } from "../../../contracts/execution.js";
 
 type InputStream = AsyncIterable<Anthropic.Messages.RawMessageStreamEvent>;
 
@@ -23,10 +24,20 @@ function toReasoningParam(partial: PartialReasoning): Anthropic.Messages.Content
 }
 
 /**
+ * The tool call to send back. The wire needs an object here. Whether the call runs is the loop's decision
+ * (`run-loop.ts`), which refuses arguments that are not an object; this only keeps the request well-formed.
+ */
+export function toToolUseParam(block: AnthropicToolUseBlock): Anthropic.Messages.ToolUseBlockParam {
+  const parsed = parseToolCallInput(block.input);
+  return { type: "tool_use", id: block.id, name: block.name, input: parsed.ok ? parsed.input : {} };
+}
+
+/**
  * collectStream
  *
  * Iterates an Anthropic SDK raw stream, calling `onChunk` on each text delta.
- * Collects tool_use blocks and returns them alongside the full text and stop reason.
+ * Collects tool_use blocks and returns them alongside the full text and stop reason, plus every block in the order
+ * it arrived (`receivedBlocks`).
  *
  * Respects the provided AbortSignal: throws an AbortError if aborted mid-stream.
  */
@@ -41,8 +52,12 @@ export async function collectStream(
   const reasoningBlocks: Anthropic.Messages.ContentBlockParam[] = [];
   // Reasoning blocks being streamed, by content-block index; finished on `content_block_stop`.
   const partialReasoning = new Map<number, PartialReasoning>();
+  const receivedBlocks: Anthropic.Messages.ContentBlockParam[] = [];
+  // Text blocks by content-block index. Each is in `receivedBlocks` from its first delta and grows there, so an
+  // empty one never enters the list.
+  const textBlocks = new Map<number, Anthropic.Messages.TextBlockParam>();
   // Stays null unless a `message_delta` says why the turn stopped: no default reads a cut stream as finished.
-  let stopReason: Anthropic.Messages.StopReason | null = null;
+  let stopReason: AnthropicStopReason | null = null;
   let usage: StreamUsage | undefined;
 
   // Partial tool_use accumulator (input arrives as JSON delta chunks)
@@ -64,6 +79,8 @@ export async function collectStream(
         // The SDK types these as `number | null`; null means "not reported", the same as absent.
         cacheReadTokens: u.cache_read_input_tokens ?? undefined,
         cacheWriteTokens: u.cache_creation_input_tokens ?? undefined,
+        cacheWrite5mTokens: u.cache_creation?.ephemeral_5m_input_tokens ?? undefined,
+        cacheWrite1hTokens: u.cache_creation?.ephemeral_1h_input_tokens ?? undefined,
       };
     } else if (event.type === "content_block_start") {
       const block = event.content_block;
@@ -87,6 +104,14 @@ export async function collectStream(
       const delta = event.delta;
       if (delta.type === "text_delta") {
         text += delta.text;
+        const open = textBlocks.get(event.index);
+        if (open) {
+          open.text += delta.text;
+        } else if (delta.text !== "") {
+          const block: Anthropic.Messages.TextBlockParam = { type: "text", text: delta.text };
+          textBlocks.set(event.index, block);
+          receivedBlocks.push(block);
+        }
         onChunk?.(delta.text);
       } else if (delta.type === "input_json_delta") {
         const partial = partialTools.get(event.index);
@@ -104,7 +129,9 @@ export async function collectStream(
     } else if (event.type === "content_block_stop") {
       const reasoning = partialReasoning.get(event.index);
       if (reasoning) {
-        reasoningBlocks.push(toReasoningParam(reasoning));
+        const block = toReasoningParam(reasoning);
+        reasoningBlocks.push(block);
+        receivedBlocks.push(block);
         partialReasoning.delete(event.index);
       }
       const partial = partialTools.get(event.index);
@@ -120,13 +147,15 @@ export async function collectStream(
             inputError = errorMessage(err);
           }
         }
-        toolUseBlocks.push({
+        const block: AnthropicToolUseBlock = {
           type: "tool_use",
           id: partial.id,
           name: partial.name,
           input,
           ...(inputError !== undefined ? { inputError } : {}),
-        });
+        };
+        toolUseBlocks.push(block);
+        receivedBlocks.push(toToolUseParam(block));
         partialTools.delete(event.index);
       }
     } else if (event.type === "message_delta") {
@@ -142,5 +171,5 @@ export async function collectStream(
     }
   }
 
-  return { text, toolUseBlocks, stopReason, usage, reasoningBlocks };
+  return { text, toolUseBlocks, stopReason, usage, reasoningBlocks, receivedBlocks };
 }

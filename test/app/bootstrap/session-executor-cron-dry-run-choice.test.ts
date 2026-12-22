@@ -17,6 +17,7 @@ import { realBlockPrompts } from "../../helpers/prompt-templates.js";
 import { makeSandboxOptions } from "../../helpers/sandbox-options.js";
 import { normalizeStoreSessionKey } from "../../../src/core/routing/session-key.js";
 import { noSurfaceApproval, requiredExecutorDeps } from "../../helpers/session-executor-deps.js";
+import { noRobots } from "../../helpers/passing-dry-run.js";
 
 const OWNER = { reach: "owner-only", trust: "live-owner" } as const;
 const SIGNAL = new AbortController().signal;
@@ -37,7 +38,7 @@ describe("조립 — cron_create 의 사전 점검 질문", () => {
     const received: AttemptInput[] = [];
     const jobs: CronRegistrationInput[] = [];
     const request = vi.fn(async () => "deny" as const);
-    const inspect = vi.fn(async () => ({ ok: true as const, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] }));
+    const inspect = vi.fn(async () => ({ ok: true as const, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false }));
     const bundle = createSessionAwareExecutor({
       webAddresses: "not-asked",
       ...requiredExecutorDeps(),
@@ -60,7 +61,7 @@ describe("조립 — cron_create 의 사전 점검 질문", () => {
       ownerCommands: [],
       cron: {
         registrar: { addJob: (job) => (jobs.push(job), { ok: true } as const), listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob: () => ({ ok: true }) as const },
-        dryRun: { inspect },
+        dryRun: { checkRobots: noRobots, inspect },
       },
       approval: noSurfaceApproval({ request }),
       projectContext: new ProjectContextService({

@@ -35,6 +35,7 @@ const deps = () => ({
   hookRegistry: new HookRegistry([]),
   mcp: stubMcp(),
   pictureRefusals: new PictureRefusalMemory(),
+  maxOutputTokens: () => undefined,
 });
 
 const inputFor = (provider: string) => ({ provider, model: "" }) as unknown as AttemptInput;

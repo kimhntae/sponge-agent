@@ -6,6 +6,7 @@ import {
   MAX_GLOB_PATTERN_LENGTH,
   splitAnchoredGlob,
 } from "../../../../src/adapters/tools/fs/glob-pattern.js";
+import { startCpuTimer } from "../../../helpers/cpu-time.js";
 
 describe("compileGlob", () => {
   it("GP-01 *.{ts,tsx} 등 정상 brace 패턴은 그대로 동작한다", () => {
@@ -65,11 +66,11 @@ describe("compileGlob", () => {
 
   it("GP-12 한 번 컴파일하면 많은 경로 매칭이 파일당 재파싱 없이 빠르다", () => {
     const m = compileGlob("**/*.{ts,tsx}");
-    const start = Date.now();
+    const used = startCpuTimer();
     let hits = 0;
     for (let i = 0; i < 20_000; i++) if (m.match(`d${String(i % 50)}/f${String(i)}.ts`)) hits++;
     expect(hits).toBe(20_000);
-    expect(Date.now() - start).toBeLessThan(2000);
+    expect(used()).toBeLessThan(2000);
   });
 
   it("GP-13 extglob 의미가 그대로다", () => {
@@ -132,9 +133,9 @@ describe("compileGlob", () => {
         expect(err).toBeInstanceOf(GlobPatternError);
         continue;
       }
-      const start = Date.now();
+      const used = startCpuTimer();
       for (let i = 0; i < 100; i++) m.match(target);
-      expect(Date.now() - start, p.slice(0, 20)).toBeLessThan(1000);
+      expect(used(), p.slice(0, 20)).toBeLessThan(1000);
     }
   });
 });

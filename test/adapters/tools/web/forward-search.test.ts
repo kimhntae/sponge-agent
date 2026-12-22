@@ -3,6 +3,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { forwardSearch } from "../../../../src/adapters/tools/web/forward-search.js";
+import { startCpuTimer } from "../../../helpers/cpu-time.js";
 
 describe("forwardSearch", () => {
   it("HME-05 from 이후에 시작하는 첫 자리를 준다", () => {
@@ -18,8 +19,8 @@ describe("forwardSearch", () => {
   it("HML-05 없는 글자를 자리마다 물어도 오래 걸리지 않는다", () => {
     const size = 200_000;
     const next = forwardSearch("a".repeat(size), /\]/);
-    const start = performance.now();
+    const used = startCpuTimer();
     for (let from = 0; from < size; from += 1) next(from);
-    expect(performance.now() - start).toBeLessThan(1_000);
+    expect(used()).toBeLessThan(1_000);
   });
 });

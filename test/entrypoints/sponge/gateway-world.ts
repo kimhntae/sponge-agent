@@ -230,6 +230,7 @@ export function harness(
       },
       corruptConfigNotice: async () => world.corruptConfigNotice,
       stdout: (t) => out.push(t),
+      screen: {},
       stderr: (t) => err.push(t),
       ...overrides,
     },

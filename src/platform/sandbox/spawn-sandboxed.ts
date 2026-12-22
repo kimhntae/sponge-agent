@@ -65,6 +65,7 @@ import type { StructuredLogger } from "../observability/structured-logger.js";
 import { realTimeTimer, type AwakeTimer } from "../clock/wake-signal.js";
 import { errorCode, errorMessage, hasErrorCode } from "../../contracts/errors.js";
 import { makeKernelPipe, type KernelPipe } from "../process/kernel-pipe.js";
+import { endProcessTree } from "../process/process-tree.js";
 
 /** How long one start (network wiring included) may take before it counts as failed. */
 export const SANDBOX_READY_TIMEOUT_MS = 10_000;
@@ -115,6 +116,14 @@ export type SandboxedProcess = {
   readonly isStale: () => boolean;
   /** PIDs of helper processes still running for this sandbox (slirp4netns) — for leak checks. */
   readonly helperPids: () => number[];
+  /**
+   * Ends the command and everything it started, with SIGKILL. Called before `started` settles, it waits for that
+   * first. Resolves once the signals are sent; never rejects. bubblewrap: killing bwrap is enough — the sandbox has
+   * its own PID namespace, and the kernel ends the rest with it. Seatbelt has nothing like that, so it takes
+   * `ownProcessGroup` to reach more than the command itself (`platform/process/process-tree.ts`, which also says
+   * which processes stay out of reach).
+   */
+  readonly endAll: () => Promise<void>;
 };
 
 export type SpawnSandboxedResult =
@@ -134,6 +143,13 @@ export type SpawnSandboxedOptions = {
    * persistent shell keeps `"socket"` — its commands write to files, so it never meets this.
    */
   readonly outputKind?: "socket" | "pipe";
+  /**
+   * Starts the command as the leader of its own process group, so `endAll` can end its children too (T-2052).
+   * Honored by Seatbelt only; bubblewrap does not need it. Only for a command that ends — the persistent shell
+   * leaves it off and stays in this process's group. The price: when this process dies without a shutdown, whatever
+   * ends its group (launchd, a closing terminal) no longer ends the command.
+   */
+  readonly ownProcessGroup?: boolean;
   readonly logger?: StructuredLogger;
   /** For test injection. */
   readonly spawnFn?: typeof nodeSpawn;
@@ -166,6 +182,7 @@ export function spawnSandboxed(
         cwd: options.cwd,
         env: options.env,
         stdio: [options.stdin, "pipe", "pipe"],
+        ...(options.ownProcessGroup ? { detached: true } : {}),
       });
       return {
         ok: true,
@@ -173,6 +190,13 @@ export function spawnSandboxed(
           started: Promise.resolve({ ok: true, child, output: childOutput(child) }),
           isStale: () => false,
           helperPids: () => [],
+          endAll: async () => {
+            if (options.ownProcessGroup && child.pid !== undefined) {
+              await endProcessTree({ pid: child.pid, ended: hasEnded(child) });
+            } else {
+              child.kill("SIGKILL");
+            }
+          },
         },
       };
     }
@@ -183,6 +207,10 @@ export function spawnSandboxed(
       throw new Error(`unknown sandbox backend ${String(unreachable)}`);
     }
   }
+}
+
+function hasEnded(child: ChildProcess): boolean {
+  return child.exitCode !== null || child.signalCode !== null;
 }
 
 function childOutput(child: ChildProcess): SandboxOutput {
@@ -345,7 +373,11 @@ function startBwrap(
     }
   })();
 
-  return { ok: true, process: { started, isStale, helperPids } };
+  const endAll = async (): Promise<void> => {
+    const result = await started;
+    if (result.ok) result.child.kill("SIGKILL");
+  };
+  return { ok: true, process: { started, isStale, helperPids, endAll } };
 }
 
 type Attempt =

@@ -86,7 +86,7 @@ describe("createCronDryRun — 호출 로그 cron.dry_run.call (T-183)", () => {
       blockedTools: [],
       unavailableTools: [],
       readsExternalContent: false,
-      writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [],
+      writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false,
       
     });
   });

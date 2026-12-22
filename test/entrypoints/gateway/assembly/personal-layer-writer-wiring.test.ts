@@ -103,7 +103,7 @@ describe("PersonalLayerWriter 조립 (C10)", () => {
         systemJobQueue: systemJobs.systemJobQueue,
         systemJobHandles: systemJobs.systemJobHandles,
         retentionDeps: systemJobs.retentionDeps,
-        defaultProfile: { provider: "anthropic", model: "claude-test" },
+        resolveDefaultModel: async () => ({ provider: "anthropic", model: "claude-test" }),
         outputLanguage: { forOwner: () => "Korean" },
       } as never);
 

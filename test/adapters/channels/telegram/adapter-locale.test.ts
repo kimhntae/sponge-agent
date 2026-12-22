@@ -241,7 +241,8 @@ describe("Telegram 어댑터 — 영어 설정에서 직접 만드는 문구", (
       }),
       getCachedProfiles: vi.fn().mockReturnValue(undefined),
       getContextWindow: vi.fn().mockReturnValue(undefined),
-      refreshLocalServers: vi.fn().mockResolvedValue(undefined),
+      pickerProfiles: (profiles) => [...profiles],
+      refreshForPicker: vi.fn().mockResolvedValue(undefined),
       refreshIfStale: vi.fn().mockResolvedValue(undefined),
     };
     try {
@@ -392,7 +393,8 @@ describe("Telegram 어댑터 — 영어 설정에서 직접 만드는 문구", (
       }),
       getCachedProfiles: vi.fn().mockReturnValue(undefined),
       getContextWindow: vi.fn().mockReturnValue(undefined),
-      refreshLocalServers: vi.fn().mockResolvedValue(undefined),
+      pickerProfiles: (profiles) => [...profiles],
+      refreshForPicker: vi.fn().mockResolvedValue(undefined),
       refreshIfStale: vi.fn().mockResolvedValue(undefined),
     };
     try {

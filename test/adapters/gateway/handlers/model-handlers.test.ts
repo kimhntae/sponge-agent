@@ -13,6 +13,7 @@ import { PROVIDER_DESCRIPTORS } from "../../../../src/contracts/providers/descri
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CLAUDE_13, SHOWN_6, claude13, idsOf, shownWith } from "../../../helpers/claude-models.js";
 
 const logger = new InMemoryStructuredLogger();
 
@@ -557,5 +558,46 @@ describe("T-321 · T-557 createProfilesAccessor — 매 실행의 기본 모델�
     const accessor = createProfilesAccessor({ modelProfiles: [], fetchProfiles: async () => live(), logger, configPath });
     const { profiles } = await accessor.getProfiles();
     expect(defaults(profiles)).toEqual([profiles[0]!.profileId]);
+  });
+});
+
+describe("models.list 는 옛 Claude 모델을 화면에서만 숨긴다 (T-2164)", () => {
+  let dir: string;
+  let configPath: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "model-handlers-t2164-"));
+    configPath = join(dir, "sponge.config.json");
+  });
+  afterEach(() => rm(dir, { recursive: true, force: true }));
+
+  function make() {
+    const accessor = createProfilesAccessor({ modelProfiles: [], fetchProfiles: async () => claude13(), logger, configPath });
+    const handlers = buildModelHandlers({ locale: "ko", modelProfiles: [], logger, configPath, profilesAccessor: accessor });
+    const list = async () => ((await handlers["models.list"]!({})) as { models: ReturnType<typeof claude13> }).models;
+    return { accessor, handlers, list };
+  }
+
+  it("H1 13개 중 6개로 답한다", async () => {
+    expect(idsOf(await make().list())).toEqual(SHOWN_6);
+  });
+
+  it("H1b 저장한 기본이 옛 모델이면 그것까지 7개이고 기본 표시가 붙는다", async () => {
+    await saveDefaultModel(configPath, "claude-opus-4-8");
+    const models = await make().list();
+    expect(idsOf(models)).toEqual(shownWith("claude-opus-4-8"));
+    expect(idsOf(models.filter((m) => m.isDefault))).toEqual(["claude-opus-4-8"]);
+  });
+
+  it("H2 화면에 없는 옛 모델도 model.set 으로 고를 수 있고, 그 뒤에는 보인다", async () => {
+    const { accessor, handlers, list } = make();
+    expect(idsOf(await list())).not.toContain("claude-opus-4-7");
+    const result = (await handlers["model.set"]!({ profileId: "claude-opus-4-7" })) as ModelSetResult;
+    expect(result.profileId).toBe("claude-opus-4-7");
+    expect(await loadDefaultModel(configPath)).toBe("claude-opus-4-7");
+    expect(idsOf((await list()).filter((m) => m.isDefault))).toEqual(["claude-opus-4-7"]);
+    expect(idsOf((await accessor.getProfiles()).profiles)).toEqual(CLAUDE_13);
+    await expect(handlers["model.set"]!({ profileId: "claude-opus-0-1" })).rejects.toMatchObject({
+      gatewayError: { code: "INVALID_REQUEST" },
+    });
   });
 });

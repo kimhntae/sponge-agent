@@ -2,7 +2,7 @@
  * entrypoints/gateway/assembly/models.ts
  *
  * Assembly step 8: `AgentService`, compaction wiring, and the profile cache refresh. The profiles, the
- * default profile, and the profile accessor are made earlier by the model catalog (`model-catalog.ts`);
+ * default model's resolver, and the profile accessor are made earlier by the model catalog (`model-catalog.ts`);
  * this piece receives them. It runs after the session executor only because compaction asks the output
  * language resolver, which closes over the session executor.
  * Cells waited on: none. Cells filled: none.
@@ -27,10 +27,10 @@ export function assembleModels(
   deps: Pick<Foundation, "logger"> &
     Partial<Pick<Foundation, "wakeSignal">> &
     Pick<State, "runtime" | "prompts"> &
-    Pick<ModelCatalog, "defaultProfile" | "profilesAccessor"> &
+    Pick<ModelCatalog, "resolveDefaultModel" | "profilesAccessor"> &
     Pick<McpAndRouter, "router"> & { readonly outputLanguage: Pick<OutputLanguageResolver, "forSession"> },
 ) {
-  const { logger, runtime, defaultProfile, profilesAccessor, prompts, router, outputLanguage } = deps;
+  const { logger, runtime, resolveDefaultModel, profilesAccessor, prompts, router, outputLanguage } = deps;
 
   const agentService = new AgentService({
     runtime,
@@ -40,7 +40,7 @@ export function assembleModels(
   wireCompaction({
     runtime,
     execute: router.execute,
-    defaultProfile,
+    resolveDefaultModel,
     prompt: prompts.compaction,
     languageFor: (sessionKey) => outputLanguage.forSession(sessionKey),
     logger,

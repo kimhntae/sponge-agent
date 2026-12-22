@@ -90,17 +90,25 @@ export type AdvertisedToolDefinition = Omit<ToolDefinition, "parseInput" | "secu
 
 /**
  * Which check refused a tool call: a tool-policy layer, the bash path gate inside the bash registry, or the
- * browser's site verdict inside the browser registry (`browser-access` — an address it never opens, or a site a
- * scheduled run has no persistent approval for).
+ * browser's site verdict inside the browser registry (`browser-access` — an address it never opens, or a site or
+ * window a scheduled run may not open).
  */
 export type ToolDenialLayer = PolicyLayer | "bash-permission" | "browser-access";
 
 /**
- * A refusal as the check decided it — layer and, when a path decided it, the path rule. The refusal
+ * The browser verdict's rule that a refusal names (spec PM-30): a scheduled run never opens the logged-in window,
+ * whatever the user approved (`scheduled-logged-in`), and opens an anonymous window only for a site with a persistent
+ * approval (`scheduled-not-persistent` — the one refusal an approval would lift, T-2162). The verdict's other refusals
+ * carry no rule, so a refusal nobody named is never taken for one the user could approve.
+ */
+export type BrowserDenialRule = "scheduled-logged-in" | "scheduled-not-persistent";
+
+/**
+ * A refusal as the check decided it — layer and, when a more precise rule decided it, that rule. The refusal
  * sentence the model sees is separate and unchanged; this is what the cron precheck reads, so it never
  * has to parse that sentence.
  */
-export type ToolDenial = { readonly layer: ToolDenialLayer; readonly rule?: PathTierRule };
+export type ToolDenial = { readonly layer: ToolDenialLayer; readonly rule?: PathTierRule | BrowserDenialRule };
 
 /**
  * Per-call hooks a registry may receive. Wrapping registries pass the same object through unchanged.

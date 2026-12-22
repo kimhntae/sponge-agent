@@ -139,7 +139,7 @@ export class DefaultModelGate {
       fallbackProfileId: check.mismatch.fallbackProfileId,
     });
 
-    const offered = profiles.map((p) => p.profileId);
+    const offered = profilesAccessor.pickerProfiles(profiles).map((p) => p.profileId);
     const list = offered.map((id, i) => `${i + 1}. ${id}`).join("\n");
     // Registered before sending, so a reply racing the send still finds the question.
     const question: OpenQuestion = { origin, offered, questionMessageId: undefined };

@@ -53,6 +53,9 @@ function build(locale: Locale) {
   const { providerEnvLine, ...c } = CATALOGS[locale].sponge;
   const g = c.gateway;
   const pidStr = (pid: number): string => String(pid);
+  const headline = (state: string): string => fillTemplate(g.status.headline, { state });
+  const notRunningState = (mode: string): string => fillTemplate(g.status.notRunningState, { mode });
+  const runningState = (pid: number, mode: string): string => fillTemplate(g.status.runningState, { pid: pidStr(pid), mode });
   const helpProviderEnvLines = providerEnvLines(providerEnvLine);
   return {
     ...c,
@@ -132,8 +135,11 @@ function build(locale: Locale) {
 
       status: {
         ...g.status,
-        notRunning: (mode: string): string => fillTemplate(g.status.notRunning, { mode }),
-        running: (pid: number, mode: string): string => fillTemplate(g.status.running, { pid: pidStr(pid), mode }),
+        /** The two state sentences alone, as they read beside the face; `notRunning`·`running` head them. */
+        notRunningState,
+        runningState,
+        notRunning: (mode: string): string => headline(notRunningState(mode)),
+        running: (pid: number, mode: string): string => headline(runningState(pid, mode)),
         /** The pid file could not be read (`code` is the OS code), so the state is unknown (T-1949). */
         unobservable: (path: string, code: string): string => fillTemplate(g.status.unobservable, { path, code }),
         foreignOnPort: (port: string, pid: number): string =>

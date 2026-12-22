@@ -1,86 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { selectDefaultProfile, wireCompaction } from "../../../src/app/bootstrap/model-selection.js";
+import { wireCompaction } from "../../../src/app/bootstrap/model-selection.js";
 import { InMemoryStructuredLogger } from "../../../src/platform/observability/structured-logger.js";
-import type { ModelProfileEntry } from "../../../src/contracts/gateway/payloads.js";
 import type { CompactionManager } from "../../../src/app/compaction/compaction-manager.js";
 import { normalizeStoreSessionKey } from "../../../src/core/routing/session-key.js";
 
-function profile(overrides: Partial<ModelProfileEntry>): ModelProfileEntry {
-  return {
-    profileId: "anthropic/claude-x",
-    provider: "anthropic",
-    model: "claude-x",
-    displayName: "Claude X",
-    ...overrides,
-  } as ModelProfileEntry;
-}
-
-describe("selectDefaultProfile — 2단계 우선순위 (T-557: models.primary 은퇴)", () => {
-  const profiles = [
-    profile({ profileId: "anthropic/claude-a", model: "claude-a" }),
-    profile({ profileId: "openai/gpt-b", provider: "openai", model: "gpt-b" }),
-    profile({ profileId: "google/gem-c", provider: "google", model: "gem-c" }),
-  ];
-
-  it("1순위: 저장된 defaultModel(profileId) 매칭", () => {
-    const selected = selectDefaultProfile({
-      profiles: profiles.map((p) => ({ ...p })),
-      savedDefaultModel: "openai/gpt-b",
-    });
-    expect(selected?.profileId).toBe("openai/gpt-b");
-    expect(selected?.isDefault).toBe(true);
-  });
-
-  it("B1 T-557 저장값이 목록에 없으면 첫 번째 사용 가능 모델", () => {
-    const selected = selectDefaultProfile({
-      profiles: profiles.map((p) => ({ ...p })),
-      savedDefaultModel: "gone/x",
-    });
-    expect(selected?.profileId).toBe("anthropic/claude-a");
-  });
-
-  it("2순위: 첫 번째 사용 가능 모델", () => {
-    const selected = selectDefaultProfile({
-      profiles: profiles.map((p) => ({ ...p })),
-      savedDefaultModel: undefined,
-    });
-    expect(selected?.profileId).toBe("anthropic/claude-a");
-  });
-
-  it("후보 없음: undefined 반환, isDefault 마킹 없음", () => {
-    expect(
-      selectDefaultProfile({ profiles: [], savedDefaultModel: "x" }),
-    ).toBeUndefined();
-  });
-
-  it("저장된 defaultModel이 매칭 실패(예: provider rename) → 경고 로그 후 fallback", () => {
-    const logger = new InMemoryStructuredLogger();
-    const selected = selectDefaultProfile({
-      profiles: profiles.map((p) => ({ ...p })),
-      savedDefaultModel: "anthropic/claude-sonnet-4-6-renamed-away",
-      logger,
-    });
-    expect(selected?.profileId).toBe("anthropic/claude-a");
-    const warnings = logger.snapshot().filter((e) => e.level === "warn");
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]?.event).toBe("model-selection.saved-default-not-found");
-    expect(warnings[0]?.["savedDefaultModel"]).toBe(
-      "anthropic/claude-sonnet-4-6-renamed-away",
-    );
-  });
-
-  it("savedDefaultModel 미지정(undefined) → 경고 없음", () => {
-    const logger = new InMemoryStructuredLogger();
-    selectDefaultProfile({
-      profiles: profiles.map((p) => ({ ...p })),
-      savedDefaultModel: undefined,
-      logger,
-    });
-    expect(logger.snapshot().filter((e) => e.level === "warn")).toHaveLength(0);
-  });
-});
-
-describe("wireCompaction — default 프로필 조건부 배선", () => {
+describe("wireCompaction — 기본 모델 조건부 배선", () => {
   const PROMPT = { body: "SUMMARY_PROMPT_MARKER" };
 
   it("W-1 넘긴 요약 지시문이 압축 요청까지 그대로 간다", async () => {
@@ -94,7 +18,7 @@ describe("wireCompaction — default 프로필 조건부 배선", () => {
       },
       prompt: PROMPT,
       languageFor: () => "Korean",
-      defaultProfile: profile({}),
+      resolveDefaultModel: async () => ({ provider: "anthropic", model: "claude-a" }),
       logger: new InMemoryStructuredLogger(),
     });
     await injected?.compact({ sessionId: "s1", sessionKey: normalizeStoreSessionKey("s1") }, [{ role: "user", content: "hi" }]);
@@ -116,7 +40,7 @@ describe("wireCompaction — default 프로필 조건부 배선", () => {
         asked.push(sessionKey);
         return `LANG(${sessionKey})`;
       },
-      defaultProfile: profile({}),
+      resolveDefaultModel: async () => ({ provider: "anthropic", model: "claude-a" }),
       logger: new InMemoryStructuredLogger(),
     });
     expect(asked).toEqual([]);
@@ -134,7 +58,7 @@ describe("wireCompaction — default 프로필 조건부 배선", () => {
       execute: async () => ({}),
       prompt: PROMPT,
       languageFor: () => "Korean",
-      defaultProfile: profile({}),
+      resolveDefaultModel: async () => ({ provider: "anthropic", model: "claude-a" }),
       logger: new InMemoryStructuredLogger(),
     });
     expect(injected).toBeDefined();
@@ -147,7 +71,7 @@ describe("wireCompaction — default 프로필 조건부 배선", () => {
       execute: async () => ({}),
       prompt: PROMPT,
       languageFor: () => "Korean",
-      defaultProfile: undefined,
+      resolveDefaultModel: undefined,
       logger: new InMemoryStructuredLogger(),
     });
     expect(called).toBe(false);
@@ -160,7 +84,7 @@ describe("wireCompaction — default 프로필 조건부 배선", () => {
       execute: async () => ({}),
       prompt: PROMPT,
       languageFor: () => "Korean",
-      defaultProfile: undefined,
+      resolveDefaultModel: undefined,
       logger,
     });
     const warnings = logger.snapshot().filter((e) => e.level === "warn");
@@ -175,9 +99,52 @@ describe("wireCompaction — default 프로필 조건부 배선", () => {
       execute: async () => ({}),
       prompt: PROMPT,
       languageFor: () => "Korean",
-      defaultProfile: profile({}),
+      resolveDefaultModel: async () => ({ provider: "anthropic", model: "claude-a" }),
       logger,
     });
     expect(logger.snapshot().filter((e) => e.level === "warn")).toHaveLength(0);
+  });
+
+  it("T-2167 S3 요약마다 기본 모델을 다시 물어 그 업체·모델로 부른다", async () => {
+    let injected: CompactionManager | undefined;
+    const used: string[] = [];
+    let current = { provider: "google", model: "gemini-9-flash" };
+    wireCompaction({
+      runtime: { setCompactionManager: (m) => { injected = m; } },
+      execute: async (input) => {
+        used.push(`${input.provider}/${input.model}`);
+        return { assistantText: "summary" };
+      },
+      prompt: PROMPT,
+      languageFor: () => "Korean",
+      resolveDefaultModel: async () => current,
+      logger: new InMemoryStructuredLogger(),
+    });
+    const session = { sessionId: "s1", sessionKey: normalizeStoreSessionKey("s1") };
+    await injected!.compact(session, [{ role: "user", content: "hi" }]);
+    current = { provider: "anthropic", model: "claude-b" };
+    await injected!.compact(session, [{ role: "user", content: "hi" }]);
+    expect(used).toEqual(["google/gemini-9-flash", "anthropic/claude-b"]);
+  });
+
+  it("T-2167 S2 기본 모델을 풀지 못하면 모델을 부르지 않고 실패로 답한다", async () => {
+    let injected: CompactionManager | undefined;
+    let calls = 0;
+    wireCompaction({
+      runtime: { setCompactionManager: (m) => { injected = m; } },
+      execute: async () => {
+        calls += 1;
+        return { assistantText: "summary" };
+      },
+      prompt: PROMPT,
+      languageFor: () => "Korean",
+      resolveDefaultModel: async () => undefined,
+      logger: new InMemoryStructuredLogger(),
+    });
+    const entries = [{ role: "user" as const, content: "hi" }];
+    const result = await injected!.compact({ sessionId: "s1", sessionKey: normalizeStoreSessionKey("s1") }, entries, { onSummaryFailure: "fail" });
+    expect(result).toMatchObject({ ok: false, summaryFailure: "no-model" });
+    expect(entries).toEqual([{ role: "user", content: "hi" }]);
+    expect(calls).toBe(0);
   });
 });

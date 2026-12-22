@@ -91,6 +91,19 @@ describe("createLlmCompactionStrategy", () => {
     expect(prompt.split("Korean").length - 1).toBe(1);
   });
 
+  it("T-1938 2번 항목은 열린 일이 없을 때 적을 것(마지막 주제)을 말한다 — 없으면 모델이 요약 요청을 하던 일로 적는다", async () => {
+    const { strategy, inputs } = makeStrategy();
+
+    await strategy.summarise(ENTRIES, KEY);
+
+    const prompt = inputs[0]?.turn ?? "";
+    const secondItems = prompt.split("\n").filter((line) => line.startsWith("2. "));
+    expect(secondItems).toEqual(["2. What we are doing now; if nothing is open, the last topic we covered"]);
+    // 머리 주석(이유·측정)은 보내지 않는다.
+    expect(prompt).not.toContain("T-1938");
+    expect(prompt).not.toContain("Measured");
+  });
+
   it("B-3 prompts/compaction-summary.md 로 보낸 지시문은 골든과 언어 줄만 다르다", async () => {
     const { strategy, inputs } = makeStrategy();
 

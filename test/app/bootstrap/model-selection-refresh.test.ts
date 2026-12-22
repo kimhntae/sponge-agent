@@ -90,4 +90,13 @@ describe("createProfileFetcher — 다시 받기 요청", () => {
     const profiles = await fetcher()({ only: "local", previous: [entry("ollama", "m1")] });
     expect(idsOf(profiles, "ollama")).toEqual(["m2"]);
   });
+
+  it("T-2159 F07 전체를 다시 받을 때 실패한 업체는 직전 항목, 성공한 업체는 새 항목만", async () => {
+    listing.answers.set("openai", ["gpt-new"]);
+    const previous = [entry("anthropic", "old"), entry("openai", "old"), entry("ollama", "m1")];
+    const profiles = await fetcher()({ previous });
+    expect(idsOf(profiles, "anthropic")).toEqual(["old"]);
+    expect(idsOf(profiles, "openai")).toEqual(["gpt-new"]);
+    expect(idsOf(profiles, "ollama")).toEqual(["m1"]);
+  });
 });

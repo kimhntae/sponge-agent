@@ -5,6 +5,7 @@
  */
 import type { ModelProfileEntry } from "../../../contracts/gateway/payloads.js";
 import { parseGoogleListModels } from "../../../contracts/providers/google-models.js";
+import { compareModelVersions, type ModelVersion } from "../../../core/models/model-version.js";
 import { failureOfError, httpFailure, type ListModelsInput } from "../_common/list-models.js";
 import { bodySaysInvalidKey } from "./invalid-key.js";
 import { GEMINI_API_VERSION, GOOGLE_API_ROOT } from "./api-version.js";
@@ -12,11 +13,11 @@ import { GEMINI_API_VERSION, GOOGLE_API_ROOT } from "./api-version.js";
 /** Pattern excluding special variants not meant for chat responses (TTS, image, robotics, etc.). */
 const GOOGLE_NON_CHAT_VARIANT = /-(tts|image|robotics|computer-use|customtools)/;
 
-/** Extracts the generation number from an id shaped like "gemini-<major>[.<minor>]". Unversioned
+/** Extracts the generation from an id shaped like "gemini-<major>[.<minor>]". Unversioned
  *  aliases (e.g. gemini-flash-latest, gemini-pro-latest) return undefined. */
-function parseGeminiGeneration(id: string): number | undefined {
-  const match = id.match(/^gemini-(\d+(?:\.\d+)?)(?:-|$)/);
-  return match ? Number.parseFloat(match[1]!) : undefined;
+function parseGeminiGeneration(id: string): ModelVersion | undefined {
+  const match = id.match(/^gemini-(\d+)(?:\.(\d+))?(?:-|$)/);
+  return match ? { major: Number(match[1]), minor: Number(match[2] ?? 0) } : undefined;
 }
 
 /**
@@ -29,10 +30,13 @@ function parseGeminiGeneration(id: string): number | undefined {
 function keepModernGoogleGenerations(entries: ModelProfileEntry[]): ModelProfileEntry[] {
   const withGeneration = entries
     .map((entry) => ({ entry, generation: parseGeminiGeneration(entry.model) }))
-    .filter((x): x is { entry: ModelProfileEntry; generation: number } => x.generation !== undefined);
-  const generations = Array.from(new Set(withGeneration.map((x) => x.generation))).sort((a, b) => b - a);
-  const keep = new Set(generations.slice(0, 2));
-  return withGeneration.filter((x) => keep.has(x.generation)).map((x) => x.entry);
+    .filter((x): x is { entry: ModelProfileEntry; generation: ModelVersion } => x.generation !== undefined);
+  const newestFirst = withGeneration.map((x) => x.generation).sort((a, b) => compareModelVersions(b, a));
+  const distinct = newestFirst.filter((g, i) => i === 0 || compareModelVersions(g, newestFirst[i - 1]!) !== 0);
+  const keep = distinct.slice(0, 2);
+  return withGeneration
+    .filter((x) => keep.some((g) => compareModelVersions(g, x.generation) === 0))
+    .map((x) => x.entry);
 }
 
 /**

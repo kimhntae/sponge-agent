@@ -102,7 +102,7 @@ describe("createProfilesAccessor — 저장한 목록과 켜진 업체 (T-2121)"
     const providers = ["anthropic", "ollama"];
     writeFile({ profiles: [CLAUDE, LLAMA], fetchedAt: NOW - MINUTE, providers });
     const t = start(providers, undefined, true);
-    await t.accessor.refreshLocalServers();
+    await t.accessor.refreshForPicker();
     expect(readFile()).toEqual({ profiles: [CLAUDE, LLAMA_NEW], fetchedAt: NOW - MINUTE, providers });
     const again = start(providers, undefined, true);
     expect((await again.ids()).sort()).toEqual(["claude-new", "llama-new"]);
@@ -122,7 +122,7 @@ describe("createProfilesAccessor — 저장한 목록과 켜진 업체 (T-2121)"
   it("T-2121 C13 로컬 갱신이 먼저 불려도 옛 업체의 목록이 신선한 캐시가 되지 않는다", async () => {
     writeFile({ profiles: [GPT, LLAMA], fetchedAt: NOW - MINUTE, providers: ["openai", "ollama"] });
     const t = start(["anthropic", "ollama"], async () => [CLAUDE, LLAMA_NEW], true);
-    await t.accessor.refreshLocalServers();
+    await t.accessor.refreshForPicker();
     expect((await t.ids()).sort()).toEqual(["claude-new", "llama-new"]);
     expect(t.full()).toHaveLength(1);
     expect(JSON.stringify(t.requests)).not.toMatch(/gpt-old|llama-old/);

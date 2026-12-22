@@ -10,6 +10,8 @@ import { telegramText } from "../../../../src/adapters/channels/telegram/telegra
 import { isOwnerCommandName } from "../../../../src/adapters/channels/telegram/owner-command-handler.js";
 import { parseOwnerCommand, parseSkillsCommand } from "../../../../src/core/commands/owner-command-parse.js";
 import { ALL_CHANNEL_DESCRIPTORS, CHANNEL_DESCRIPTORS } from "../../../../src/adapters/channels/descriptors.js";
+import { cliOwnerCommands } from "../../../../src/adapters/channels/cli/builtin-commands.js";
+import { cliText } from "../../../../src/adapters/channels/cli/cli-text.js";
 
 describe("Telegram 소유자 명령 원본 하나 — 처리와 프롬프트가 같은 목록을 읽는다 (T-1403)", () => {
   it("T1 어댑터 직접 처리 = stop·resume, 서비스 = project·skills·grants·bypass·structure·browser, 합친 목록은 둘의 합(중복 없음)", () => {
@@ -116,5 +118,22 @@ describe("Telegram 명령 형식 — 실제로 받는 것만 (T-2104)", () => {
         if (form !== undefined) expect(entry.description).not.toContain(form);
       }
     }
+  });
+});
+
+describe("/project 설명은 이름을 생략하면 어떻게 되는지 말한다 (T-2110)", () => {
+  it("T-2110 모델이 읽는 /project 뜻은 두 채널이 같고, 이름 없는 delete 는 고르는 것이라고 말한다", () => {
+    const { commands, grantsArgs } = cliText("en").slash;
+    const meaningIn = (list: readonly { readonly name: string; readonly description: string }[]) =>
+      list.find((command) => command.name === "project")?.description;
+    const cli = meaningIn(cliOwnerCommands(commands, grantsArgs));
+    expect(cli).toMatch(/delete without a name\b.*\bpick/i);
+    expect(meaningIn(CHANNEL_DESCRIPTORS.telegram.ownerCommands)).toBe(cli);
+  });
+
+  it("T-2110 한국어 /project 설명도 두 채널이 같고 같은 뜻이다", () => {
+    const cli = cliText("ko").slash.commands.project;
+    expect(cli).toMatch(/이름 없이 delete.*골라/);
+    expect(telegramText("ko").commands.project).toBe(cli);
   });
 });

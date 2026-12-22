@@ -201,7 +201,7 @@ describe("깨어남 신호 조립 (T-1236)", () => {
     const models = assembleModels({
       logger: new InMemoryStructuredLogger(),
       runtime: { setCompactionManager: (m: CompactionManager) => (manager = m) } as never,
-      defaultProfile: { provider: "anthropic", model: "m-1" } as never,
+      resolveDefaultModel: async () => ({ provider: "anthropic", model: "m-1" }),
       profilesAccessor: { refreshIfStale: async () => undefined, getProfiles: async () => [] } as never,
       prompts: realPrompts(),
       router: { execute: async () => ({ assistantText: "요약" }) } as never,

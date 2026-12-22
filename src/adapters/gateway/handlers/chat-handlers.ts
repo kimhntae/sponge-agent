@@ -69,7 +69,8 @@ export function buildChatHandlers(options: {
       reason: "default-model-mismatch",
       savedProfileId: check.mismatch.savedProfileId,
       fallbackProfileId: check.mismatch.fallbackProfileId,
-      profiles,
+      // The client opens its model picker with these, so they are the ones `models.list` shows.
+      profiles: profilesAccessor.pickerProfiles(profiles),
     };
   }
 

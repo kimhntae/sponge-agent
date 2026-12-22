@@ -44,6 +44,15 @@ import {
 import { SYSTEM_JOB_FAILURE_ALERT_THRESHOLD } from "../../../core/system-jobs/status.js";
 import { GatewayProtocolMismatchError, gatewayOneShotRequest } from "../../../adapters/channels/cli/gateway-rpc.js";
 import {
+  CHARACTER_MIN_COLUMNS,
+  SMALL_SCREENS,
+  ansiName,
+  ansiRowsBeside,
+  canShowCharacter,
+  fitsBesideCharacter,
+  smallCharacter,
+} from "../../../adapters/channels/cli/character-art.js";
+import {
   getDefaultCliLogPath,
   getDefaultConfigPath,
   getDefaultGatewayBootLogPath,
@@ -147,6 +156,12 @@ export interface LoadSample {
   readonly cpus: number;
 }
 
+/** The two things of a terminal stream the character needs: its width and its color depth. */
+export interface StatusScreen {
+  readonly columns?: number;
+  readonly getColorDepth?: () => number;
+}
+
 export interface GatewayCommandDeps {
   readonly manager: GatewayCommandManager;
   readonly platform: NodeJS.Platform;
@@ -190,6 +205,8 @@ export interface GatewayCommandDeps {
   readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly stdout: (text: string) => void;
+  /** What the terminal behind `stdout` can show; a pipe answers neither. Decides the character of `status`. */
+  readonly screen: StatusScreen;
   readonly stderr: (text: string) => void;
   /** Copy of the `sponge` command in the display language settled at process start. */
   readonly text: SpongeText;
@@ -566,8 +583,15 @@ async function handleStatus(deps: GatewayCommandDeps): Promise<number> {
   const { presence, query, proc } = await observeGatewayDetailed(deps);
   const port = String(gatewayPort(deps.env));
   const lines: string[] = [];
+  // The lines that may stand beside the face, each with how it reads there (without the indent or the headline prefix).
+  const beside = new Map<string, string>();
+  const main = (line: string, form: string = line.trimStart()): void => {
+    lines.push(line);
+    beside.set(line, form);
+  };
   if (!proc.running) {
-    lines.push(text.notRunning(runModeLabel(gatewayText, mode)));
+    const label = runModeLabel(gatewayText, mode);
+    main(text.notRunning(label), text.notRunningState(label));
     if (presence.state === "foreign") {
       lines.push(text.foreignOnPort(port, presence.pid));
     } else if (presence.state === "incompatible") {
@@ -576,7 +600,8 @@ async function handleStatus(deps: GatewayCommandDeps): Promise<number> {
       lines.push(text.portTaken(port));
     }
   } else {
-    lines.push(text.running(proc.pid, runModeLabel(gatewayText, mode)));
+    const label = runModeLabel(gatewayText, mode);
+    main(text.running(proc.pid, label), text.runningState(proc.pid, label));
     if (presence.state === "foreign") {
       // The responder is not this process. Another Gateway's keep-alive reasons are not shown as this one's.
       lines.push(text.reasonsUnavailable);
@@ -584,11 +609,11 @@ async function handleStatus(deps: GatewayCommandDeps): Promise<number> {
     } else if (presence.state === "incompatible") {
       lines.push(...incompatibleLines(deps, presence.gatewayProtocol, decideIncompatible(presence), "status"));
     } else if (query.kind !== "ok") {
-      lines.push(text.reasonsUnavailable);
+      main(text.reasonsUnavailable);
     } else if (query.status.keepAlive.length === 0) {
-      lines.push(text.reasonsNone);
+      main(text.reasonsNone);
     } else {
-      lines.push(text.reasons(formatKeepAliveReasons(gatewayText, query.status.keepAlive)));
+      main(text.reasons(formatKeepAliveReasons(gatewayText, query.status.keepAlive)));
     }
     if (presence.state === "running" && query.kind === "ok" && query.status.systemJobs) {
       lines.push(...formatSystemJobLines(gatewayText, query.status.systemJobs, Date.now()));
@@ -628,9 +653,46 @@ async function handleStatus(deps: GatewayCommandDeps): Promise<number> {
     lines.push(text.bootLog(daemonLogPathOf(deps)));
   }
   lines.push(text.log(deps.gatewayLogPath));
-  lines.push(proc.running ? text.howToStop : text.howToStart);
-  deps.stdout(`${lines.join("\n")}\n`);
+  main(proc.running ? text.howToStop : text.howToStart);
+  const face = statusFace(proc.running, presence, mode);
+  deps.stdout(`${withCharacter(face, deps.screen, lines, beside).join("\n")}\n`);
   return 0;
+}
+
+/**
+ * The face for what `status` found, from distinctions it already has. None where the Gateway is neither clearly
+ * up nor clearly down (another build, no answer, another process on the port) — a face there would claim one.
+ */
+function statusFace(processRunning: boolean, presence: GatewayPresence, mode: RunMode): keyof typeof SMALL_SCREENS | undefined {
+  if (processRunning) return presence.state === "running" ? "idle" : undefined;
+  if (presence.state !== "off") return undefined;
+  return mode === "service" ? "off" : "sleeping";
+}
+
+/** The name on the first row beside the face. A command name, so the same in every language. */
+const STATUS_NAME = "🧽 sponge gateway";
+
+/**
+ * `lines` with the character drawn: the name and the main lines that fit move beside it (each only there), and the
+ * rest follow below a blank line in their order. Unchanged where the character cannot be shown.
+ */
+function withCharacter(
+  face: keyof typeof SMALL_SCREENS | undefined,
+  screen: StatusScreen,
+  lines: readonly string[],
+  beside: ReadonlyMap<string, string>,
+): readonly string[] {
+  const columns = screen.columns ?? 0;
+  if (face === undefined || !canShowCharacter(screen) || columns < CHARACTER_MIN_COLUMNS) return lines;
+  const grid = smallCharacter(SMALL_SCREENS[face]);
+  const texts = [ansiName(STATUS_NAME)];
+  const below: string[] = [];
+  for (const line of lines) {
+    const form = beside.get(line);
+    if (form !== undefined && fitsBesideCharacter(grid, form, columns)) texts.push(form);
+    else below.push(line);
+  }
+  return [...ansiRowsBeside(grid, screen.getColorDepth?.() ?? 1, texts), "", ...below];
 }
 
 // ── Actions — return values, no output (shared with setup) ─
@@ -1595,6 +1657,7 @@ export function createRealGatewayDeps(locale: Locale): GatewayCommandDeps {
     waitUntilStopped: (pid, timeoutMs) => waitForProcessExit(pid, timeoutMs),
     corruptConfigNotice: () => corruptConfigNotice(getDefaultConfigPath(), { locale }),
     stdout: (text) => process.stdout.write(text),
+    screen: process.stdout,
     stderr: (text) => process.stderr.write(text),
     text: spongeText(locale),
   };

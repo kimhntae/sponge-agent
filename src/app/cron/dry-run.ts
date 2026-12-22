@@ -34,6 +34,13 @@
  * is the only time sponge looks at it: a job's runs do not check again. A check that cannot read the file, or
  * throws, lists the address as unchecked — never as allowed.
  *
+ * ## Sites the user could approve (T-2162)
+ *
+ * A `browser_open` refused with the rule `scheduled-not-persistent` would open once the site is approved always, so
+ * its site is reported (`approvableSites`) and the registration asks about it. This check only reports: it asks
+ * nothing and requests nothing from such a site. The addresses of the sites the user then allows come back through
+ * `checkRobots`, the same lookup as above.
+ *
  * ## Why a dedicated session key is used
  *
  * If the check run joined the job's real session, its transcript and registry cache would be
@@ -45,6 +52,7 @@ import {
   CRON_BLOCK_REASONS,
   type RobotsCheck,
   type RobotsVerdict,
+  type CronRobotsReport,
   type CronBlockReason,
   type CronBlockedTool,
   type CronDryRunPort,
@@ -53,6 +61,7 @@ import {
 import type { AttemptExecutor } from "../../contracts/execution.js";
 import { bashCommandOf } from "../../core/tools/bash-command.js";
 import { blockReasonOf, isPersistentLayerWrite } from "../../core/cron/block-reason.js";
+import { checkBrowserUrl } from "../../core/security/browser-url.js";
 import { isExternalTextReadTool } from "../security/tool-capability-tables.js";
 import {
   storeSessionKey,
@@ -77,6 +86,8 @@ const DRY_RUN_TIMEOUT_MS = 180_000;
 /** The most addresses one check looks up `robots.txt` for — each is one outside request at registration. */
 export const MAX_ROBOTS_CHECKS = 10;
 
+type CheckModel = { readonly provider: string; readonly model: string };
+
 export type CronDryRunOptions = {
   /**
    * **A getter.** The check must use a session executor with the tool registry attached (without a
@@ -85,10 +96,10 @@ export type CronDryRunOptions = {
    */
   readonly executor: () => AttemptExecutor | undefined;
   /**
-   * The model for the check. **A getter, for the reason above:** default profile resolution runs later.
+   * The model for the check, asked for each check: the default model can change while the Gateway runs.
    * If unknown, the check is not run and is reported as a failure (it does not stay silent).
    */
-  readonly resolveModel: () => { readonly provider: string; readonly model: string } | undefined;
+  readonly resolveModel: () => CheckModel | undefined | Promise<CheckModel | undefined>;
   /**
    * Reads a site's `robots.txt` for an address the job's browser would open. Required, so an assembly that
    * forgets it does not compile — a missing check would read as "nothing to tell".
@@ -103,9 +114,10 @@ export type CronDryRunOptions = {
 
 export function createCronDryRun(options: CronDryRunOptions): CronDryRunPort {
   return {
+    checkRobots: (urls) => lookUpRobots(options, urls),
     async inspect({ prompt, sessionKey }): Promise<CronDryRunReport> {
       const executor = options.executor();
-      const modelRef = options.resolveModel();
+      const modelRef = await options.resolveModel();
       if (!executor || !modelRef) {
         options.logger?.warn("cron.dry_run.failed", { reason: "executor_unavailable" });
         return { ok: false, reason: "The executor or the model for the check is not ready." };
@@ -130,6 +142,10 @@ export function createCronDryRun(options: CronDryRunOptions): CronDryRunPort {
       let readsExternalContent = false;
       /** A check denied a write to the personal or instruction layer. */
       let writesPersistentLayers = false;
+      /** Site → its addresses, refused only for want of a persistent approval. A `Map` keeps the order they came in. */
+      const approvable = new Map<string, Set<string>>();
+      /** A site refusal that no approval lifts. */
+      let otherSiteBlocked = false;
 
       /**
        * The call a refusal belongs to: its own id when known, else the first unsettled, unrefused call with
@@ -193,9 +209,17 @@ export function createCronDryRun(options: CronDryRunOptions): CronDryRunPort {
             // mean "this job cannot use that tool". Cron has no one to approve, so a command that
             // needs approval for an outside path is refused too, and counts here.
             const reasons = blocked.get(call.name) ?? new Set<CronBlockReason>();
-            reasons.add(blockReasonOf(denial));
+            const reason = blockReasonOf(denial);
+            reasons.add(reason);
             blocked.set(call.name, reasons);
             if (isPersistentLayerWrite(denial)) writesPersistentLayers = true;
+            if (reason === "browser-site") {
+              const url = denial.rule === "scheduled-not-persistent" ? browserOpenUrl(call.name, call.input) : undefined;
+              const address = url === undefined ? undefined : checkBrowserUrl(url);
+              if (url !== undefined && address?.ok) {
+                approvable.set(address.host, (approvable.get(address.host) ?? new Set<string>()).add(url));
+              } else otherSiteBlocked = true;
+            }
             const inputKey = stableKey(call.input);
             const matched = matchCall(call.id, call.name, inputKey);
             const seen = matched === undefined ? undefined : calls.get(matched);
@@ -231,22 +255,7 @@ export function createCronDryRun(options: CronDryRunOptions): CronDryRunPort {
         if (isExternalTextReadTool(call.name)) readsExternalContent = true;
         if (call.openUrl !== undefined && !openUrls.includes(call.openUrl)) openUrls.push(call.openUrl);
       }
-      const robotsDisallowed: string[] = [];
-      const robotsUnchecked: string[] = [];
-      for (const url of openUrls.slice(0, MAX_ROBOTS_CHECKS)) {
-        const verdict = await checkRobots(options.robots, url, options.logger);
-        if (verdict === "disallowed") robotsDisallowed.push(url);
-        else if (verdict === "unchecked") robotsUnchecked.push(url);
-      }
-      // A log of its own, only when the job's browser would open something: the completion log's fields stay as
-      // they were for every check that never touches the browser.
-      if (openUrls.length > 0) {
-        options.logger?.info("cron.dry_run.robots", {
-          checked: Math.min(openUrls.length, MAX_ROBOTS_CHECKS),
-          disallowed: robotsDisallowed.length,
-          unchecked: robotsUnchecked.length,
-        });
-      }
+      const robots = await lookUpRobots(options, openUrls);
 
       const blockedTools: CronBlockedTool[] = [...blocked.keys()].sort().map((tool) => ({
         tool,
@@ -265,11 +274,37 @@ export function createCronDryRun(options: CronDryRunOptions): CronDryRunPort {
         unavailableTools,
         readsExternalContent,
         writesPersistentLayers,
-        robotsDisallowed,
-        robotsUnchecked,
+        ...robots,
+        approvableSites: [...approvable].map(([site, urls]) => ({ site, urls: [...urls] })),
+        otherSiteBlocked,
       };
     },
   };
+}
+
+/** Looks up `robots.txt` for the first `MAX_ROBOTS_CHECKS` of `urls`, which the caller made distinct. */
+async function lookUpRobots(
+  options: Pick<CronDryRunOptions, "robots" | "logger">,
+  urls: readonly string[],
+): Promise<CronRobotsReport> {
+  const robotsDisallowed: string[] = [];
+  const robotsUnchecked: string[] = [];
+  const looked = urls.slice(0, MAX_ROBOTS_CHECKS);
+  for (const url of looked) {
+    const verdict = await checkRobots(options.robots, url, options.logger);
+    if (verdict === "disallowed") robotsDisallowed.push(url);
+    else if (verdict === "unchecked") robotsUnchecked.push(url);
+  }
+  // A log of its own, only when the job's browser would open something: the completion log's fields stay as
+  // they were for every check that never touches the browser.
+  if (looked.length > 0) {
+    options.logger?.info("cron.dry_run.robots", {
+      checked: looked.length,
+      disallowed: robotsDisallowed.length,
+      unchecked: robotsUnchecked.length,
+    });
+  }
+  return { robotsDisallowed, robotsUnchecked };
 }
 
 /** The address a `browser_open` call asks for, or undefined for any other call or an input without one. */

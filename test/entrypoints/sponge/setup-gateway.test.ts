@@ -142,6 +142,7 @@ function harness(initial: Partial<World> = {}, manager: Partial<GatewayCommandMa
     },
     corruptConfigNotice: async () => undefined,
     stdout: (t) => out.push(t),
+    screen: {},
     stderr: (t) => out.push(t),
     now: () => world.clock,
     sleep: async (ms) => {

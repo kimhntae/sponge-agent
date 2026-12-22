@@ -7,9 +7,11 @@
  *
  * The user's words are in `contracts/copy/<locale>/cron-tool.json`, the model's in the model-copy catalog
  * (`results.cronPrecheck`). Both shapes are the same, so one renderer builds both sentences from one set of
- * findings. The English words are equal today; they are kept apart so that tidying a screen text does not
- * change what the model reads. `blocked`, `unavailable` and `persistence` end with the same closing sentence: a pre-check
- * is a result, not a promise about the run. Tool names are inserted unchanged.
+ * findings. They are kept apart so that tidying a screen text does not change what the model reads. The English
+ * words are equal except two browser reasons, measured on the model: `browser-site` adds that opening the site in the
+ * conversation does not count (T-1946), and `browser-logged-in` adds what the job cannot do because of it (T-2161).
+ * `blocked`, `unavailable` and `persistence` end with the same closing sentence: a pre-check is a result, not a
+ * promise about the run. Tool names are inserted unchanged.
  */
 import { mapLocales, type Locale } from "../../../contracts/config/locale.js";
 import { CATALOGS } from "../../../contracts/copy/catalogs.js";
@@ -31,6 +33,10 @@ type CronToolWords = {
   robotsDisallowed: string;
   /** Addresses whose `robots.txt` could not be read — told, never passed over as allowed. */
   robotsUnchecked: string;
+  /** Sites the user just approved always, and that the steps after them were not checked (T-2162). */
+  sitesApproved: string;
+  /** Sites the user approved whose approval could not be saved. */
+  sitesUnsaved: string;
   persistence: string;
 };
 
@@ -48,6 +54,8 @@ export function bindCronToolWords(c: CronToolWords) {
     /** `urls` is the rendered list, joined by the caller like `tools`. */
     robotsDisallowed: (urls: string): string => fillTemplate(c.robotsDisallowed, { urls }),
     robotsUnchecked: (urls: string): string => fillTemplate(c.robotsUnchecked, { urls }),
+    sitesApproved: (sites: string): string => fillTemplate(c.sitesApproved, { sites }),
+    sitesUnsaved: (sites: string): string => fillTemplate(c.sitesUnsaved, { sites }),
     persistence: c.persistence,
   };
 }

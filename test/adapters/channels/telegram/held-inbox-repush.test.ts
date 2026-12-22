@@ -148,3 +148,67 @@ describe("HeldInboxRepush (T-1660)", () => {
     expect(t.pending.map((p) => p.ms)).toEqual([30_000]);
   });
 });
+
+describe("보관함을 다 비우고 멈춘 사실 (T-2138)", () => {
+  const CLEARED = "telegram.missed.repush_cleared";
+
+  it.each([
+    ["첫 시도", [true], 1],
+    ["세 번째 시도", [false, false, true], 3],
+  ] as const)("%s에 다 비우면 info 한 줄에 몇 번째였는지 남는다", async (_name, results, attempt) => {
+    const left: boolean[] = [...results];
+    const { t, logger, repush } = setup(async () => left.shift()!);
+    repush.kick();
+    while (t.pending.length > 0) await fireNext(t);
+    expect(left).toEqual([]);
+    expect(events(logger, CLEARED)).toMatchObject([{ level: "info", attempt }]);
+  });
+
+  it("다 비운 뒤 낡은 타이머가 깨어나도 한 줄 그대로다", async () => {
+    const { t, logger, repush } = setup(async () => true);
+    repush.kick();
+    repush.kick(); // 앞 타이머는 낡은 것이 된다
+    const stale = t.pending.shift()!;
+    await fireNext(t);
+    stale.fn();
+    await flush();
+    expect(events(logger, CLEARED)).toHaveLength(1);
+  });
+
+  it.each([
+    ["계속 남으면", async () => false],
+    ["계속 던지면", async () => Promise.reject(new Error("boom"))],
+  ])("%s 남기지 않는다", async (_name, push) => {
+    const { t, logger, repush } = setup(push);
+    repush.kick();
+    while (t.pending.length > 0) await fireNext(t);
+    expect(events(logger, CLEARED)).toHaveLength(0);
+    expect(events(logger, "telegram.missed.repush_gave_up")).toHaveLength(1);
+  });
+
+  it("도는 중 새 실패가 들어오면 남기지 않고, 다시 시작해 비웠을 때 1 부터 센다", async () => {
+    const releases: Array<(v: boolean) => void> = [];
+    const { t, logger, repush } = setup(() => new Promise<boolean>((r) => void releases.push(r)));
+    repush.kick();
+    await fireNext(t);
+    repush.kick();
+    releases.shift()!(true);
+    await flush();
+    expect(events(logger, CLEARED)).toHaveLength(0);
+    await fireNext(t);
+    releases.shift()!(true);
+    await flush();
+    expect(events(logger, CLEARED)).toMatchObject([{ attempt: 1 }]);
+  });
+
+  it.each(["settle", "stop"] as const)("도는 중 %s 로 끝나면 남기지 않는다", async (end) => {
+    let release!: (v: boolean) => void;
+    const { t, logger, repush } = setup(() => new Promise<boolean>((r) => (release = r)));
+    repush.kick();
+    await fireNext(t);
+    repush[end]();
+    release(true);
+    await flush();
+    expect(events(logger, CLEARED)).toHaveLength(0);
+  });
+});

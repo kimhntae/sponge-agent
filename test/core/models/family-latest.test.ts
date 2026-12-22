@@ -41,3 +41,16 @@ describe("resolveLiveAliases", () => {
     expect(resolveLiveAliases([])).toEqual({});
   });
 });
+
+describe("T-2166 부 번호 10 이상", () => {
+  it("F1 5.10 이 5.9·5.1 보다 최신이다 — 목록 순서와 무관", () => {
+    const list = [a("claude-opus-5-9"), a("claude-opus-5-10"), a("claude-opus-5-1")];
+    expect(resolveFamilyLatest(list, "opus")).toBe("claude-opus-5-10");
+    expect(resolveFamilyLatest([...list].reverse(), "opus")).toBe("claude-opus-5-10");
+  });
+
+  it("F2 같은 5.10 이면 날짜 없는 ID를 고른다", () => {
+    const list = [a("claude-opus-5-10-20261201"), a("claude-opus-5-10"), a("claude-opus-5-9")];
+    expect(resolveFamilyLatest(list, "opus")).toBe("claude-opus-5-10");
+  });
+});

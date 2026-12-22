@@ -24,7 +24,7 @@
 
 /**
  * Why the check saw a tool refused, in words the user can act on. Picked from the refusal's layer and
- * path rule by `core/cron/block-reason.ts`; anything it cannot name more precisely is `policy`.
+ * rule by `core/cron/block-reason.ts`; anything it cannot name more precisely is `policy`.
  */
 export const CRON_BLOCK_REASONS = [
   "instruction-write",
@@ -33,6 +33,8 @@ export const CRON_BLOCK_REASONS = [
   "scheduled-tool",
   /** The browser would not open the site in a scheduled run — no persistent approval, or an inner address (T-1472). */
   "browser-site",
+  /** The job opens the logged-in window, which a scheduled run never opens — no approval changes it (T-2161). */
+  "browser-logged-in",
   "policy",
 ] as const;
 
@@ -42,6 +44,19 @@ export type CronBlockReason = (typeof CRON_BLOCK_REASONS)[number];
 export type CronBlockedTool = {
   readonly tool: string;
   readonly reasons: readonly CronBlockReason[];
+};
+
+/**
+ * A site the job's browser would open in the anonymous window once the user approves it always (T-2162). `site` is the
+ * host the browser verdict judges; `urls` are the addresses on it the job asked for, each once. Sites are listed once,
+ * in the order the job asked for them.
+ */
+export type CronApprovableSite = { readonly site: string; readonly urls: readonly string[] };
+
+/** What the `robots.txt` lookups found — the two lists of the report, on their own. */
+export type CronRobotsReport = {
+  readonly robotsDisallowed: readonly string[];
+  readonly robotsUnchecked: readonly string[];
 };
 
 export type CronDryRunReport =
@@ -64,6 +79,10 @@ export type CronDryRunReport =
    * `browser_open` call no check refused) that the site's `robots.txt` asks crawlers to stay out of, and those
    * whose `robots.txt` could not be read. Required for the same reason: an empty list must mean "checked, nothing
    * to tell", never "not looked at".
+   *
+   * `approvableSites` (T-2162) are the sites refused only because they have no persistent approval: the registration
+   * asks the user about each. `otherSiteBlocked` says a `browser-site` refusal had another cause (an address inside
+   * the user's computer), which no approval lifts. Both come from the refusal's rule, never from its sentence.
    */
   | {
       readonly ok: true;
@@ -73,6 +92,8 @@ export type CronDryRunReport =
       readonly writesPersistentLayers: boolean;
       readonly robotsDisallowed: readonly string[];
       readonly robotsUnchecked: readonly string[];
+      readonly approvableSites: readonly CronApprovableSite[];
+      readonly otherSiteBlocked: boolean;
     }
   /**
    * The check itself failed (provider error, timeout, etc.).
@@ -99,6 +120,13 @@ export interface CronDryRunPort {
     /** Session key the job actually runs under; used for project attribution (usage totals, skill root). */
     readonly sessionKey: string;
   }): Promise<CronDryRunReport>;
+
+  /**
+   * The same `robots.txt` lookup `inspect` makes, for the addresses of sites the user approved after it (T-2162).
+   * Separate, so nothing is requested from a site before the user allowed it. The same limit applies per call.
+   * Implementations must not throw.
+   */
+  checkRobots(urls: readonly string[]): Promise<CronRobotsReport>;
 }
 
 /**

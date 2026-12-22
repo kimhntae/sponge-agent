@@ -16,7 +16,7 @@ English · [한국어](README.ko.md)
 
 ## 🚀 Quick start
 
-You need Node 22.12 or newer and one way to reach a model — an API key, a logged-in Claude Code CLI, or a local model server.
+**sponge is for macOS** (Linux and Windows → [Status](#-status)). You need Node 22.12 or newer and one way to reach a model — an API key, a logged-in Claude Code CLI, or a local model server.
 
 ```bash
 npm i -g sponge-agent
@@ -78,18 +78,27 @@ Make one project for each thing you work on. Its folders, memory, to-dos, conver
 | **🔀 Models** | Use cloud or local models, fall back when one fails, and see the tokens used. | [Models](docs/en/01-installation.md#choosing-the-model) · [Usage](docs/en/02-cli-repl.md#viewing-token-usage-and-context-composition-usage) |
 | **↩️ Cleanup** | Folder cleanup is only proposed; files are archived, not deleted, so you can undo it. | [Cleanup](docs/en/10-folder-access.md#structure-cleanup-proposals-structure) |
 
-## 🔒 Safety by location, not by instruction
+## 🔒 An agent you can hand work to with peace of mind
 
-It runs commands on your computer, so instead of asking the model not to touch things, it puts them where the agent cannot reach.
+**🏠 Work happens inside the project folder**<br>
+Each project works in its own folder, and asks first when it needs one of your other folders.
 
-- Conversation records, approval records, settings, credentials (`~/.ssh`, `~/.aws`) and other projects sit in sealed zones outside the home; approval cannot open them.
-- Any other folder asks first. You allow it once, for this session or permanently, and take it back with `/grants`. The shared zone and the system temp folder do not ask.
-- Scheduled runs have no one watching, so they get no personal memory and cannot change the files that become later conversations' instructions. Skill drafts, too, switch on only when you approve them.
-- Shell commands are isolated at the operating-system level; where isolation can't be applied, the shell tool is switched off.
+**🙋 You decide how far permission goes**<br>
+Allow it once, for this session or permanently, then review what you granted at a glance and take it back any time.
 
-One thing location alone cannot stop is a "do this" hidden in a web page or file. Known tricks are scanned for and blocked or flagged before the agent reads them, and the agent is told to treat what it reads as material, not instructions. That is not a perfect defense, which is why what it can reach is kept as narrow as above.
+**🔑 You do the logging in yourself**<br>
+You type your password into the browser window, and it is not handed to the agent.
 
-Rules per zone and limits → [Folder access](docs/en/10-folder-access.md) · Reporting a vulnerability → [SECURITY.md](SECURITY.md)
+**💳 Important actions are confirmed with you**<br>
+Paying or posting on a site you are logged in to goes through your approval.
+
+**🗄️ Sensitive information is protected separately**<br>
+SSH keys, AWS credentials and conversation records are kept where the agent does not reach.
+
+**⏰ More careful when running on its own**<br>
+Scheduled jobs run without your personal memory or logins, with narrower permissions.
+
+Detailed rules and limits → [Folder access](docs/en/10-folder-access.md) · Reporting a vulnerability → [SECURITY.md](SECURITY.md)
 
 ## ⚙️ How it works
 
@@ -118,7 +127,7 @@ Full table of contents → [docs/en/README.md](docs/en/README.md)
 ## 🚧 Status
 
 An early 0.x release — behavior may change when the version goes up; changes are listed in [CHANGELOG.md](CHANGELOG.md).
-Verified on macOS. Linux is outside this version's verification scope — shell isolation (bubblewrap) was checked on real Linux, but service registration (systemd) was not. On Windows the shell tool is not available.
+Made for macOS and verified there. Linux is outside this version's verification scope — shell isolation (bubblewrap) was checked on real Linux, but service registration (systemd) was not. Windows has not been tested yet, and the shell tool and always-on mode (service registration) are not available there.
 Contributing → [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## 📄 License

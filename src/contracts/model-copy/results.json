@@ -68,7 +68,7 @@
     "changedWhileWaiting": "The profile file changed while waiting, so nothing was written. Try again.",
     "writeFailed": "The profile could not be written. It was not changed.",
     "updated": "The user profile (USER.md) was updated.\n{{summary}}",
-    "tellUser": "Tell the user what was changed."
+    "tellUser": "It was saved without an approval window; nothing is waiting for approval. Tell the user what was changed."
   },
   "skillWrite": {
     "draftSaved": "Draft saved for skill \"{{name}}\" (pending approval). The skill is NOT active yet and will not appear in <available_skills> until the owner approves it. {{shared:approveCommand}} The draft notice there also has an approve button. {{shared:skillToolsOnly}} A SKILL.md written straight into the skills folder stays off until the owner approves it. The user has already been shown a notice with the approval instructions, so do not repeat them — just say in one short line that the draft is saved and waiting for their approval.",
@@ -141,12 +141,15 @@
       "personal": "personal memory",
       "outside-path": "a path outside the project",
       "scheduled-tool": "a tool scheduled runs cannot use",
-      "browser-site": "a site not approved always, or one the browser never opens",
+      "browser-site": "a site that stays blocked until the user approves it always (opening it in this conversation does not count), or one the browser never opens",
+      "browser-logged-in": "the logged-in window, which a scheduled run never opens, even for a site the user approved always — so this job cannot read a page that needs the user's login",
       "policy": "policy"
     },
     "unavailable": "⚠️ Pre-check: these tools are not available in this environment (not registered — e.g. no {{tool:bash}}), so a job that runs a skill may not work when it fires — {{tools}}. This is a pre-check result and does not guarantee the behavior when the job fires.",
     "robotsDisallowed": "⚠️ Pre-check: the site's robots.txt asks automated visitors to stay out of these addresses this job's browser would open — {{urls}}. The job is registered. Tell the user and ask whether to keep it; if they want it gone, delete it with {{tool:cron_delete}}. Do not change the instruction to get around robots.txt.",
     "robotsUnchecked": "⚠️ Pre-check: the robots.txt of these addresses this job's browser would open could not be read, so whether the site keeps automated visitors out was not checked — {{urls}}. The job is registered; tell the user it was not checked.",
+    "sitesApproved": "⚠️ Pre-check: the user just approved these sites always, so the scheduled run can open them — {{sites}}. The check stopped before opening them, so the steps after that were not checked; tell the user that. The job is registered and needs no change.",
+    "sitesUnsaved": "⚠️ The user approved these sites always, but the approval could not be saved, so the scheduled run cannot open them — {{sites}}. Tell the user; the job is registered.",
     "persistence": "⚠️ Pre-check: this job reads text written by others and also tries to write memory or instruction files that later sessions trust — text it reads could end up there. This pre-check sees only the instruction at registration; instructions hidden in text read while the job runs are not covered. This is a pre-check result and does not guarantee the behavior when the job fires."
   },
   "bash": {

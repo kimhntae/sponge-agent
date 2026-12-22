@@ -11,6 +11,7 @@ import type {
   CronRegistrationEntry,
 } from "../../../../src/contracts/cron/registrar.js";
 import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
+import { noRobots } from "../../../helpers/passing-dry-run.js";
 
 const createCronToolRegistry = (deps: Parameters<typeof createCronTools>[0]) =>
   new CompositeToolRegistry(createCronTools(deps));
@@ -244,7 +245,7 @@ describe("cron_create", () => {
       now: () => FIXED_NOW,
       timeZone: "Asia/Seoul",
       requestApproval,
-      dryRun: { inspect: async () => ({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] }) },
+      dryRun: { checkRobots: noRobots, inspect: async () => ({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false }) },
     });
     await expect(
       registry.executeTool("cron_create", { when: "2026-12-01T09:00:00Z", prompt: "x", project: "news" }, SIGNAL),
@@ -607,7 +608,7 @@ function withDryRun(report: CronDryRunReport | Error, notice?: NoticeCallback) {
     getSessionKey: () => "project:p1:cron:job-1",
     now: () => FIXED_NOW,
     timeZone: "Asia/Seoul",
-    dryRun: { inspect },
+    dryRun: { checkRobots: noRobots, inspect },
     ...(notice ? { getNotice: () => notice } : {}),
   });
   return { registry, addJob, inspect };
@@ -624,7 +625,7 @@ describe("cron_create — 사전 점검 경고 (G6·OQ4)", () => {
     ) as Promise<string>;
 
   it("막히는 도구가 있으면 경고를 덧붙이되 등록은 성공한다", async () => {
-    const { registry, addJob } = withDryRun({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }, { tool: "write_file", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    const { registry, addJob } = withDryRun({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }, { tool: "write_file", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
 
     const out = await create(registry);
 
@@ -635,7 +636,7 @@ describe("cron_create — 사전 점검 경고 (G6·OQ4)", () => {
   });
 
   it("막히는 도구가 없으면 경고를 붙이지 않는다 — 평시엔 아무것도 늘지 않는다", async () => {
-    const { registry } = withDryRun({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    const { registry } = withDryRun({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
 
     const out = await create(registry);
 
@@ -665,7 +666,7 @@ describe("cron_create — 사전 점검 경고 (G6·OQ4)", () => {
   });
 
   it("점검은 예약 메시지와 잡의 세션 키를 받는다", async () => {
-    const { registry, inspect } = withDryRun({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    const { registry, inspect } = withDryRun({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
 
     await create(registry);
 
@@ -690,7 +691,7 @@ describe("cron_create — 사전 점검 경고 (G6·OQ4)", () => {
   // run 20261003_cron-skillrun-warning §5 CS-15~CS-19 — 등록되지 않은 도구(환경 문제)는 막힌 도구(정책 문제)와 다른 경고다.
   describe("등록되지 않은 도구 경고 (unavailableTools)", () => {
     it("CS-15 등록은 성공하고 skill_run이 든 별도 경고와 한계 문장이 붙는다", async () => {
-      const { registry, addJob } = withDryRun({ ok: true, blockedTools: [], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+      const { registry, addJob } = withDryRun({ ok: true, blockedTools: [], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
 
       const out = await create(registry);
 
@@ -703,7 +704,7 @@ describe("cron_create — 사전 점검 경고 (G6·OQ4)", () => {
     });
 
     it("CS-16 막힌 도구와 등록되지 않은 도구가 함께 있으면 서로 다른 두 경고를 모두 낸다", async () => {
-      const { registry, addJob } = withDryRun({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+      const { registry, addJob } = withDryRun({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
 
       const out = await create(registry);
 
@@ -714,7 +715,7 @@ describe("cron_create — 사전 점검 경고 (G6·OQ4)", () => {
     });
 
     it("CS-17 둘 다 비어 있으면 경고도 응답 변화도 없다", async () => {
-      const { registry } = withDryRun({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+      const { registry } = withDryRun({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
 
       const out = await create(registry);
 
@@ -723,7 +724,7 @@ describe("cron_create — 사전 점검 경고 (G6·OQ4)", () => {
     });
 
     it("CS-18 막힌 도구만 있으면 기존 경고 문구가 그대로다 (비회귀)", async () => {
-      const { registry } = withDryRun({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+      const { registry } = withDryRun({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
 
       const out = await create(registry);
 
@@ -732,7 +733,7 @@ describe("cron_create — 사전 점검 경고 (G6·OQ4)", () => {
     });
 
     it("CS-19 등록되지 않은 도구만 있어도 등록은 거부되지 않는다", async () => {
-      const { registry, addJob } = withDryRun({ ok: true, blockedTools: [], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+      const { registry, addJob } = withDryRun({ ok: true, blockedTools: [], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
 
       await create(registry);
 
@@ -753,7 +754,7 @@ describe("cron_create — 경고는 사용자에게도 직접 간다 (감사 #4)
    */
   it("막히는 도구가 있으면 notice로도 발행한다", async () => {
     const notice = vi.fn();
-    const { registry } = withDryRun({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] }, notice);
+    const { registry } = withDryRun({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false }, notice);
 
     const out = await create(registry);
 
@@ -776,7 +777,7 @@ describe("cron_create — 경고는 사용자에게도 직접 간다 (감사 #4)
 
   it("경고가 없으면 notice도 없다 — 평시엔 아무것도 늘지 않는다", async () => {
     const notice = vi.fn();
-    const { registry } = withDryRun({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] }, notice);
+    const { registry } = withDryRun({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false }, notice);
 
     await create(registry);
 
@@ -784,7 +785,7 @@ describe("cron_create — 경고는 사용자에게도 직접 간다 (감사 #4)
   });
 
   it("notice 경로가 없어도 등록은 그대로 성공한다", async () => {
-    const { registry, addJob } = withDryRun({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    const { registry, addJob } = withDryRun({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
 
     const out = await create(registry);
 
@@ -814,7 +815,7 @@ describe("cron_create — 등록 직후 안내 registrationNotice (D6)", () => {
       now: () => FIXED_NOW,
       timeZone: "Asia/Seoul",
       getNotice: () => notice,
-      ...(options.dryRun ? { dryRun: { inspect: async () => options.dryRun! } } : {}),
+      ...(options.dryRun ? { dryRun: { checkRobots: noRobots, inspect: async () => options.dryRun! } } : {}),
       ...(options.registrationNotice ? { registrationNotice: options.registrationNotice } : {}),
     });
     const create = (when = "0 9 * * *") =>
@@ -859,7 +860,7 @@ describe("cron_create — 등록 직후 안내 registrationNotice (D6)", () => {
   it("V-68 사전 점검 경고와 안내가 둘 다 나오고 순서는 경고 → 안내다", async () => {
     const h = withNotice({
       registrationNotice: () => BOTH,
-      dryRun: { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] },
+      dryRun: { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false },
     });
     const out = await h.create();
     expect(out.indexOf("bash")).toBeGreaterThan(0);
@@ -897,9 +898,9 @@ describe("cron 도구 결과의 언어", () => {
 
   it.each<[string, CronDryRunReport, string]>([
     ["점검 실패", { ok: false, reason: "provider down" }, FAILED],
-    ["막히는 도구", { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] }, BLOCKED],
-    ["쓸 수 없는 도구", { ok: true, blockedTools: [], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] }, UNAVAILABLE],
-    ["둘 다", { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] }, `${BLOCKED}\n${UNAVAILABLE}`],
+    ["막히는 도구", { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false }, BLOCKED],
+    ["쓸 수 없는 도구", { ok: true, blockedTools: [], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false }, UNAVAILABLE],
+    ["둘 다", { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false }, `${BLOCKED}\n${UNAVAILABLE}`],
   ])("C1 N-20 사전 점검 경고(%s) — 사용자 알림은 옮기기 전과 글자까지 같고, 도구 결과에도 경고가 붙는다", async (_label, report, expected) => {
     const notice = vi.fn();
     const { registry } = withDryRun(report, notice);
@@ -917,7 +918,7 @@ describe("cron 도구 결과의 언어", () => {
   });
 
   it("C1 T1 경고를 뺀 등록 결과는 영어다 — 작업 id 와 다음 실행 시각은 그대로 들어 있다", async () => {
-    const { registry } = withDryRun({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    const { registry } = withDryRun({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
     const out = await create(registry);
     const base = out.slice(0, out.indexOf("\n"));
     expect(base).toMatch(/^✅ Scheduled \(id: cron:[0-9a-f-]{36}\) — next run: \d{4}-\d{2}-\d{2} \(\w{3}\) \d{2}:\d{2} UTC\+09:00 \(recurring\)$/);
@@ -925,7 +926,7 @@ describe("cron 도구 결과의 언어", () => {
   });
 
   it("T1 등록 실패·거부·목록·삭제 결과는 영어이고 넣은 값을 그대로 싣는다", async () => {
-    const { registry } = withDryRun({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    const { registry } = withDryRun({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
     const call = (name: string, input: unknown) => settledOf(registry.executeTool(name, input, SIGNAL_));
     const results = [
       await call("cron_create", { when: "not a schedule", prompt: "x" }),
@@ -946,7 +947,7 @@ describe("cron 도구 결과의 언어", () => {
   });
 
   it("T2 cron 도구의 설명과 인자 설명에 한글이 없다", async () => {
-    const { registry } = withDryRun({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    const { registry } = withDryRun({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
     const tools = await registry.listTools();
     expect(tools.length).toBeGreaterThanOrEqual(3);
     expect(JSON.stringify(tools)).not.toMatch(HANGUL);
@@ -959,9 +960,9 @@ describe("cron_create — 경고의 두 수신자", () => {
   const HANGUL = /[가-힣]/;
   const REPORTS: Array<[string, CronDryRunReport]> = [
     ["점검 실패", { ok: false, reason: "provider down" }],
-    ["막히는 도구", { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }, { tool: "write_file", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] }],
-    ["쓸 수 없는 도구", { ok: true, blockedTools: [], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] }],
-    ["둘 다", { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] }],
+    ["막히는 도구", { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }, { tool: "write_file", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false }],
+    ["쓸 수 없는 도구", { ok: true, blockedTools: [], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false }],
+    ["둘 다", { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false }],
   ];
 
   async function register(locale: "ko" | "en", report: CronDryRunReport) {
@@ -973,7 +974,7 @@ describe("cron_create — 경고의 두 수신자", () => {
       getSessionKey: () => "project:p1:cli:main",
       now: () => FIXED_NOW,
       timeZone: "Asia/Seoul",
-      dryRun: { inspect: async () => report },
+      dryRun: { checkRobots: noRobots, inspect: async () => report },
       getNotice: () => notice,
       registrationNotice: () => ({ forModel: "MODEL_NOTE", forUser: "USER_NOTE" }),
     });
@@ -1009,13 +1010,13 @@ describe("cron_create — 경고의 두 수신자", () => {
 
   it("N-24 알림의 종류와 순서는 언어와 무관하다 — 경고 다음에 세션 모드 안내", async () => {
     for (const locale of ["ko", "en"] as const) {
-      const h = await register(locale, { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+      const h = await register(locale, { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
       expect(h.notice.mock.calls.map(([kind]) => kind)).toEqual(["cron_dry_run", "cron_session_mode"]);
       expect(h.notice.mock.calls[1]![1]).toBe("USER_NOTE");
       expect(h.out.endsWith("\nℹ️ MODEL_NOTE")).toBe(true);
       expect(h.out).not.toContain("USER_NOTE");
     }
-    const quiet = await register("en", { ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    const quiet = await register("en", { ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
     expect(quiet.notice.mock.calls.map(([kind]) => kind)).toEqual(["cron_session_mode"]);
     expect(quiet.warning).toBe("");
   });
@@ -1037,8 +1038,8 @@ describe("cron_create — 알림이 도구 결과의 대응 줄을 싣는다", (
 
   const SIGNAL_ = new AbortController().signal;
   const NOTE = { forModel: "This schedule runs only while the Gateway is up.", forUser: "이 예약은 Gateway 가 떠 있는 동안만 실행됩니다." };
-  const BLOCKED: CronDryRunReport = { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }, { tool: "write_file", reasons: ["policy"] }], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] };
-  const CLEAN: CronDryRunReport = { ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] };
+  const BLOCKED: CronDryRunReport = { ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }, { tool: "write_file", reasons: ["policy"] }], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false };
+  const CLEAN: CronDryRunReport = { ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false };
   const SITUATIONS = {
     none: { report: CLEAN, note: false },
     warning: { report: BLOCKED, note: false },
@@ -1059,7 +1060,7 @@ describe("cron_create — 알림이 도구 결과의 대응 줄을 싣는다", (
       getSessionKey: () => "project:p1:cli:main",
       now: () => FIXED_NOW,
       timeZone: "Asia/Seoul",
-      dryRun: { inspect: async () => report },
+      dryRun: { checkRobots: noRobots, inspect: async () => report },
       ...(withNotice ? { getNotice: () => notice } : {}),
       ...(note ? { registrationNotice: () => NOTE } : {}),
     });

@@ -927,7 +927,7 @@ describe("buildHistoryMessages — 거절된 run 의 사용자 줄은 안내로 
     expect(buildHistoryMessages(record("output-limit"), "RC")).toEqual(buildHistoryMessages(record(), "RC"));
   });
 
-  it.each(["empty", "incomplete-stream"])("R3 (T-1226) 새 cutOff %s 도 칸이 없는 것과 같은 결과 — 거절만 빠진다", (cutOff) => {
+  it.each(["empty", "incomplete-stream", "context-full"])("R3 (T-1226) 새 cutOff %s 도 칸이 없는 것과 같은 결과 — 거절만 빠진다", (cutOff) => {
     expect(buildHistoryMessages(record(cutOff), "RC")).toEqual(buildHistoryMessages(record(), "RC"));
   });
 

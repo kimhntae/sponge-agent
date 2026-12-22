@@ -85,6 +85,11 @@ interface DescriptorShape {
   readonly defaultContextWindow: number;
   /** `live`: list models through the family adapter (static list on failure). `static`: static list only. */
   readonly modelListing: "live" | "static";
+  /**
+   * openai-chat only: the server's official docs say that a request without an output token limit may run to the
+   * model's own maximum, so none is sent (T-2057). Absent: not documented, or documented as a smaller default.
+   */
+  readonly outputLimitOmittable?: true;
 }
 
 const DESCRIPTORS = [
@@ -121,7 +126,7 @@ const DESCRIPTORS = [
     keyHint: "sk-ant-...",
     keyPattern: { name: "anthropic_api_key", pattern: /sk-ant-[A-Za-z0-9_-]{20,}/ },
     // Same value as DEFAULT_MODEL_ALIASES.sonnet (pinned by test); the gateway passes the live latest instead.
-    fallbackModel: "claude-sonnet-5-5",
+    fallbackModel: "claude-sonnet-5-6",
     defaultContextWindow: 200_000,
     modelListing: "live",
   },
@@ -329,6 +334,8 @@ const DESCRIPTORS = [
     fallbackModel: null,
     defaultContextWindow: 8_192,
     modelListing: "live",
+    // `num_predict` defaults to -1 (no limit) in the Modelfile reference; `max_tokens` would override it.
+    outputLimitOmittable: true,
   },
   {
     id: "lmstudio",

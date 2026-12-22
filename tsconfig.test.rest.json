@@ -1,0 +1,6 @@
+{
+  // One of the three parts `pnpm typecheck:test` runs — see tsconfig.test.json. It inherits the whole `include` and only takes out
+  // the folders the other two parts check, so a new test folder is checked here without anyone listing it.
+  "extends": "./tsconfig.test.json",
+  "exclude": ["node_modules", "dist", "test/adapters", "test/app", "test/core"]
+}

@@ -1,7 +1,7 @@
 {
   "protocol": 47,
   "scheme": 3,
-  "fingerprint": "c5e0618a30ca2425f58f455dd129b413f9d744fccb4fde3f33891376af61bd98",
+  "fingerprint": "ede14a97388542f1f3641a46967d862d150be38c4baa7338aa76b8ebb2dcc24a",
   "decls": [
     "src/contracts/channels/adapter.ts#ChannelHealth",
     "src/contracts/channels/local-channel.ts#LOCAL_BINDING_PREFIX",

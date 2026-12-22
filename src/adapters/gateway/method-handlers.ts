@@ -7,6 +7,7 @@ import type { ChannelAdapter } from "../../contracts/channels/adapter.js";
 import type { UsageAggregator } from "../../platform/observability/usage.js";
 import type { SessionStore } from "../../contracts/sessions/store.js";
 import type { SkillLoader } from "../../platform/skills/loader.js";
+import { errorMessage } from "../../contracts/errors.js";
 import type { MethodHandler } from "./handler-types.js";
 import type { Locale } from "../../contracts/config/locale.js";
 import { buildAgentHandlers } from "./handlers/agent-handlers.js";
@@ -177,6 +178,7 @@ export function buildGatewayMethodHandlers(options: {
       ? buildHealthHandlers({
           sessionStore: options.sessionStore,
           modelProfiles: options.modelProfiles,
+          getDefaultModel: () => defaultModelForStatus(profilesAccessor, log),
           logger: log,
           ...(options.getKeepAliveReasons ? { getKeepAliveReasons: options.getKeepAliveReasons } : {}),
           ...(options.getSystemJobs ? { getSystemJobs: options.getSystemJobs } : {}),
@@ -226,4 +228,35 @@ function ownerCommandHandlers(ownerCommands: OwnerCommandAdmin | undefined): Rec
     ...(available.structure ? buildStructureHandlers({ ownerCommands }) : {}),
     ...(available.browser ? buildBrowserHandlers({ ownerCommands }) : {}),
   };
+}
+
+/**
+ * How long `status` waits for the default model. Reading it may list the providers (a cache past its day), which
+ * takes up to `LIST_MODELS_TIMEOUT_MS` — longer than the CLI waits for the whole answer (`STATUS_RPC_TIMEOUT_MS`).
+ */
+const STATUS_DEFAULT_MODEL_WAIT_MS = 1_000;
+
+/** `status` answers without the field when the model is not known in time: it is asked most when something is wrong. */
+async function defaultModelForStatus(
+  accessor: Pick<ProfilesAccessor, "getProfiles">,
+  logger: StructuredLogger,
+): Promise<string | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), STATUS_DEFAULT_MODEL_WAIT_MS);
+  });
+  const ask = async (): Promise<string | undefined> => {
+    try {
+      const { profiles } = await accessor.getProfiles();
+      return profiles.find((profile) => profile.isDefault)?.model;
+    } catch (error) {
+      logger.warn("gateway.status.default-model-unavailable", { error: errorMessage(error) });
+      return undefined;
+    }
+  };
+  try {
+    return await Promise.race([ask(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

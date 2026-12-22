@@ -55,6 +55,13 @@ describe("sponge 명령 문구 — ko·en 두 벌", () => {
     }
   });
 
+  it("H2 status 머리 줄은 접두를 포함해 글자가 그대로다", () => {
+    expect(KO.gateway.status.running(41, "M")).toBe("[sponge] Gateway: 실행 중 (pid 41) · M");
+    expect(KO.gateway.status.notRunning("M")).toBe("[sponge] Gateway: 실행 중 아님 · M");
+    expect(EN.gateway.status.running(41, "M")).toBe("[sponge] Gateway: running (pid 41) · M");
+    expect(EN.gateway.status.notRunning("M")).toBe("[sponge] Gateway: not running · M");
+  });
+
   it("머리표·머리줄·명령 예시는 두 언어가 같다", () => {
     const shape = (s: string) => s.split("\n").map((line) => line.match(/^(\s*(?:\[sponge\]|Usage:|Commands:|Environment:|Config:|⚠|·|\[\d\])?)/)?.[1]);
     expect(shape(EN.help("/c/sponge.config.json"))).toEqual(shape(KO.help("/c/sponge.config.json")));

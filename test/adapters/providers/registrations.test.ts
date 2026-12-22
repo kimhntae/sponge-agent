@@ -72,6 +72,7 @@ function deps(extra: Record<string, unknown> = {}) {
     mcp,
     onContextWindow,
     pictureRefusals,
+    maxOutputTokens: () => undefined,
     ...extra,
   };
 }
@@ -180,7 +181,8 @@ describe("T-115 provider 등록 — executor 생성자 인자", () => {
       "logger", "model", "pictureRefusals", "toolPolicy", "toolRegistry", "usageAggregator",
     ];
     // D5 (A6), T-1553: every API-key family executor also takes the provider id it serves.
-    expect(keys("anthropic")).toEqual([...keyed, "providerId"].sort());
+    // T-2057 C25: only the anthropic wire requires an output limit, so only it asks for the model's own.
+    expect(keys("anthropic")).toEqual([...keyed, "maxOutputTokens", "providerId"].sort());
     expect(keys("openai")).toEqual([...keyed, "providerId"].sort());
     expect(keys("google")).toEqual([...keyed, "providerId"].sort());
     expect(keys("claudecode")).toEqual(
@@ -211,7 +213,7 @@ describe("T-130 provider 층 — 등록 (C-21, C-23)", () => {
     expect(constructed.map((c) => c.provider)).toEqual(["claudecode", "anthropic", "openai", "google"]);
   });
 
-  it("C-23 기본 모델 — openai gpt-6-luna · google gemini-2.5-flash-lite · defaultModels 주입 · 없으면 claude-sonnet-5-5", () => {
+  it("C-23 기본 모델 — openai gpt-6-luna · google gemini-2.5-flash-lite · defaultModels 주입 · 없으면 claude-sonnet-5-6", () => {
     createProviderRouter({ openai: "o", google: "g" }, deps());
     expect(optionsOf("openai")!["model"]).toBe("gpt-6-luna");
     expect(optionsOf("google")!["model"]).toBe("gemini-2.5-flash-lite");
@@ -222,7 +224,7 @@ describe("T-130 provider 층 — 등록 (C-21, C-23)", () => {
 
     constructed.length = 0;
     createProviderRouter({ anthropic: "a" }, deps());
-    expect(optionsOf("anthropic")!["model"]).toBe("claude-sonnet-5-5");
+    expect(optionsOf("anthropic")!["model"]).toBe("claude-sonnet-5-6");
   });
 });
 
@@ -310,5 +312,20 @@ describe("T-138 로컬 모델 서버 등록 (L19)", () => {
     constructed.length = 0;
     createProviderRouter({ ollama: true }, deps());
     expect(optionsOf("openai")).toMatchObject({ baseUrl: "http://127.0.0.1:11434/v1" });
+  });
+});
+
+describe("T-2057 출력 한도 배선", () => {
+  it("T-2057 C14 Anthropic 방식 업체마다 자기 id 와 모델 이름으로 묻는다", () => {
+    const asked: Array<[string, string]> = [];
+    const maxOutputTokens = (provider: string, model: string) => {
+      asked.push([provider, model]);
+      return 7;
+    };
+    createProviderRouter({ anthropic: "a", minimax: "m", "kimi-coding": "k" }, deps({ maxOutputTokens }));
+    for (const { options } of constructed) {
+      expect((options["maxOutputTokens"] as (model: string) => number | undefined)("x")).toBe(7);
+    }
+    expect(asked).toEqual([["anthropic", "x"], ["minimax", "x"], ["kimi-coding", "x"]]);
   });
 });

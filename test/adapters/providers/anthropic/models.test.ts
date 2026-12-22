@@ -4,9 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 // anthropic family adapter and takes its fallback window from the descriptor (200k for anthropic).
 
 const listed = [
-  { id: "claude-sonnet-5-5", max_input_tokens: 1_000_000 },
-  { id: "claude-haiku-4-5-20251001", max_input_tokens: 200_000 },
-  { id: "claude-opus-6", max_input_tokens: null },
+  { id: "claude-sonnet-5-5", max_input_tokens: 1_000_000, max_tokens: 128_000 },
+  { id: "claude-haiku-4-5-20251001", max_input_tokens: 200_000, max_tokens: 64_000 },
+  { id: "claude-opus-6", max_input_tokens: null, max_tokens: null },
+  { id: "claude-zero", max_input_tokens: null, max_tokens: 0 },
   { id: "claude-future-x", max_input_tokens: null },
   { id: "claude-fable-5-1", max_input_tokens: 1_000_000 },
 ];
@@ -61,5 +62,22 @@ describe("T-2111 호출자가 아는 창", () => {
       "claude-future-x": 77,
     });
     expect((await windows({}))["claude-opus-6"]).toBe(1_000_000);
+  });
+});
+
+describe("listAnthropicModels — maxOutputTokens (T-2057)", () => {
+  it("T-2057 C5 목록이 준 max_tokens 가 모델마다 제 값으로 실린다", async () => {
+    const byId = Object.fromEntries((await list()).map((p) => [p.model, p.maxOutputTokens]));
+    expect(byId["claude-sonnet-5-5"]).toBe(128_000);
+    expect(byId["claude-haiku-4-5-20251001"]).toBe(64_000);
+  });
+
+  it("T-2057 C6 null·0·없음이면 칸이 없고 모델은 목록에 남는다", async () => {
+    const result = await list();
+    for (const model of ["claude-opus-6", "claude-zero", "claude-future-x"]) {
+      const entry = result.find((p) => p.model === model);
+      expect(entry, model).toBeDefined();
+      expect("maxOutputTokens" in entry!, model).toBe(false);
+    }
   });
 });

@@ -483,7 +483,8 @@ describe("T-336 primaryCandidate 가 chat.send 의 불일치 안내까지 닿는
           }),
           getCachedProfiles: () => undefined,
           getContextWindow: () => undefined,
-          refreshLocalServers: async () => undefined,
+          pickerProfiles: (profiles) => [...profiles],
+          refreshForPicker: async () => undefined,
           refreshIfStale: async () => undefined,
         },
       });

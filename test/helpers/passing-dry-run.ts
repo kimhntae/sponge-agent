@@ -7,8 +7,11 @@
  */
 import type { CronDryRunPort, CronDryRunReport } from "../../src/contracts/cron/dry-run.js";
 
+/** 승인한 사이트의 robots 확인 — 말할 것이 없다. */
+export const noRobots: CronDryRunPort["checkRobots"] = async () => ({ robotsDisallowed: [], robotsUnchecked: [] });
+
 export function passingDryRun(): CronDryRunPort {
-  return { inspect: async () => ({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] }) };
+  return { inspect: async () => ({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false }), checkRobots: noRobots };
 }
 
 /** 사전 점검이 끝난 보고 — 필수 필드를 전부 채우고 시험이 다루는 것만 덮어쓴다. */
@@ -20,7 +23,7 @@ export function okDryRunReport(
     blockedTools: [],
     unavailableTools: [],
     readsExternalContent: false,
-    writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [],
+    writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false,
     
     ...overrides,
   };

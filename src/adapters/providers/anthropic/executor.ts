@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { AttemptExecutor, AttemptInput, AttemptOutput } from "../../../contracts/execution.js";
-import { parseToolCallInput } from "../../../contracts/execution.js";
-import { collectStream } from "./streaming.js";
+import { collectStream, toToolUseParam } from "./streaming.js";
+import type { StreamUsage } from "./types.js";
 import { endOfTurn } from "./stop-reason.js";
 import { buildDeps, requestSignal, resolveTools, type ApiExecutorOptions } from "../_common/api-executor.js";
 import { buildAttemptOnChunk } from "../_common/chunk-wrapper.js";
@@ -20,12 +20,47 @@ export type AnthropicExecutorOptions = ApiExecutorOptions & {
   providerId?: string;
   /** Endpoint for a provider on this wire other than the SDK's default. Unset keeps the SDK default. */
   baseUrl?: string;
+  /**
+   * The output token limit the provider's model listing gave for a model, asked on every call because the listing
+   * arrives after the executor is made and is renewed daily. `undefined`: not known, so the default below is sent.
+   */
+  maxOutputTokens?: (model: string) => number | undefined;
 };
 
 type MessageParam = Anthropic.Messages.MessageParam;
 
-/** Output token cap per model call. An answer that reaches it is reported as cut off (`run-loop.ts`). */
-const OUTPUT_TOKEN_LIMIT = 8192;
+/**
+ * Output token cap for a model whose own maximum is not known: the listing has not arrived or gave none, or the server
+ * is another one on this wire. The field is required, and a value over the model's maximum is refused, so this stays
+ * low. An answer that reaches the cap is reported as cut off (`run-loop.ts`).
+ */
+const DEFAULT_OUTPUT_TOKEN_LIMIT = 8192;
+
+/**
+ * One line per finished model call: token counts only, under the wire's field names. A count the server did not
+ * report has no key, so it is not read as 0. The run id is shared by retries, so `attempt` keeps `call` unambiguous.
+ */
+function logCallUsage(
+  logger: ApiExecutorOptions["logger"],
+  input: AttemptInput,
+  call: { call: number; provider: string; model: string },
+  usage: StreamUsage,
+): void {
+  const counts = {
+    input_tokens: usage.inputTokens,
+    output_tokens: usage.outputTokens,
+    cache_read_input_tokens: usage.cacheReadTokens,
+    cache_creation_input_tokens: usage.cacheWriteTokens,
+    ephemeral_5m_input_tokens: usage.cacheWrite5mTokens,
+    ephemeral_1h_input_tokens: usage.cacheWrite1hTokens,
+  };
+  logger?.info("provider.usage", {
+    runId: input.runId,
+    attempt: input.attempt,
+    ...call,
+    ...Object.fromEntries(Object.entries(counts).filter(([, value]) => value !== undefined)),
+  });
+}
 
 export class AnthropicAttemptExecutor {
   private readonly client: Anthropic;
@@ -78,6 +113,8 @@ export class AnthropicAttemptExecutor {
 
     // Where the last tool results start in `messages`, so a step refused for its pictures can be taken back (T-1870).
     let submittedFrom = messages.length;
+    // Numbers the model calls this attempt finished, for the `provider.usage` log.
+    let finishedCalls = 0;
 
     return runToolLoop({
       input,
@@ -96,7 +133,7 @@ export class AnthropicAttemptExecutor {
         try {
           stream = this.client.messages.stream({
             model,
-            max_tokens: OUTPUT_TOKEN_LIMIT,
+            max_tokens: this.options.maxOutputTokens?.(model) ?? DEFAULT_OUTPUT_TOKEN_LIMIT,
             // Prompt caching: breakpoints on the stable prefix (tools + system), the end of the history (read by
             // the next run) and the tool loop's last result. See ./cache.ts for the budget rationale.
             system,
@@ -122,23 +159,20 @@ export class AnthropicAttemptExecutor {
           throw error;
         }
 
-        // Build assistant content for the message history. The response's own reasoning blocks go first, as
-        // received: a reasoning model on a compatible server rejects or degrades the next turn without them.
-        const assistantContent: Anthropic.Messages.ContentBlockParam[] = [...result.reasoningBlocks];
-        if (result.text) {
-          assistantContent.push({ type: "text", text: result.text });
-        }
-        for (const tb of result.toolUseBlocks) {
-          // The wire needs an object here. Whether the call runs is the loop's decision (`run-loop.ts`), which
-          // refuses arguments that are not an object; the history only keeps the request well-formed.
-          const parsed = parseToolCallInput(tb.input);
-          assistantContent.push({
-            type: "tool_use",
-            id: tb.id,
-            name: tb.name,
-            input: parsed.ok ? parsed.input : {},
-          });
-        }
+        finishedCalls += 1;
+        if (result.usage) logCallUsage(logger, input, { call: finishedCalls, provider: this.providerId, model }, result.usage);
+
+        // Build assistant content for the message history. A response that reasoned goes back exactly as received: the
+        // API refuses (400) a reasoning block when anything before it, its own message included, differs from what it
+        // was produced after. Without reasoning there is nothing to check, and the shape stays one text block and then
+        // the calls, which is what the compatible servers behind `baseUrl` are known to take.
+        const assistantContent: Anthropic.Messages.ContentBlockParam[] =
+          result.reasoningBlocks.length > 0
+            ? result.receivedBlocks
+            : [
+                ...(result.text ? [{ type: "text" as const, text: result.text }] : []),
+                ...result.toolUseBlocks.map(toToolUseParam),
+              ];
         if (assistantContent.length > 0) {
           messages.push({ role: "assistant", content: assistantContent });
         }

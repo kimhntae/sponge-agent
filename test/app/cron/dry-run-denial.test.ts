@@ -185,6 +185,26 @@ describe("createCronDryRun — 거부 콜백으로 판정 (CB-41~49)", () => {
   });
 });
 
+describe("createCronDryRun — 로그인한 창 사유 (T-2161)", () => {
+  const ANON = { url: "https://a.example/" };
+  const LOGGED_IN = { url: "https://a.example/", window: "logged-in" };
+  const LOGGED_IN_DENIED: ToolDenial = { layer: "browser-access", rule: "scheduled-logged-in" };
+
+  it("T-2161 로그인한 창만 거부되면 사유는 browser-logged-in 하나다", async () => {
+    const report = await inspect(deniedCall("t1", "browser_open", LOGGED_IN, LOGGED_IN_DENIED, POLICY_DENIED));
+    expect(report.blockedTools).toEqual([{ tool: "browser_open", reasons: ["browser-logged-in"] }]);
+    expect(report.writesPersistentLayers).toBe(false);
+  });
+
+  it("T-2161 두 이유로 거부되면 둘 다, browser-site 가 먼저다", async () => {
+    const report = await inspect([
+      ...deniedCall("t1", "browser_open", LOGGED_IN, LOGGED_IN_DENIED, POLICY_DENIED),
+      ...deniedCall("t2", "browser_open", ANON, { layer: "browser-access" }, POLICY_DENIED),
+    ]);
+    expect(report.blockedTools).toEqual([{ tool: "browser_open", reasons: ["browser-site", "browser-logged-in"] }]);
+  });
+});
+
 describe("createCronDryRun — 호출 로그 (T-183 K8)", () => {
   it("K8 거부된 write_file 호출도 cron.dry_run.call 로 남고 영속 경로 판정은 그대로다", async () => {
     const logger = new InMemoryStructuredLogger();

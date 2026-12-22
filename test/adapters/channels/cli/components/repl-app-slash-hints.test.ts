@@ -203,5 +203,7 @@ describe("형식 안내 (T-2104)", () => {
     await sleep(1200);
     expect(m.written()).toContain("/skills [list|");
     expect(m.written()).not.toContain("\u001b[2J");
+    // Ink 8's full clear (`homeAndEraseDown`, T-1954).
+    expect(m.written()).not.toContain("\u001b[1;1H\u001b[J");
   });
 });

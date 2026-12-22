@@ -102,3 +102,13 @@ describe("내장 목록의 haiku (T-2042)", () => {
     expect(blockOnFirstMessage(mismatch, true)).toEqual({ blocked: false });
   });
 });
+
+describe("내장 목록의 opus·sonnet (T-2160)", () => {
+  const builtIn = staticModelProfiles({ anthropic: "key" }, {});
+
+  it.each(["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-6"])("저장한 %s 는 막지 않는다", (saved) => {
+    const mismatch = detectDefaultModelMismatch(builtIn, saved);
+    expect(mismatch).toEqual({ matched: true });
+    expect(blockOnFirstMessage(mismatch, true)).toEqual({ blocked: false });
+  });
+});

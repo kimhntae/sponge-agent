@@ -27,7 +27,15 @@ export async function listAnthropicModels(input: ListModelsInput): Promise<Model
         // Live max_input_tokens is the most accurate. Else the caller's known window, the family default, then 200k.
         const contextWindow =
           m.max_input_tokens ?? knownContextWindow?.(m.id) ?? defaultContextWindow(m.id) ?? windowDefault;
-        entries.push({ profileId: m.id, provider: providerId, model: m.id, isDefault: false, contextWindow });
+        entries.push({
+          profileId: m.id,
+          provider: providerId,
+          model: m.id,
+          isDefault: false,
+          contextWindow,
+          // Nullable on the wire; without it the executor sends its default.
+          ...(m.max_tokens ? { maxOutputTokens: m.max_tokens } : {}),
+        });
       }
     }
     if (entries.length > 0) return entries;

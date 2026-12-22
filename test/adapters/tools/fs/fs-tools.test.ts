@@ -19,6 +19,7 @@ import { isReadDenied } from "../../../../src/core/security/path-boundary.js";
 import { makeSandboxSpec } from "../../../helpers/sandbox-spec.js";
 import { toolRegistryForTest } from "../../../helpers/test-tool-registry.js";
 import { testPathBoundary } from "../../../helpers/path-boundary.js";
+import { startCpuTimer } from "../../../helpers/cpu-time.js";
 
 let root: string;
 const signal = new AbortController().signal;
@@ -606,9 +607,9 @@ describe("GP 패턴 상한 (glob·grep)", () => {
     try {
       for (let i = 0; i < 20; i++) await fs.promises.writeFile(path.join(dir, `f${String(i)}.ts`), "x");
       const registry: ToolRegistry = toolRegistryForTest([createGlobTool({ workingDir: dir, getBoundary: () => testPathBoundary(dir) })]);
-      const start = Date.now();
+      const used = startCpuTimer();
       await expect(registry.executeTool("glob", { pattern: bomb }, signal)).rejects.toThrow(/100/);
-      expect(Date.now() - start).toBeLessThan(500);
+      expect(used()).toBeLessThan(500);
     } finally {
       await fs.promises.rm(dir, { recursive: true, force: true });
     }

@@ -4,8 +4,9 @@
  *
  * T-1163 의 피커 케이스(R1~R4)도 같은 하네스로 아래에 둔다.
  *
- * 실제 Ink(비 debug, TTY 흉내 stdout)로 ReplApp 을 그린다. Ink 7 은 살아 있는 출력이 터미널 행 수를 넘으면 프레임마다
- * `clearTerminal`(`\x1b[2J`)을 쓴다 — 그 시퀀스가 타이머가 도는 동안 다시 나오지 않는지가 합격선이다.
+ * 실제 Ink(비 debug, TTY 흉내 stdout)로 ReplApp 을 그린다. Ink 는 살아 있는 출력이 터미널 행 수를 넘으면 프레임마다
+ * 화면 전체를 지운다 — Ink 7 은 `clearTerminal`(`\x1b[2J`), Ink 8 은 `homeAndEraseDown`(`\x1b[1;1H\x1b[J`, T-1954).
+ * 하네스는 둘 다 같은 "전체 지우기" 하나로 센다 — 그 시퀀스가 타이머가 도는 동안 다시 나오지 않는지가 합격선이다.
  * 타이머는 진짜 시간으로 돌린다(가짜 타이머가 공유 워커에 남는 것을 피한다).
  */
 import React from "react";
@@ -20,6 +21,8 @@ import { SlashCommandHandler } from "../../../../../src/adapters/channels/cli/sl
 import type { ModelProfileEntry, PermissionChallengeParams } from "../../../../../src/contracts/gateway/payloads.js";
 
 const CLEAR = "\u001b[2J";
+// Ink 8's full clear (exported by Ink as `homeAndEraseDown`); recorded as CLEAR so the cases count one kind of full clear.
+const INK8_FULL_CLEAR = "\u001b[1;1H\u001b[J";
 const DIFF = Array.from({ length: 40 }, (_, i) => `+ changed line ${i} of the crawl memory file, long enough to matter`);
 // A 40-line body: a rollback question has the shape the skill re-approval window had before T-1179 removed it.
 const BODY40: PermissionChallengeParams = {
@@ -40,7 +43,7 @@ function mount(size: { rows: number; columns: number }) {
   stdout.isTTY = true;
   let written = "";
   stdout.on("data", (chunk: Buffer) => {
-    written += chunk.toString();
+    written += chunk.toString().replaceAll(INK8_FULL_CLEAR, CLEAR);
   });
   const stdin = new PassThrough() as PassThrough & { isTTY: boolean; setRawMode: (on: boolean) => void; ref: () => void; unref: () => void };
   stdin.isTTY = true;

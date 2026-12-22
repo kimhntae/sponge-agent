@@ -9,6 +9,9 @@ import { saveDefaultModel } from "../../../src/platform/config/model-config.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildModelHandlers } from "../../../src/adapters/gateway/handlers/model-handlers.js";
+import { createProfilesAccessor } from "../../../src/platform/models/profiles-accessor.js";
+import { SHOWN_6, claude13, idsOf } from "../../helpers/claude-models.js";
 
 function makeAgentService(overrides: Partial<AgentServiceLike> = {}): AgentServiceLike {
   return {
@@ -136,7 +139,8 @@ describe("chat.send — default model mismatch 차단", () => {
       }),
       getCachedProfiles: vi.fn().mockReturnValue(undefined),
       getContextWindow: vi.fn().mockReturnValue(undefined),
-      refreshLocalServers: vi.fn().mockResolvedValue(undefined),
+      pickerProfiles: (profiles) => [...profiles],
+      refreshForPicker: vi.fn().mockResolvedValue(undefined),
       refreshIfStale: vi.fn().mockResolvedValue(undefined),
     };
   }
@@ -211,7 +215,8 @@ describe("chat.send — default model mismatch 차단", () => {
         getProfiles: vi.fn().mockResolvedValue({ profiles, defaultModelMismatch: { matched: true } }),
         getCachedProfiles: vi.fn().mockReturnValue(undefined),
         getContextWindow: vi.fn().mockReturnValue(undefined),
-        refreshLocalServers: vi.fn().mockResolvedValue(undefined),
+        pickerProfiles: (profiles) => [...profiles],
+        refreshForPicker: vi.fn().mockResolvedValue(undefined),
         refreshIfStale: vi.fn().mockResolvedValue(undefined),
       };
       const handlers = buildChatHandlers({
@@ -349,7 +354,8 @@ describe("T-336 chat.send 차단 안내의 대체 모델 = 실행 기본", () =>
       .mockResolvedValue({ profiles: list, defaultModelMismatch: { matched: false, savedProfileId: "gone/x", fallbackProfileId } }),
     getCachedProfiles: vi.fn().mockReturnValue(undefined),
     getContextWindow: vi.fn().mockReturnValue(undefined),
-    refreshLocalServers: vi.fn().mockResolvedValue(undefined),
+    pickerProfiles: (profiles) => [...profiles],
+    refreshForPicker: vi.fn().mockResolvedValue(undefined),
     refreshIfStale: vi.fn().mockResolvedValue(undefined),
   });
 
@@ -438,7 +444,8 @@ describe("T-423 chat.send — 지운 프로젝트의 세션은 실행하지 않�
       }),
       getCachedProfiles: vi.fn().mockReturnValue(undefined),
       getContextWindow: vi.fn().mockReturnValue(undefined),
-      refreshLocalServers: vi.fn().mockResolvedValue(undefined),
+      pickerProfiles: (profiles) => [...profiles],
+      refreshForPicker: vi.fn().mockResolvedValue(undefined),
       refreshIfStale: vi.fn().mockResolvedValue(undefined),
     };
     const agentService = makeAgentService();
@@ -555,7 +562,8 @@ describe("skill.new — /skills new 의 사용자 턴을 Gateway 가 만든다 (
         }),
         getCachedProfiles: vi.fn().mockReturnValue(undefined),
         getContextWindow: vi.fn().mockReturnValue(undefined),
-        refreshLocalServers: vi.fn().mockResolvedValue(undefined),
+        pickerProfiles: (profiles) => [...profiles],
+        refreshForPicker: vi.fn().mockResolvedValue(undefined),
         refreshIfStale: vi.fn().mockResolvedValue(undefined),
       };
       const agentService = makeAgentService();
@@ -574,5 +582,48 @@ describe("skill.new — /skills new 의 사용자 턴을 Gateway 가 만든다 (
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("chat.send 와 화면에서 숨은 모델 (T-2164)", () => {
+  async function send(savedModel: string) {
+    const dir = await mkdtemp(join(tmpdir(), "chat-handlers-t2164-"));
+    const configPath = join(dir, "sponge.config.json");
+    const log = new InMemoryStructuredLogger();
+    try {
+      await saveDefaultModel(configPath, savedModel);
+      const profilesAccessor = createProfilesAccessor({
+        modelProfiles: [],
+        fetchProfiles: async () => claude13(),
+        logger: log,
+        configPath,
+      });
+      const agentService = makeAgentService({
+        getChatHistory: vi.fn().mockReturnValue({ status: "not_found", sessionKey: "s1", messages: [] }),
+      });
+      const chat = buildChatHandlers({ agentService, logger: log, profilesAccessor, configPath });
+      const models = buildModelHandlers({ locale: "ko", modelProfiles: [], logger: log, configPath, profilesAccessor });
+      const answer = await chat["chat.send"]!({ sessionKey: "s1", message: "hello" });
+      const listed = ((await models["models.list"]!({})) as { models: ReturnType<typeof claude13> }).models;
+      return { answer, listed, agentService };
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("H3 저장한 기본이 숨는 모델이어도 첫 메시지가 실행된다", async () => {
+    const { answer, agentService } = await send("claude-opus-4-7");
+    expect(answer).not.toMatchObject({ reason: "default-model-mismatch" });
+    expect(agentService.runAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("H4 저장한 모델이 사라져 막힐 때 주는 목록은 models.list 와 같고 대체 모델이 들어 있다", async () => {
+    const { answer, listed, agentService } = await send("claude-opus-0-1");
+    const blocked = answer as { reason: string; fallbackProfileId: string; profiles: ReturnType<typeof claude13> };
+    expect(blocked.reason).toBe("default-model-mismatch");
+    expect(blocked.profiles).toEqual(listed);
+    expect(idsOf(blocked.profiles)).toEqual(SHOWN_6);
+    expect(idsOf(blocked.profiles)).toContain(blocked.fallbackProfileId);
+    expect(agentService.runAgent).not.toHaveBeenCalled();
   });
 });

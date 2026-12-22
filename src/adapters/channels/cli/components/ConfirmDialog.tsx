@@ -227,9 +227,15 @@ export function buildConfirmOptions(
         { label: challenge.project.action === "create" ? text.projectCreateOnce : text.projectDeleteOnce, answer: "once" },
         { label: text.projectDeny, answer: "deny" },
       ];
+    case "browser": {
+      const options = scopeOptions(offeredChoices(challenge.kind, challenge.scopes ?? []), text);
+      // A saved schedule's question (T-2162): refusing leaves the schedule as it is, so the row says "no", not "deny".
+      return challenge.browser.purpose === "schedule"
+        ? options.map((option) => (option.answer === "deny" ? { ...option, label: text.browserScheduleDeny } : option))
+        : options;
+    }
     case "path":
     case "bash":
-    case "browser":
     case "profile":
     case "browser-action":
     case "web-address":
@@ -276,7 +282,9 @@ function titleOf(challenge: PermissionChallengeParams, text: ConfirmText, pathTi
         ? text.projectCreateTitle(challenge.project.name)
         : text.projectDeleteTitle(challenge.project.name);
     case "browser":
-      return text.browserTitle(challenge.browser.site);
+      return challenge.browser.purpose === "schedule"
+        ? text.browserScheduleTitle(challenge.browser.site)
+        : text.browserTitle(challenge.browser.site);
     case "browser-action":
       return text.browserActionTitle[challenge.browserAction.action](challenge.browserAction.site);
     case "web-address":
@@ -356,14 +364,18 @@ export function buildProjectLines(challenge: PermissionChallengeParams, text: Co
 
 /**
  * The body of a browser question (spec PM-26): which kind of window, the domain the whole-domain choices would open
- * (only while one is offered), and that a move to another site asks again. Pure, so what the dialog shows can be
- * checked without rendering it.
+ * (only while one is offered), and that a move to another site asks again — or, for a saved schedule (T-2162), what
+ * allowing opens and what refusing leaves. Pure, so what the dialog shows can be checked without rendering it.
  */
 export function buildBrowserLines(challenge: PermissionChallengeParams, text: ConfirmText): string[] {
   if (challenge.kind !== "browser") return [];
-  const { window, domain } = challenge.browser;
+  const { window, domain, purpose } = challenge.browser;
   const domainOffered = domain !== undefined && (challenge.scopes ?? []).some((s) => APPROVAL_DOMAIN_SCOPES.some((d) => d === s));
-  return [text.browserWindow[window], ...(domainOffered ? [text.browserDomainLine(domain)] : []), text.browserNote];
+  return [
+    text.browserWindow[window],
+    ...(domainOffered ? [text.browserDomainLine(domain)] : []),
+    purpose === "schedule" ? text.browserScheduleNote : text.browserNote,
+  ];
 }
 
 /**

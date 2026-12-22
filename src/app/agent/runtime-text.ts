@@ -50,6 +50,7 @@ function build(locale: Locale) {
     /** Why the answer the user just got is not the whole answer, one sentence per `AttemptCutOff` value. */
     answerCutOff: {
       "output-limit": c.answerCutOffOutputLimit,
+      "context-full": c.answerCutOffContextFull,
       "turn-limit": c.answerCutOffTurnLimit,
       refusal: c.answerCutOffRefusal,
       empty: c.answerCutOffEmpty,

@@ -95,7 +95,7 @@ async function assemble(
       profilesAccessor: (extra.profilesAccessor ?? {}) as never,
       prompts: realPrompts(),
       router: { execute: vi.fn() } as never,
-      defaultProfile: undefined,
+      resolveDefaultModel: undefined,
     },
   );
   return { channels, logger };
@@ -467,7 +467,7 @@ describe("buildProjectNameExtractor — 빈 토픽의 이름 추출기 조립 (T
     const extractor = buildProjectNameExtractor({
       prompts: realPrompts(),
       router: { execute } as never,
-      defaultProfile: { provider: "anthropic", model: "m-1" } as never,
+      resolveDefaultModel: async () => ({ provider: "anthropic", model: "m-1" }),
       logger: new InMemoryStructuredLogger(),
     });
     expect(extractor).toBeDefined();
@@ -482,7 +482,7 @@ describe("buildProjectNameExtractor — 빈 토픽의 이름 추출기 조립 (T
     const extractor = buildProjectNameExtractor({
       prompts: realPrompts(),
       router: { execute: vi.fn().mockResolvedValue({ assistantText: '{"name":"블로그"}' }) } as never,
-      defaultProfile: { provider: "anthropic", model: "m-1" } as never,
+      resolveDefaultModel: async () => ({ provider: "anthropic", model: "m-1" }),
       logger: new InMemoryStructuredLogger(),
       wakeSignal: wakeSignal as never,
     });
@@ -494,7 +494,7 @@ describe("buildProjectNameExtractor — 빈 토픽의 이름 추출기 조립 (T
     const extractor = buildProjectNameExtractor({
       prompts: realPrompts(),
       router: { execute: vi.fn() } as never,
-      defaultProfile: undefined,
+      resolveDefaultModel: undefined,
       logger: new InMemoryStructuredLogger(),
     });
     expect(extractor).toBeUndefined();

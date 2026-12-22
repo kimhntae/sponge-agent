@@ -65,8 +65,9 @@
       "staying": "[sponge] The Gateway stays in the background (pid {{pid}}) — because: {{reasons}} · to stop it: sponge gateway stop\n"
     },
     "status": {
-      "notRunning": "[sponge] Gateway: not running · {{mode}}",
-      "running": "[sponge] Gateway: running (pid {{pid}}) · {{mode}}",
+      "headline": "[sponge] Gateway: {{state}}",
+      "notRunningState": "not running · {{mode}}",
+      "runningState": "running (pid {{pid}}) · {{mode}}",
       "unobservable": "[sponge] Gateway: cannot tell — {{path}} is not readable ({{code}})",
       "unobservableHint": "  If this ran in the shell of a sponge conversation, the data folder is sealed and the Gateway port is blocked there, so it cannot be checked from here — if that conversation is answering, the Gateway is up",
       "foreignOnPort": "  ⚠ Another Gateway (pid {{pid}}) is answering on port {{port}} — it is not this data directory's Gateway",

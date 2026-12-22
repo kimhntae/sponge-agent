@@ -25,6 +25,8 @@ import { changeDefaultModel, loadDefaultModel, saveDefaultModel } from "../../..
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import type { ProfilesAccessor } from "../../../../src/contracts/models/profiles-accessor.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
+import { createProfilesAccessor } from "../../../../src/platform/models/profiles-accessor.js";
+import { CLAUDE_13, SHOWN_6, claude13, idsOf } from "../../../helpers/claude-models.js";
 
 const T = telegramText("ko").model;
 const profiles = [
@@ -57,6 +59,7 @@ function makeGate(
     approvalPending?: boolean;
     pendingSessions?: readonly string[];
     primaryCandidate?: { provider: string; model: string };
+    accessor?: ProfilesAccessor;
   } = {},
 ) {
   const api = {
@@ -66,7 +69,7 @@ function makeGate(
   const held = new TelegramHeldTurns();
   const resume = vi.fn().mockResolvedValue(undefined);
   const logger = new InMemoryStructuredLogger();
-  const profilesAccessor: ProfilesAccessor = {
+  const profilesAccessor: ProfilesAccessor = opts.accessor ?? {
     // The accessor decides the mismatch and its substitute (models.primary, else the first profile — T-346).
     getProfiles: vi.fn().mockResolvedValue({
       profiles,
@@ -78,7 +81,8 @@ function makeGate(
     }),
     getCachedProfiles: vi.fn().mockReturnValue(undefined),
     getContextWindow: vi.fn().mockReturnValue(undefined),
-    refreshLocalServers: vi.fn().mockResolvedValue(undefined),
+    pickerProfiles: (profiles) => [...profiles],
+    refreshForPicker: vi.fn().mockResolvedValue(undefined),
     refreshIfStale: vi.fn().mockResolvedValue(undefined),
   };
   const gate = new DefaultModelGate({
@@ -297,5 +301,69 @@ describe("T-336 Telegram 안내의 대체 모델 = 실행 기본", () => {
     const { gate, logger } = makeGate();
     await expect(gate.blocks(origin, turn)).resolves.toBe(true);
     expect(blockedFallback(logger)).toBe("anthropic/claude-a");
+  });
+});
+
+describe("모델 질문은 옛 Claude 모델을 빼고 번호를 매긴다 (T-2164)", () => {
+  const LEAD = "claude-opus-5-6";
+  /** The hidden models sit between the shown ones, so a number read from the full list would name another model. */
+  const MIXED = [LEAD, ...CLAUDE_13.filter((id) => id !== LEAD).reverse()];
+  const MIXED_SHOWN = MIXED.filter((id) => SHOWN_6.includes(id));
+
+  const real = () =>
+    createProfilesAccessor({
+      modelProfiles: [],
+      fetchProfiles: async () => claude13(),
+      logger: new InMemoryStructuredLogger(),
+      configPath,
+    });
+  const mixed = (): ProfilesAccessor => ({
+    ...real(),
+    getProfiles: async () => ({
+      profiles: MIXED.map((id) => ({ ...claude13().find((p) => p.profileId === id)!, isDefault: id === LEAD })),
+      defaultModelMismatch: { matched: false, savedProfileId: "anthropic/gone", fallbackProfileId: LEAD },
+    }),
+  });
+  const numbered = (text: string) => [...text.matchAll(/^\d+\. (\S+)$/gm)].map((m) => m[1]);
+  const buttonLabels = (api: { sendMessage: { mock: { calls: unknown[][] } } }) =>
+    (api.sendMessage.mock.calls[0]![2] as { reply_markup: { inline_keyboard: { text: string }[][] } }).reply_markup.inline_keyboard
+      .flat()
+      .map((b) => b.text);
+
+  it("G1 버튼과 번호 줄이 6개이고 대체 모델이 그 안에 있다", async () => {
+    const accessor = real();
+    const { profiles: all, defaultModelMismatch } = await accessor.getProfiles();
+    const expected = idsOf(accessor.pickerProfiles(all));
+    expect(expected).toEqual(SHOWN_6);
+    const on = makeGate({ accessor });
+    await expect(on.gate.blocks(origin, turn)).resolves.toBe(true);
+    expect(buttonLabels(on.api)).toEqual(expected);
+    const off = makeGate({ accessor, inlineButtons: "off" });
+    await expect(off.gate.blocks(origin, turn)).resolves.toBe(true);
+    expect(numbered(off.texts()[0]!)).toEqual(expected);
+    expect(expected).toContain((defaultModelMismatch as { fallbackProfileId: string }).fallbackProfileId);
+  });
+
+  it.each(MIXED_SHOWN.map((id, i) => [i + 1, id] as const))("G2 %i 번을 고르면 %s 가 저장된다 — 버튼·번호", async (n, id) => {
+    const byButton = makeGate({ accessor: mixed() });
+    await byButton.gate.blocks(origin, turn);
+    expect(buttonLabels(byButton.api)[n - 1]).toBe(id);
+    await expect(press(byButton.gate, byButton.api, n)).resolves.toBe("picked");
+    expect(await loadDefaultModel(configPath)).toBe(id);
+
+    await saveDefaultModel(configPath, "anthropic/gone");
+    const byNumber = makeGate({ accessor: mixed(), inlineButtons: "off" });
+    await byNumber.gate.blocks(origin, turn);
+    expect(numbered(byNumber.texts()[0]!)[n - 1]).toBe(id);
+    await expect(byNumber.gate.answerText(origin.convKey, String(n))).resolves.toBe("picked");
+    expect(await loadDefaultModel(configPath)).toBe(id);
+  });
+
+  it("G3 거르기 전 목록에만 있는 번호는 목록 밖 번호다", async () => {
+    const { gate, resume } = makeGate({ accessor: mixed() });
+    await gate.blocks(origin, turn);
+    await expect(gate.answerText(origin.convKey, "7")).resolves.toBe("consumed");
+    expect(await loadDefaultModel(configPath)).toBe("anthropic/gone");
+    expect(resume).not.toHaveBeenCalled();
   });
 });

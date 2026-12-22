@@ -563,6 +563,137 @@ describe("AnthropicAttemptExecutor — thinking 블록 되돌려 보내기 (T-14
   });
 });
 
+// ---------------------------------------------------------------------------
+// T-2163 — a response that reasoned goes back block for block, in the order received
+// ---------------------------------------------------------------------------
+describe("AnthropicAttemptExecutor — 받은 블록 순서 그대로 되돌려 보내기 (T-2163)", () => {
+  type Block = Record<string, unknown>;
+  type Body = { messages: Array<{ role: string; content: unknown }> };
+  let bodies: Body[] = [];
+  let ran: Array<{ name: string; input: unknown }> = [];
+
+  const registry: ToolRegistry = {
+    listTools: async () => [defineTool("bash", "", Type.Unknown(), TEST_TOOL_SECURITY)],
+    executeTool: async (name, input) => {
+      ran.push({ name, input });
+      return "tool-ok";
+    },
+  };
+  const T = (text: string, signature = `sig-${text}`) => ({ type: "thinking" as const, chunks: [text], signature });
+  const X = (text: string) => ({ type: "text" as const, text });
+  const U = (id: string) => ({ type: "tool_use" as const, id, name: "bash", input: { cmd: id } });
+  const sentT = (text: string) => ({ type: "thinking", thinking: text, signature: `sig-${text}` });
+
+  function queue(...streams: AsyncIterable<Anthropic.Messages.RawMessageStreamEvent>[]) {
+    bodies = [];
+    ran = [];
+    let i = 0;
+    mockStream.mockImplementation((params: Body) => {
+      bodies.push(structuredClone(params));
+      return streams[i++]!;
+    });
+  }
+  const contents = (body: Body, role: string) =>
+    body.messages.filter((m) => m.role === role).map((m) => m.content as Block[]);
+  const reproduced = [T("t1"), X("x1"), T("t2"), X("x2"), T("t3"), X("x3"), U("u1")];
+
+  beforeEach(() => {
+    mockStream.mockReset();
+  });
+
+  it("E1 생각과 글이 번갈아 온 응답 → 다음 요청은 받은 7블록 그대로", async () => {
+    queue(makeReasoningStream(reproduced), makeTextStream(["done"]));
+    await makeExecutor({ toolRegistry: registry }).execute(baseInput());
+    expect(bodies).toHaveLength(2);
+    expect(contents(bodies[1]!, "assistant")).toEqual([
+      [sentT("t1"), X("x1"), sentT("t2"), X("x2"), sentT("t3"), X("x3"), U("u1")],
+    ]);
+  });
+
+  it("E2 도구 사이의 생각도 받은 자리 그대로이고 tool_result 는 도구 순서다", async () => {
+    queue(makeReasoningStream([T("t1"), U("u1"), T("t2"), U("u2")]), makeTextStream(["done"]));
+    await makeExecutor({ toolRegistry: registry }).execute(baseInput());
+    expect(contents(bodies[1]!, "assistant")).toEqual([[sentT("t1"), U("u1"), sentT("t2"), U("u2")]]);
+    const results = contents(bodies[1]!, "user").at(-1)!.filter((b) => b["type"] === "tool_result");
+    expect(results.map((b) => b["tool_use_id"])).toEqual(["u1", "u2"]);
+  });
+
+  it("E3 redacted 와 서명 없는 생각도 그 순서로, signature 키 없이", async () => {
+    queue(
+      makeReasoningStream([
+        { type: "redacted_thinking", data: "r" },
+        X("x"),
+        { type: "thinking", chunks: ["z"] },
+        U("u1"),
+      ]),
+      makeTextStream(["done"]),
+    );
+    await makeExecutor({ toolRegistry: registry }).execute(baseInput());
+    const [content] = contents(bodies[1]!, "assistant");
+    expect(content).toEqual([{ type: "redacted_thinking", data: "r" }, X("x"), { type: "thinking", thinking: "z" }, U("u1")]);
+    expect("signature" in content![2]!).toBe(false);
+  });
+
+  it("E4 도구 2턴 → 응답마다 자기 블록만, 섞이거나 쌓이지 않는다", async () => {
+    queue(
+      makeReasoningStream([T("t1"), X("x1"), T("t2"), U("u1")]),
+      makeReasoningStream([T("t3"), U("u2")]),
+      makeTextStream(["done"]),
+    );
+    await makeExecutor({ toolRegistry: registry }).execute(baseInput());
+    expect(contents(bodies[2]!, "assistant")).toEqual([
+      [sentT("t1"), X("x1"), sentT("t2"), U("u1")],
+      [sentT("t3"), U("u2")],
+    ]);
+  });
+
+  it("E5 도구 실행·onChunk·최종 답은 생각 블록만 뺀 같은 스트림과 같다", async () => {
+    const run = async (blocks: Parameters<typeof makeReasoningStream>[0]) => {
+      queue(makeReasoningStream(blocks), makeTextStream(["done"]));
+      const chunks: string[] = [];
+      const result = await makeExecutor({ toolRegistry: registry }).execute(baseInput({ onChunk: (t) => chunks.push(t) }));
+      return { ran, chunks, text: result.assistantText };
+    };
+    const withThinking = await run(reproduced);
+    expect(withThinking.ran).toEqual([{ name: "bash", input: { cmd: "u1" } }]);
+    expect(withThinking).toEqual(await run(reproduced.filter((b) => b.type !== "thinking")));
+  });
+
+  it.each([
+    ["baseUrl 없음", {}],
+    ["baseUrl 있음", { providerId: "acme", baseUrl: "https://acme.example/anthropic" }],
+  ])("E6 생각 없는 응답은 합친 글 하나 뒤에 도구 — %s", async (_name, options) => {
+    queue(makeReasoningStream([X("x1"), U("u1"), X("x2"), U("u2")]), makeTextStream(["done"]));
+    await makeExecutor({ toolRegistry: registry, ...options }).execute(baseInput());
+    expect(contents(bodies[1]!, "assistant")).toEqual([[X("x1x2"), U("u1"), U("u2")]]);
+  });
+
+  it("E7 빈 글 블록은 싣지 않고 나머지는 받은 순서다", async () => {
+    queue(makeReasoningStream([T("t1"), X(""), U("u1")]), makeTextStream(["done"]));
+    await makeExecutor({ toolRegistry: registry }).execute(baseInput());
+    expect(contents(bodies[1]!, "assistant")).toEqual([[sentT("t1"), U("u1")]]);
+
+    queue(makeReasoningStream([T("t1"), X("x1"), T("t2"), X(""), U("u1")]), makeTextStream(["done"]));
+    await makeExecutor({ toolRegistry: registry }).execute(baseInput());
+    expect(contents(bodies[1]!, "assistant")).toEqual([[sentT("t1"), X("x1"), sentT("t2"), U("u1")]]);
+  });
+
+  it.each([
+    ["E8 객체가 아닌 인자", [T("t1"), X("x1"), { ...U("u1"), rawJson: "[1]" }], [sentT("t1"), X("x1")]],
+    ["E9 깨진 인자", [T("t1"), { ...U("u1"), rawJson: '{"cmd":' }], [sentT("t1")]],
+  ])("%s 는 실행하지 않고, 되돌려 보내는 input 은 {} 이며 inputError 키가 없다", async (_name, blocks, before) => {
+    queue(makeReasoningStream(blocks), makeTextStream(["done"]));
+    await makeExecutor({ toolRegistry: registry }).execute(baseInput());
+    expect(ran).toEqual([]);
+    const [content] = contents(bodies[1]!, "assistant");
+    expect(content).toEqual([...before, { type: "tool_use", id: "u1", name: "bash", input: {} }]);
+    expect("inputError" in content!.at(-1)!).toBe(false);
+    const result = contents(bodies[1]!, "user").at(-1)!.find((b) => b["type"] === "tool_result")!;
+    expect(result["tool_use_id"]).toBe("u1");
+    expect(result["content"]).not.toBe("tool-ok");
+  });
+});
+
 describe("AnthropicAttemptExecutor — 업체 라벨 관측성 (T-149 O1)", () => {
   beforeEach(() => {
     mockStream.mockReset();
@@ -591,5 +722,139 @@ describe("AnthropicAttemptExecutor — 업체 라벨 관측성 (T-149 O1)", () =
     const logger = new InMemoryStructuredLogger();
     await makeExecutor({ providerId: "anthropic", logger }).execute(baseInput());
     expect(logger.snapshot().filter((e) => e.event === "anthropic.executor.usage-missing")).toHaveLength(1);
+  });
+});
+
+describe("호출별 사용량 로그 provider.usage (T-2152)", () => {
+  beforeEach(() => {
+    mockStream.mockReset();
+  });
+
+  type Usage = Record<string, unknown>;
+
+  /** One model call: `start` is the `message_start` usage (absent: none reported), ending in text or a tool call. */
+  async function* callStream(start: Usage | undefined, opts: { tool?: boolean; output?: number; fail?: boolean } = {}) {
+    if (start) yield { type: "message_start", message: { usage: { output_tokens: 0, ...start } } } as never;
+    if (opts.fail) throw new Error("boom");
+    const output = opts.output ?? 5;
+    if (opts.tool) {
+      yield { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu1", name: "echo", input: {} } } as never;
+      yield { type: "content_block_stop", index: 0 } as never;
+    } else {
+      yield { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } } as never;
+      yield { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } } as never;
+      yield { type: "content_block_stop", index: 0 } as never;
+    }
+    yield {
+      type: "message_delta",
+      delta: { stop_reason: opts.tool ? "tool_use" : "end_turn", stop_sequence: null },
+      usage: start ? { output_tokens: output } : {},
+    } as never;
+  }
+
+  const registry: ToolRegistry = {
+    listTools: async () => [defineTool("echo", "echoes input", Type.Unknown(), TEST_TOOL_SECURITY)],
+    executeTool: async () => "echoed",
+  };
+
+  const lines = (logger: InMemoryStructuredLogger) =>
+    logger
+      .snapshot()
+      .filter((e) => e.event === "provider.usage")
+      .map(({ at: _at, event: _event, ...rest }) => rest);
+
+  const full = {
+    input_tokens: 11,
+    cache_read_input_tokens: 22,
+    cache_creation_input_tokens: 100,
+    cache_creation: { ephemeral_5m_input_tokens: 30, ephemeral_1h_input_tokens: 70 },
+  };
+
+  it("호출 하나에 info 한 줄, 토큰 수만 wire 이름으로 싣는다", async () => {
+    mockStream.mockReturnValueOnce(callStream(full, { output: 44 }));
+    const logger = new InMemoryStructuredLogger();
+    await makeExecutor({ logger }).execute(baseInput());
+    expect(lines(logger)).toStrictEqual([
+      {
+        level: "info",
+        runId: "r1",
+        attempt: 1,
+        call: 1,
+        provider: "anthropic",
+        model: "claude-sonnet-5",
+        input_tokens: 11,
+        output_tokens: 44,
+        cache_read_input_tokens: 22,
+        cache_creation_input_tokens: 100,
+        ephemeral_5m_input_tokens: 30,
+        ephemeral_1h_input_tokens: 70,
+      },
+    ]);
+  });
+
+  it("업체가 주지 않은 칸은 키가 없고 0 은 0 이다", async () => {
+    mockStream
+      .mockReturnValueOnce(callStream({ input_tokens: 11 }))
+      .mockReturnValueOnce(callStream({ input_tokens: 11, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }));
+    const logger = new InMemoryStructuredLogger();
+    const executor = makeExecutor({ logger });
+    await executor.execute(baseInput());
+    await executor.execute(baseInput());
+    const [bare, zero] = lines(logger);
+    expect(Object.keys(bare!).filter((k) => k.startsWith("cache_") || k.startsWith("ephemeral_"))).toEqual([]);
+    expect(zero).toMatchObject({ cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+  });
+
+  it("호출마다 그 호출의 값과 순번을 싣고, 순번은 execute 마다 1 부터다", async () => {
+    mockStream
+      .mockReturnValueOnce(callStream({ input_tokens: 1 }, { tool: true }))
+      .mockReturnValueOnce(callStream({ input_tokens: 2 }))
+      .mockReturnValueOnce(callStream({ input_tokens: 3 }));
+    const logger = new InMemoryStructuredLogger();
+    const executor = makeExecutor({ logger, toolRegistry: registry });
+    await executor.execute(baseInput());
+    await executor.execute(baseInput({ runId: "r2", attempt: 2 }));
+    expect(lines(logger).map((l) => [l.runId, l.attempt, l.call, l.input_tokens])).toEqual([
+      ["r1", 1, 1, 1],
+      ["r1", 1, 2, 2],
+      ["r2", 2, 1, 3],
+    ]);
+  });
+
+  it("겹쳐 도는 두 execute 의 순번은 서로 섞이지 않는다", async () => {
+    mockStream.mockImplementation((params: { messages: unknown[] }) =>
+      callStream({ input_tokens: 1 }, { tool: params.messages.length === 1 }),
+    );
+    const logger = new InMemoryStructuredLogger();
+    const executor = makeExecutor({ logger, toolRegistry: registry });
+    await Promise.all([executor.execute(baseInput()), executor.execute(baseInput({ runId: "r2" }))]);
+    for (const runId of ["r1", "r2"]) {
+      expect(lines(logger).filter((l) => l.runId === runId).map((l) => l.call)).toEqual([1, 2]);
+    }
+  });
+
+  it("usage 없는 호출은 줄이 없지만 순번에는 센다", async () => {
+    mockStream
+      .mockReturnValueOnce(callStream(undefined, { tool: true }))
+      .mockReturnValueOnce(callStream({ input_tokens: 2 }));
+    const logger = new InMemoryStructuredLogger();
+    await makeExecutor({ logger, toolRegistry: registry }).execute(baseInput());
+    expect(lines(logger).map((l) => l.call)).toEqual([2]);
+  });
+
+  it("중간에 실패한 호출은 줄이 없다", async () => {
+    mockStream
+      .mockReturnValueOnce(callStream({ input_tokens: 1 }, { tool: true }))
+      .mockReturnValueOnce(callStream({ input_tokens: 2 }, { fail: true }));
+    const logger = new InMemoryStructuredLogger();
+    await expect(makeExecutor({ logger, toolRegistry: registry }).execute(baseInput())).rejects.toThrow("boom");
+    expect(lines(logger).map((l) => l.input_tokens)).toEqual([1]);
+  });
+
+  it("같은 wire 의 다른 업체는 provider 칸으로 가른다", async () => {
+    mockStream.mockReturnValueOnce(callStream({ input_tokens: 1 }));
+    const logger = new InMemoryStructuredLogger();
+    await makeExecutor({ logger, providerId: "minimax", baseUrl: "https://api.minimax.io/anthropic" }).execute(baseInput());
+    expect(lines(logger).map((l) => l.provider)).toEqual(["minimax"]);
   });
 });

@@ -3,7 +3,7 @@
  *
  * The distill port that the `project_distill` tool receives — it **binds the distillation late**.
  *
- * The gateway determines `defaultProfile` only **after** it creates the session executor, and the
+ * The gateway decides whether there is a default model only **after** it creates the session executor, and the
  * distillation job is registered on the system job queue only then. Session executor options are frozen
  * at construction time, so the port passed in is one that **looks up the distillation at call time**,
  * not the distillation itself. Capturing the value at construction would leave the tool `unavailable`

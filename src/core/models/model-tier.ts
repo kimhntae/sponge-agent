@@ -13,6 +13,7 @@
  */
 
 import { findProviderDescriptor } from "../../contracts/providers/descriptor.js";
+import { compareModelVersions, readModelVersion } from "./model-version.js";
 
 const TIER_PATTERNS: Array<{ pattern: RegExp; tier: number }> = [
   // Enforces word boundaries with \b; otherwise "mini" falsely matches inside "gemini".
@@ -34,17 +35,6 @@ export function estimateModelTier(modelId: string): number {
 }
 
 /**
- * Returns the first version in the id as a number, or 0 if none. Reads not only decimal versions
- * (`3.1`) but also hyphenated minors (`sonnet-5-5` → 5.5, `opus-4-8` → 4.8). Numbers of three or more
- * digits after a hyphen (the date suffix in `haiku-4-5-20251001`) are not minors.
- */
-export function extractVersionNumber(modelId: string): number {
-  const match = modelId.match(/(\d+)(?:[.-](\d{1,2})(?!\d))?/);
-  if (!match) return 0;
-  return Number.parseFloat(match[2] === undefined ? match[1]! : `${match[1]}.${match[2]}`);
-}
-
-/**
  * Groups models by provider (keeping the order in which each provider first appears in the input),
  * then sorts each group by (version, tier) or (tier, version). Claude-family providers put tier first
  * (haiku < sonnet < opus), while others (e.g., gemini) put version first.
@@ -61,7 +51,7 @@ export function sortModelsByTier<T extends { model: string; provider: string }>(
       const providerDiff = providerOrder.get(a.model.provider)! - providerOrder.get(b.model.provider)!;
       if (providerDiff !== 0) return providerDiff;
 
-      const versionDiff = extractVersionNumber(a.model.model) - extractVersionNumber(b.model.model);
+      const versionDiff = compareModelVersions(readModelVersion(a.model.model), readModelVersion(b.model.model));
       const tierDiff = estimateModelTier(a.model.model) - estimateModelTier(b.model.model);
       const tierFirst = findProviderDescriptor(a.model.provider)?.tierBeforeVersion === true;
       const [primaryDiff, secondaryDiff] = tierFirst ? [tierDiff, versionDiff] : [versionDiff, tierDiff];

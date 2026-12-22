@@ -68,6 +68,9 @@
     },
     "browserDomainLine": "If you pick \"whole domain\": every site under {{domain}}",
     "browserNote": "Links or redirects to another site are asked again.",
+    "browserScheduleTitle": "Always allow this site so the schedule can open it? — {{site}}",
+    "browserScheduleNote": "The schedule is already saved, and it opens only sites you always allow. If you allow it, conversations in this project also open this site in the anonymous window without asking. If you pick \"No\", the schedule stays and is blocked at this site.",
+    "browserScheduleDeny": "No (Esc)",
     "browserActionTitle": {
       "click": "Press this in the logged-in window? — {{site}}",
       "type": "Type into the logged-in window? — {{site}}",
@@ -185,7 +188,7 @@
       "resume": "Pick another conversation of this project and switch to it (including ones from Telegram)",
       "session": "Show the current session",
       "model": "Open the model picker",
-      "project": "List, switch, create and delete projects",
+      "project": "List, switch, create and delete projects; delete without a name lets you pick one",
       "skills": "Skill picker (no argument), or list, show, approve, create, delete, trash, restore",
       "abort": "Stop the run in progress",
       "compact": "Summarize the current context with AI to compact it",

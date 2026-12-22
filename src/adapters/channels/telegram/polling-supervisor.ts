@@ -19,12 +19,15 @@
  * supervisor — a `getUpdates` that failed over and over, or one that hung on a dead connection until grammY's
  * 500 s client timeout, left the state `running` and the log empty while no update came in.
  * `getUpdatesWatch` wraps only `getUpdates`: it bounds each call to its long-poll wait plus a margin, so a hung
- * call fails and grammY retries it, and it reports every call's outcome here. A failure streak logs once at its
- * start and once when a call succeeds again, and while it lasts `health()` reports `restarting` — the state the
+ * call fails and grammY retries it, and it reports every call's outcome here. A failure streak logs its first failure
+ * at info (a call cut by the Mac waking up fails once and the retry succeeds), warns once if the second consecutive
+ * call fails too, and logs once when a call succeeds again, and while it lasts `health()` reports `restarting` — the state the
  * CLI already warns about ("reconnecting"), which is what grammY is doing. A long gap between a `getUpdates`
  * returning and the next one starting is the update handling taking that long; it is logged at the next call so
  * a later stall can be told apart (fetch side vs. handler side). After `stop()` nothing is reported: `bot.stop()`
- * cancels the call in flight on purpose.
+ * cancels the call in flight on purpose. A logged failure says why as far as it can without the bot token: the inner
+ * error's name and code (`http-error-cause.ts`) and whether it was this watch's bound that cut the call (`timedOut`) —
+ * the name alone does not tell, since any cancelled request is an `AbortError` (T-2138).
  *
  * Telling the owner (T-1550): receiving coming back and receiving stopping for good are passed out once each, so
  * the adapter can act on them — `onReceiveRecovered` when a fetch failure streak ends and when the first
@@ -36,6 +39,7 @@
 import type { Transformer } from "grammy";
 import type { ChannelHealth } from "../../../contracts/channels/adapter.js";
 import { errorMessage } from "../../../contracts/errors.js";
+import { httpErrorCause } from "./http-error-cause.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 
 /** Restart policy: at most `maxRestarts` restarts, waiting `baseDelayMs × 2^(n-1)` capped at `maxDelayMs`. */
@@ -73,7 +77,8 @@ export const SYSTEM_ABORT_AFTER: AbortAfter = (ms) => AbortSignal.timeout(ms);
 export type FetchObserver = {
   fetchStarted(): void;
   fetchSucceeded(): void;
-  fetchFailed(err: unknown): void;
+  /** `timedOut`: the watch's own bound had passed, so it was the watch that cut the call. */
+  fetchFailed(err: unknown, timedOut: boolean): void;
 };
 
 export type PollingSupervisorDeps = {
@@ -163,12 +168,16 @@ export class TelegramPollingSupervisor implements FetchObserver {
     if (recovered) this.tell("recovered", () => this.deps.onReceiveRecovered?.());
   }
 
-  fetchFailed(err: unknown): void {
+  fetchFailed(err: unknown, timedOut = false): void {
     if (this.stopping) return;
     const message = errorMessage(err);
+    const fields = { errorMessage: message, timedOut, ...httpErrorCause(err) };
     if (this.fetchFailures === 0) {
       this.fetchFailingSince = this.now();
-      this.deps.logger?.warn("telegram.polling.fetch_failed", { errorMessage: message });
+      this.deps.logger?.info("telegram.polling.fetch_failed", fields);
+    } else if (this.fetchFailures === 1) {
+      // A one-off failure is routine (a call cut at wake-up); a second in a row is what is worth a warning.
+      this.deps.logger?.warn("telegram.polling.fetch_failed", fields);
     }
     this.fetchFailures += 1;
     this.fetchError = message;
@@ -255,10 +264,10 @@ export function getUpdatesWatch(deps: {
       // native signal does too. The cast is at the library boundary.
       const response = await prev(method, payload, bound ? (bound.signal as unknown as typeof signal) : signal);
       if (response.ok) deps.observer.fetchSucceeded();
-      else deps.observer.fetchFailed(new Error(`getUpdates: ${response.error_code} ${response.description}`));
+      else deps.observer.fetchFailed(new Error(`getUpdates: ${response.error_code} ${response.description}`), false);
       return response;
     } catch (err) {
-      deps.observer.fetchFailed(err);
+      deps.observer.fetchFailed(err, bound?.timedOut() ?? false);
       throw err;
     } finally {
       bound?.release();
@@ -276,17 +285,18 @@ type AbortSource = {
 /**
  * A signal that aborts when the caller's does or when the bound passes. Combined by hand, not with
  * `AbortSignal.any`: the caller's signal is grammY's polyfill, which `any` rejects. `release` drops the listeners,
- * since the caller's signal lives as long as the polling.
+ * since the caller's signal lives as long as the polling. `timedOut` tells whether the bound has passed.
  */
 function boundSignal(
   payload: unknown,
   signal: AbortSource | undefined,
   marginMs: number,
   abortAfter: AbortAfter,
-): { signal: AbortSignal; release: () => void } {
+): { signal: AbortSignal; timedOut: () => boolean; release: () => void } {
   const controller = new AbortController();
   const abort = () => controller.abort();
-  const sources: AbortSource[] = [abortAfter(longPollSeconds(payload) * 1000 + marginMs)];
+  const limit = abortAfter(longPollSeconds(payload) * 1000 + marginMs);
+  const sources: AbortSource[] = [limit];
   if (signal) sources.push(signal);
   for (const source of sources) {
     if (source.aborted) abort();
@@ -294,6 +304,7 @@ function boundSignal(
   }
   return {
     signal: controller.signal,
+    timedOut: () => limit.aborted,
     release: () => {
       for (const source of sources) source.removeEventListener("abort", abort);
     },
