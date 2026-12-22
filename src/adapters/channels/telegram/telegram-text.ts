@@ -85,6 +85,9 @@ function build(locale: Locale) {
       rollbackClosed: c.approval.rollbackClosed,
       browserWindow: c.approval.browserWindow,
       browserNote: c.approval.browserNote,
+      browserScheduleNote: c.approval.browserScheduleNote,
+      browserScheduleDeny: c.approval.browserScheduleDeny,
+      buttonsHowToAnswer: c.approval.buttonsHowToAnswer,
       /** The agent's project window (T-818): yes = create or delete, no = nothing changes. */
       projectCreateTitle: (name: string): string => fillTemplate(c.approval.projectCreateTitle, { name }),
       projectDeleteTitle: (name: string): string => fillTemplate(c.approval.projectDeleteTitle, { name }),
@@ -109,6 +112,8 @@ function build(locale: Locale) {
       folderLine: (dir: string): string => fillTemplate(c.approval.folderLine, { dir }),
       /** The browser window (spec PM-26): the site to open and the domain the whole-domain buttons would open. */
       browserTitle: (site: string): string => fillTemplate(c.approval.browserTitle, { site }),
+      /** The same window for a saved schedule (spec PM-30, T-2162). */
+      browserScheduleTitle: (site: string): string => fillTemplate(c.approval.browserScheduleTitle, { site }),
       browserDomainLine: (domain: string): string => fillTemplate(c.approval.browserDomainLine, { domain }),
       /** The site-action window (spec PM-29): what is about to happen, on which element, with which text. */
       browserActionTitle: {

@@ -187,6 +187,11 @@ export type BrowserApprovalDetail = {
   readonly window: BrowserWindowKind;
   /** Present exactly when `scopes` holds a domain choice. */
   readonly domain?: string;
+  /**
+   * The approval is for a schedule already saved, asked at registration: its runs open the site, nothing opens now.
+   * Such a request offers lasting scopes only (spec PM-30, T-2162).
+   */
+  readonly purpose?: "schedule";
 };
 
 /**

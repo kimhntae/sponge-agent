@@ -12,6 +12,7 @@ import { MODEL_COPY } from "../../../../src/contracts/model-copy/catalog.js";
 import type { CronDryRunReport } from "../../../../src/contracts/cron/dry-run.js";
 import type { CronRegistrar } from "../../../../src/contracts/cron/registrar.js";
 import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
+import { noRobots } from "../../../helpers/passing-dry-run.js";
 
 const createCronToolRegistry = (deps: Parameters<typeof createCronTools>[0]) =>
   new CompositeToolRegistry(createCronTools(deps));
@@ -35,7 +36,7 @@ async function register(locale: "ko" | "en", report: CronDryRunReport) {
     registrar,
     getSessionKey: () => "project:p1:cron:job-1",
     now: () => FIXED_NOW,
-    dryRun: { inspect: async () => report },
+    dryRun: { checkRobots: noRobots, inspect: async () => report },
     getNotice: () => notice,
   });
   const out = (await registry.executeTool("cron_create", { when: "0 9 * * *", prompt: "tidy" }, SIGNAL)) as string;

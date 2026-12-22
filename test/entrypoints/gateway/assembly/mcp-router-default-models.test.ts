@@ -33,7 +33,10 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close();
 });
 
-async function assemble(aliasMap: Record<string, string>) {
+async function assemble(
+  aliasMap: Record<string, string>,
+  maxOutputTokens: (provider: string, model: string) => number | undefined = () => undefined,
+) {
   const { mcpServer } = await assembleMcpAndRouter(
     {
       env: { providers: { anthropic: "sk-test" } } as never,
@@ -46,6 +49,7 @@ async function assemble(aliasMap: Record<string, string>) {
       usageAggregator: undefined as never,
       aliasMap,
       learnedContextWindows: { learn: () => undefined } as never,
+      profilesAccessor: { maxOutputTokens },
       dataLayoutPaths: LAYOUT,
       stderr: () => undefined,
     },
@@ -114,6 +118,7 @@ describe("assembleMcpAndRouter — claudecode 세션 끝 허브 배선 (T-1878)"
         usageAggregator: undefined as never,
         aliasMap: {},
         learnedContextWindows: { learn: () => undefined } as never,
+        profilesAccessor: { maxOutputTokens: () => undefined },
         dataLayoutPaths: LAYOUT,
         stderr: () => undefined,
       },
@@ -140,5 +145,15 @@ describe("assembleMcpAndRouter — claudecode 프로세스 살려 두기 배선 
     const call = await assemble({});
     expect(call.deps["claudeCodeWarmIdleMs"]).toBe(CLAUDECODE_WARM_IDLE_MS);
     expect(CLAUDECODE_WARM_IDLE_MS).toBe(60 * 60 * 1000);
+  });
+});
+
+// T-2057 — 목록이 준 출력 최대치를 묻는 길이 조립에서 이어진다.
+describe("assembleMcpAndRouter — 출력 한도 배선 (T-2057)", () => {
+  it("T-2057 C15 router 의 maxOutputTokens 는 모델 목록 accessor 의 답이다", async () => {
+    const call = await assemble({}, (provider, model) => (provider === "anthropic" && model === "m" ? 128_000 : undefined));
+    const ask = call.deps["maxOutputTokens"] as (provider: string, model: string) => number | undefined;
+    expect(ask("anthropic", "m")).toBe(128_000);
+    expect(ask("minimax", "m")).toBeUndefined();
   });
 });

@@ -18,7 +18,7 @@ import type { Locale } from "../../contracts/config/locale.js";
 import { runtimeText } from "./runtime-text.js";
 import { randomUUID } from "node:crypto";
 import { AgentRunLifecycle } from "./run-lifecycle.js";
-import type { AttemptExecutor, RunDate, ToolCutOff } from "../../contracts/execution.js";
+import type { AttemptCutOff, AttemptExecutor, RunDate, ToolCutOff } from "../../contracts/execution.js";
 import type { NoticeOptions, SentPrompt } from "../../contracts/execution.js";
 import { InMemoryRunStore, isTerminalRunStatus, type RunRecord, type WaitResult, type TranscriptEntry, type TranscriptEntryInput } from "./run-store.js";
 import type { RuntimeEvent, RuntimeStream, PayloadFor } from "../../contracts/runtime-events.js";
@@ -678,7 +678,8 @@ export class SpongeAgentRuntime implements RuntimeLike {
   }
 
   /**
-   * Compacts when context occupancy exceeds the threshold (80% by default).
+   * Compacts when context occupancy reaches the threshold (80%), or right after an answer cut off as `context-full`
+   * (`shouldAutoCompact`).
    *
    * **The call site is the design.** It is only called right before `lifecycle.complete()` in
    * `executeRun`, because it is the only place where three conditions hold at once:
@@ -703,10 +704,11 @@ export class SpongeAgentRuntime implements RuntimeLike {
     record: RunRecord,
     occupiedTokens: number | undefined,
     model: string | undefined,
+    cutOff: AttemptCutOff | undefined,
   ): Promise<void> {
-    if (!this.compactionManager || occupiedTokens === undefined) return;
+    if (!this.compactionManager) return;
     const windowTokens = model === undefined ? undefined : this.resolveContextWindow?.(model);
-    if (!shouldAutoCompact(occupiedTokens, windowTokens)) return;
+    if (!shouldAutoCompact(occupiedTokens, windowTokens, cutOff)) return;
 
     try {
       const result = await this.compactConversation(record.sessionKey, record.sessionId, "auto");
@@ -723,6 +725,7 @@ export class SpongeAgentRuntime implements RuntimeLike {
         model,
         occupiedTokens,
         windowTokens,
+        ...(cutOff !== undefined ? { cutOff } : {}),
       });
       this.emit(record, "compaction", { trigger: "auto", summary: result.summary });
     } catch (error) {
@@ -1324,7 +1327,7 @@ export class SpongeAgentRuntime implements RuntimeLike {
       // `lifecycle.complete` has not yet fired, and we still hold this session's
       // CommandLane. This is the only point where all three conditions hold at once.
       // See the `maybeAutoCompact` comment for the detailed reasons.
-      await this.maybeAutoCompact(record, step.usage?.contextOccupiedTokens, model);
+      await this.maybeAutoCompact(record, step.usage?.contextOccupiedTokens, model, step.cutOff);
       await this.lifecycle.complete(record, {
         attempt,
         model,

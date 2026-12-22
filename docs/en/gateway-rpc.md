@@ -338,7 +338,7 @@ The `params` of `confirm`:
 | `cron` | Optional, `kind: "cron"` — `{ project, schedule, watch?, prompt, purpose, action? }` |
 | `rollback` | Optional, `kind: "rollback"` — `{ project, file, sources, lines, changedSince }` |
 | `project` | Optional, `kind: "project"` — `{ action, name, purpose?, archiveDir? }` (`action`: `create` · `delete`; no paths, `once` is the only answer) |
-| `browser` | Optional, `kind: "browser"` — `{ site, window, domain? }` (`window`: `anonymous` · `logged-in`) |
+| `browser` | Optional, `kind: "browser"` — `{ site, window, domain?, purpose? }` (`window`: `anonymous` · `logged-in`; `purpose: "schedule"` asks whether to always allow the site so a saved schedule can open it — `scopes` then holds only lasting answers) |
 | `browserAction` | Optional, `kind: "browser-action"` — `{ site, windowSite?, action, element: { kind, label }, text?, state?, why? }` (`site` is the site the element belongs to; `windowSite` comes only when the element is in a frame inside a page of another site, and is the site open in the window — show both. `action`: `click` · `type` · `submit`; `text` is the whole text to type; `state` comes only for a press on a radio, checkbox, switch or toggle button and is its current state, `on` · `off` · `mixed`; `why` is why a press is asked again although presses on this site were allowed for "this session" — `danger-word` (the label holds a risky word) · `no-text` (the label has nothing to read) · `obscured` (the label is written in a way that hides what it says) · `marked` (the agent marked the press as leaving something on the site); ignore unknown values. The answers offered are in `scopes` — only `once` and `session`, never a permanent one) |
 | `webAddress` | Optional, `kind: "web-address"` — `{ site, addresses, from, domain?, command?, purpose? }` (`addresses` are the whole addresses, `from` is where they came from — `page` (web text that was read) · `agent` (made by the agent) · `redirect` (the site being opened sent it there), `command` comes only for a shell command, and `purpose: "schedule"` means the window asks about saving a schedule, not opening. Without `domain`, the domain answers are dropped from `scopes`) |
 
@@ -425,7 +425,9 @@ and `fallbackProfileId` and `isDefault` point at the model a run actually uses: 
 
 Only models of providers that have an API key and of local model servers that are running are included in the list.
 
-The optional param `{ "refreshLocal": true }` makes the server fetch the switched-on local model servers (`ollama`, `lmstudio`, `vllm`) again before answering (remote provider lists stay on their daily cache). If a server is off or slow, the previous list is returned. Without the param, only the cache is read.
+Of the `anthropic` models, only the two newest versions of each of haiku, sonnet, and opus are included. The default model and models named in the config (`providers.<id>.models`, `models.fallbacks`) are always included. An older model left out here can still be set with `model.set`. The `profiles` in the `default-model-mismatch` answer of `chat.send` follow the same rule.
+
+The optional param `{ "refreshLocal": true }` makes the server fetch the lists of all switched-on providers again before answering — despite its name, remote providers are included. If everything was fetched less than 5 minutes ago, only the local model servers (`ollama`, `lmstudio`, `vllm`) are fetched again. A provider that is down or slow keeps its previous list. Without the param, only the cache is read.
 
 ---
 
@@ -706,7 +708,7 @@ the caller does not need to switch sessions, and the compacted state is kept eve
 - Compaction runs in the conversation's queue, **after a run already in progress there** (from any channel), so that run's lines are summarized instead of lost. The answer can then take as long as that run. When it waited, any of the three answers carries `notice` — one line saying so, in the gateway's language (the CLI shows it before the result).
 - The on-disk jsonl transcript is not touched (it is append-only, for audit and debugging). The summary pair is
   appended to the file and becomes the compaction boundary marker.
-- Automatic compaction (when the context reaches 80%) is done by the server without any RPC, and the client is notified with
+- Automatic compaction (when the context reaches 80%, or an answer is cut off because it filled up) is done by the server without any RPC, and the client is notified with
   `stream: "compaction"` in an `agent` event.
 
 ---
@@ -1066,7 +1068,7 @@ Returns a system status summary (uptime in seconds, the number of stored session
 | `profileStoreWriteErrors` | Optional field (an integer of 1 or more): how many writes of the model profile state (`profiles.json` — each model's error count and cooldowns) failed since start — including writes refused because the file could not be read. That state lives only in memory and is gone after a restart. Shown like `transcriptWriteErrors`; absent while none failed |
 | `notices` | Optional field (a list of one or more `{ "id", "text" }`): the Gateway's health problems, worded as `sponge gateway status` prints them — stores that could not be read, files in a newer format, records that could not be written to disk, and so on. A client that finds this list can show these lines instead of reading the individual fields above one by one; those fields are sent too. Absent when there is no problem |
 
-The `kind` of a `keepAlive` item: `service` (always-on mode — a Gateway started by the service) · `telegram` (the Telegram channel is running) · `cron` (`jobs`: the number of user schedules) · `run` (`runs`: the number of running jobs) · `maintenance` (`jobs`: the number of system jobs running — distillation, structure review, …). `defaultModel` is omitted when there is no default model.
+The `kind` of a `keepAlive` item: `service` (always-on mode — a Gateway started by the service) · `telegram` (the Telegram channel is running) · `cron` (`jobs`: the number of user schedules) · `run` (`runs`: the number of running jobs) · `maintenance` (`jobs`: the number of system jobs running — distillation, structure review, …). `defaultModel` is omitted when there is no default model, or when it cannot be determined because listing the models fails or does not finish within 1 second.
 When a system job run starts and ends, the server sends a `systemJobActivity` event to every connected client — `payload`: `job` · `projectId` (absent for a global job) · `status` (`started`, `finished`). It is a different event from the user schedules' `cronActivity`. The CLI status bar shows only its own project's and global jobs.
 
 User schedules are reported with the `cronActivity` event — sent to every connected client, `payload`: `jobId` · `name` · `projectId` (the project the schedule was registered from) · `status` (`running`, `idle`) · `nextRunAtMs` (on `idle`, the next run; absent means nothing is scheduled). `running` is sent when a run is accepted and `idle` **when that run actually ends** (immediately if the session was busy and the run was skipped, or the submission failed). Registering or restoring a schedule sends `idle` with `nextRunAtMs`; deleting it sends `idle` without `nextRunAtMs`. The CLI status bar keeps its own project's schedules one by one: `⟳ schedule running` while any runs, otherwise the earliest run within 10 minutes as `⟳ schedule in Nm`. An event without `projectId` (the project the schedule was registered from is unknown) shows in any project's window.

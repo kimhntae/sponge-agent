@@ -18,6 +18,8 @@ describe("defaultContextWindow", () => {
     ["claude-haiku-6-0", LARGE_CONTEXT_WINDOW],
     ["claude-haiku-5-0", STANDARD_CONTEXT_WINDOW],
     ["claude-haiku-4-5", STANDARD_CONTEXT_WINDOW],
+    ["claude-sonnet-5-6", LARGE_CONTEXT_WINDOW],
+    ["claude-opus-5-6", LARGE_CONTEXT_WINDOW],
     ["claude-sonnet-5-5", LARGE_CONTEXT_WINDOW],
     ["claude-sonnet-5", LARGE_CONTEXT_WINDOW],
     ["claude-opus-5-5", LARGE_CONTEXT_WINDOW],
@@ -66,5 +68,16 @@ describe("pickContextWindowFromUsage", () => {
     expect(pickContextWindowFromUsage({ "claude-sonnet-5-5": { contextWindow: 0 } }, "cc-sonnet")).toBeUndefined();
     expect(pickContextWindowFromUsage({ "claude-sonnet-5-5": { contextWindow: "1M" } }, "cc-sonnet")).toBeUndefined();
     expect(pickContextWindowFromUsage({ "claude-sonnet-5-5": null }, "cc-sonnet")).toBeUndefined();
+  });
+});
+
+describe("T-2166 부 번호 10 이상", () => {
+  it.each([
+    ["C1", "claude-opus-4-10", LARGE_CONTEXT_WINDOW],
+    ["C1", "claude-sonnet-4-10-20261201", LARGE_CONTEXT_WINDOW],
+    ["C2", "claude-haiku-5-10", LARGE_CONTEXT_WINDOW],
+    ["C2", "claude-haiku-4-10", STANDARD_CONTEXT_WINDOW],
+  ])("%s %s → %i", (_case, model, expected) => {
+    expect(defaultContextWindow(model)).toBe(expected);
   });
 });

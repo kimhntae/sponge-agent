@@ -26,6 +26,8 @@ export interface StaticModel {
 
 export const STATIC_MODELS: { readonly [K in ProviderId]: readonly StaticModel[] } = {
   anthropic: [
+    { model: "claude-sonnet-5-6" },
+    { model: "claude-opus-5-6" },
     { model: "claude-sonnet-5-5" },
     { model: "claude-opus-5-5" },
     { model: "claude-sonnet-5" },

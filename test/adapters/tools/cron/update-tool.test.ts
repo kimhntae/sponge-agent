@@ -16,6 +16,7 @@ import { cronJobName } from "../../../../src/core/cron/job-name.js";
 import { MODEL_COPY } from "../../../../src/contracts/model-copy/catalog.js";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
+import { noRobots } from "../../../helpers/passing-dry-run.js";
 
 const createCronToolRegistry = (deps: Parameters<typeof createCronTools>[0]) =>
   new CompositeToolRegistry(createCronTools(deps));
@@ -47,7 +48,7 @@ const clean: CronDryRunReport = {
   blockedTools: [],
   unavailableTools: [],
   readsExternalContent: false,
-  writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [],
+  writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false,
 };
 
 type Setup = {
@@ -115,7 +116,7 @@ function setup(over: Setup = {}) {
     timeZone: "Asia/Seoul",
     logger,
     getNotice: () => notice,
-    ...(over.noDryRun ? {} : { dryRun: { inspect: dryRun } }),
+    ...(over.noDryRun ? {} : { dryRun: { checkRobots: noRobots, inspect: dryRun } }),
     ...(over.noApproval ? {} : { requestApproval: request }),
   });
   const run = async (name: string, input: Record<string, unknown>) => String(await registry.executeTool(name, input, SIGNAL));

@@ -3,8 +3,9 @@
  *
  * `start`·타이머·로거·정책을 모두 주입해 실제 시간을 쓰지 않는다.
  */
+import { inspect } from "node:util";
 import { describe, expect, it, vi } from "vitest";
-import type { Transformer } from "grammy";
+import { HttpError, type Transformer } from "grammy";
 import {
   TelegramPollingSupervisor,
   getUpdatesWatch,
@@ -13,6 +14,7 @@ import {
   type PollingTimers,
 } from "../../../../src/adapters/channels/telegram/polling-supervisor.js";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
+import { FAKE_TOKEN } from "../../../helpers/fake-telegram-api.js";
 
 const POLICY: PollingRestartPolicy = { maxRestarts: 5, baseDelayMs: 5_000, maxDelayMs: 300_000 };
 const POLLING_STATES = ["starting", "running", "restarting", "failed", "stopped"];
@@ -332,18 +334,22 @@ describe("getUpdatesWatch — 받아오기 상한과 관측 (T-1395)", () => {
     await expect(call(t, prev, "getUpdates", { timeout: 30 }, callerSignal)).rejects.toThrow("ETIMEDOUT");
     expect(r.bounds).toHaveLength(0);
     expect(signalOf(prev)).toBe(callerSignal);
-    expect(r.events("warn", "telegram.polling.fetch_failed")).toHaveLength(1);
+    expect(r.events("info", "telegram.polling.fetch_failed")).toHaveLength(1);
+    expect(r.events("warn", "telegram.polling.fetch_failed")).toHaveLength(0);
   });
 });
 
 describe("TelegramPollingSupervisor — 받아오기 관측 (T-1395)", () => {
-  it("PFW-10 연속 실패는 첫 번째만 warn 한 줄 — 필드는 오류 메시지", () => {
+  it("PFW-10 연속 실패는 첫 번째 info 한 줄, 두 번째에서 warn 한 줄, 그 뒤는 없다 — 필드는 오류 메시지", () => {
     const r = watchRig();
     r.connect();
     for (let i = 0; i < 5; i += 1) r.supervisor.fetchFailed(new Error(`down ${i}`));
+    const first = r.events("info", "telegram.polling.fetch_failed");
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ errorMessage: "down 0" });
     const failed = r.events("warn", "telegram.polling.fetch_failed");
     expect(failed).toHaveLength(1);
-    expect(failed[0]).toMatchObject({ errorMessage: "down 0" });
+    expect(failed[0]).toMatchObject({ errorMessage: "down 1" });
   });
 
   it("PFW-11 실패 중에는 health 가 restarting · lastError 는 마지막 받아오기 오류 · restarts 는 그대로", () => {
@@ -359,7 +365,7 @@ describe("TelegramPollingSupervisor — 받아오기 관측 (T-1395)", () => {
     expect(POLLING_STATES).toContain(r.supervisor.health().polling);
   });
 
-  it("PFW-12 성공 한 번이면 running 으로 돌아가고 info fetch_recovered{failures, downMs} — 새 연속 실패는 다시 한 줄", () => {
+  it("PFW-12 성공 한 번이면 running 으로 돌아가고 info fetch_recovered{failures, downMs} — 새 연속 실패는 다시 info 한 줄", () => {
     const r = watchRig();
     r.connect();
     r.supervisor.fetchFailed(new Error("a"));
@@ -372,7 +378,8 @@ describe("TelegramPollingSupervisor — 받아오기 관측 (T-1395)", () => {
     expect(recovered).toHaveLength(1);
     expect(recovered[0]).toMatchObject({ failures: 2, downMs: 7_000 });
     r.supervisor.fetchFailed(new Error("c"));
-    expect(r.events("warn", "telegram.polling.fetch_failed")).toHaveLength(2);
+    expect(r.events("info", "telegram.polling.fetch_failed")).toHaveLength(2);
+    expect(r.events("warn", "telegram.polling.fetch_failed")).toHaveLength(1);
   });
 
   it("PFW-13 실패 없이 성공만 이어지면 fetch_recovered 를 남기지 않는다", () => {
@@ -396,7 +403,8 @@ describe("TelegramPollingSupervisor — 받아오기 관측 (T-1395)", () => {
     const pending = call(t, prev, "getUpdates", { timeout: 30 });
     r.timeouts.at(-1)!.abort();
     await expect(pending).rejects.toThrow("aborted");
-    expect(r.events("warn", "telegram.polling.fetch_failed")).toHaveLength(1);
+    expect(r.events("info", "telegram.polling.fetch_failed")).toHaveLength(1);
+    expect(r.events("warn", "telegram.polling.fetch_failed")).toHaveLength(0);
     expect(r.supervisor.health().polling).toBe("restarting");
   });
 
@@ -405,7 +413,8 @@ describe("TelegramPollingSupervisor — 받아오기 관측 (T-1395)", () => {
     r.connect();
     const t = getUpdatesWatch({ observer: r.supervisor, marginMs: 15_000, abortAfter: r.abortAfter });
     await call(t, prevReturning({ ok: false, error_code: 502, description: "Bad Gateway" }), "getUpdates", { timeout: 30 });
-    expect(r.events("warn", "telegram.polling.fetch_failed")).toHaveLength(1);
+    expect(r.events("info", "telegram.polling.fetch_failed")).toHaveLength(1);
+    expect(r.events("warn", "telegram.polling.fetch_failed")).toHaveLength(0);
     expect(r.supervisor.health().polling).toBe("restarting");
   });
 
@@ -426,7 +435,8 @@ describe("TelegramPollingSupervisor — 받아오기 관측 (T-1395)", () => {
     await flush();
     r.supervisor.fetchFailed(new Error("aborted"));
     expect(r.supervisor.health()).toEqual({ polling: "restarting", restarts: 1, lastError: conflict().message });
-    expect(r.events("warn", "telegram.polling.fetch_failed")).toHaveLength(1);
+    expect(r.events("info", "telegram.polling.fetch_failed")).toHaveLength(1);
+    expect(r.events("warn", "telegram.polling.fetch_failed")).toHaveLength(0);
   });
 
   it("PFW-18 failed 는 받아오기 관측으로 바뀌지 않는다", async () => {
@@ -489,5 +499,93 @@ describe("TelegramPollingSupervisor — 받아오기 관측 (T-1395)", () => {
     n.advance(600_000);
     n.supervisor.fetchStarted();
     expect(n.events("warn", "telegram.polling.slow_batch")).toHaveLength(0);
+  });
+});
+
+describe("fetch_failed 의 원인 칸 (T-2138)", () => {
+  const EVENT = "telegram.polling.fetch_failed";
+  const URL_WITH_TOKEN = `https://api.telegram.org/bot${FAKE_TOKEN}/getUpdates`;
+  const httpError = (inner: object) => new HttpError("Network request for 'getUpdates' failed!", inner as Error);
+  const aborted = () => httpError({ name: "AbortError", message: "The user aborted a request." });
+
+  /** 넘긴 신호가 끊길 때까지 걸려 있다가 grammY 처럼 `HttpError(AbortError)` 로 실패하는 호출. */
+  function hangingCall(marginMs: number | undefined, caller: AbortController) {
+    const r = watchRig();
+    r.connect();
+    const t = getUpdatesWatch({ observer: r.supervisor, marginMs, abortAfter: r.abortAfter });
+    const prev = vi.fn<PrevFn>(
+      (_method, _payload, signal) => new Promise((_res, reject) => signal!.addEventListener("abort", () => reject(aborted()))),
+    );
+    return { r, done: call(t, prev, "getUpdates", { timeout: 30 }, caller.signal) };
+  }
+
+  it("우리 한도가 끊었으면 timedOut 이 true 이고 겉 문구도 남는다", async () => {
+    const { r, done } = hangingCall(15_000, new AbortController());
+    r.timeouts.at(-1)!.abort();
+    await expect(done).rejects.toThrow();
+    expect(r.events("info", EVENT)).toMatchObject([
+      { errorMessage: "Network request for 'getUpdates' failed!", timedOut: true, causeName: "AbortError" },
+    ]);
+    expect(r.events("info", EVENT)[0]).not.toHaveProperty("causeCode");
+  });
+
+  it("호출자가 취소했으면 같은 AbortError 여도 timedOut 은 false 다", async () => {
+    const caller = new AbortController();
+    const { r, done } = hangingCall(15_000, caller);
+    caller.abort();
+    await expect(done).rejects.toThrow();
+    expect(r.events("info", EVENT)).toMatchObject([{ timedOut: false, causeName: "AbortError" }]);
+  });
+
+  it("연결 실패는 이름과 코드가 남고 timedOut 은 false 다", async () => {
+    const r = watchRig();
+    r.connect();
+    const t = getUpdatesWatch({ observer: r.supervisor, marginMs: 15_000, abortAfter: r.abortAfter });
+    const prev = prevReturning(() => Promise.reject(httpError({ name: "FetchError", code: "ENOTFOUND" })));
+    await expect(call(t, prev, "getUpdates", { timeout: 30 })).rejects.toThrow();
+    expect(r.events("info", EVENT)).toMatchObject([{ timedOut: false, causeName: "FetchError", causeCode: "ENOTFOUND" }]);
+  });
+
+  it.each<[string, number | undefined, unknown]>([
+    ["서버가 오류로 답함", 15_000, { ok: false, error_code: 502, description: "Bad Gateway" }],
+    ["한도가 없음", undefined, () => Promise.reject(new Error("down"))],
+  ])("%s — timedOut 은 false 로 적히고 원인 칸은 없다", async (_name, marginMs, result) => {
+    const r = watchRig();
+    r.connect();
+    const t = getUpdatesWatch({ observer: r.supervisor, marginMs, abortAfter: r.abortAfter });
+    await call(t, prevReturning(result), "getUpdates", { timeout: 30 }).catch(() => undefined);
+    const [entry] = r.events("info", EVENT);
+    expect(entry).toHaveProperty("timedOut", false);
+    expect(entry).not.toHaveProperty("causeName");
+    expect(entry).not.toHaveProperty("causeCode");
+  });
+
+  it("연속 실패의 등급·횟수와 health 는 그대로이고 두 줄 모두 원인 칸이 있다", () => {
+    const r = watchRig();
+    r.connect();
+    for (let i = 0; i < 3; i += 1) r.supervisor.fetchFailed(httpError({ name: "FetchError", code: "ECONNRESET" }));
+    const cause = { timedOut: false, causeName: "FetchError", causeCode: "ECONNRESET" };
+    expect(r.events("info", EVENT)).toMatchObject([cause]);
+    expect(r.events("warn", EVENT)).toMatchObject([cause]);
+    expect(r.supervisor.health()).toEqual({
+      polling: "restarting",
+      restarts: 0,
+      lastError: "Network request for 'getUpdates' failed!",
+    });
+  });
+
+  it("안쪽 오류의 문구·스택·cause 에 토큰이 있어도 로그와 health 에는 없다", () => {
+    const r = watchRig();
+    r.connect();
+    const inner = Object.assign(new Error(`request to ${URL_WITH_TOKEN} failed`, { cause: new Error(URL_WITH_TOKEN) }), {
+      name: "FetchError",
+      code: "ECONNRESET",
+    });
+    for (let i = 0; i < 2; i += 1) r.supervisor.fetchFailed(httpError(inner));
+    const entries = [...r.events("info", EVENT), ...r.events("warn", EVENT)];
+    expect(entries).toHaveLength(2);
+    const written = inspect([entries, r.supervisor.health()], { depth: Infinity });
+    expect(written).not.toContain(FAKE_TOKEN);
+    expect(written).not.toContain("api.telegram.org");
   });
 });

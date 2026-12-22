@@ -61,6 +61,7 @@ type SetupOver = Partial<BrowserToolOptions> & {
   persistent?: BrowserSiteGrant[];
   session?: BrowserSiteGrant[];
   runId?: { value: string | undefined };
+  sessionKey?: typeof KEY;
 };
 
 function setup(over: SetupOver = {}) {
@@ -138,6 +139,33 @@ describe("예약 실행 — 여는 사이트 (PM-30)", () => {
     expect(logger.snapshot().filter((e) => e.event === "browser.denied")).toEqual([
       expect.objectContaining({ reason: "scheduled-not-persistent" }),
     ]);
+  });
+
+  const deniedLines = (logger: InMemoryStructuredLogger) => logger.snapshot().filter((e) => e.event === "browser.denied");
+  const expectNoAddress = (line: unknown) => {
+    for (const part of [SITE, "complexes", "https://"]) expect(JSON.stringify(line)).not.toContain(part);
+  };
+
+  it("PM-30 막힌 줄의 세션키가 어느 예약인지 가리고 주소는 싣지 않는다", async () => {
+    const other = normalizeStoreSessionKey("project:daily:cron:job-2");
+    const first = setup({ persistent: [] });
+    const second = setup({ persistent: [], sessionKey: other });
+    await open(first.registry);
+    await open(second.registry);
+    for (const [run, key] of [[first, KEY], [second, other]] as const) {
+      const lines = deniedLines(run.logger);
+      expect(lines).toEqual([expect.objectContaining({ reason: "scheduled-not-persistent", sessionKey: key })]);
+      expectNoAddress(lines[0]);
+    }
+  });
+
+  it("PM-30 사전 점검의 막힌 줄은 점검 키로 남는다", async () => {
+    const dryRun = normalizeStoreSessionKey("project:daily:cron:dry-run");
+    const { registry, logger } = setup({ persistent: [], sessionKey: dryRun });
+    await registry.executeProbe("browser_open", { url: URL_ }, SIGNAL);
+    const lines = deniedLines(logger);
+    expect(lines).toEqual([expect.objectContaining({ reason: "scheduled-not-persistent", sessionKey: dryRun })]);
+    expectNoAddress(lines[0]);
   });
 
   it("T3 소유자 대화는 같은 사이트를 보이는 창으로 연다 (회귀)", async () => {
@@ -253,10 +281,32 @@ describe("등록 사전 점검 — executeProbe (D4)", () => {
     const { registry, fake, runs } = setup({ persistent: [] });
     const denials: ToolDenial[] = [];
     const out = await registry.executeProbe("browser_open", { url: URL_ }, SIGNAL, { onDenied: (d) => denials.push(d) });
-    expect(denials).toEqual([{ layer: "browser-access" }]);
+    expect(denials).toEqual([{ layer: "browser-access", rule: "scheduled-not-persistent" }]);
     expect(out).toBe(COPY.scheduled);
     expect(runs).toHaveLength(0);
     expect(fake.launched).toHaveLength(0);
+  });
+
+  it("PM-30 A1 세션 승인만 있는 사이트도 영구 승인 없음 규칙으로 알린다 (T-2162)", async () => {
+    const { registry, fake } = setup({ persistent: [], session: [{ site: SITE, domain: false, window: "anonymous" }] });
+    const denials: ToolDenial[] = [];
+    await registry.executeProbe("browser_open", { url: URL_ }, SIGNAL, { onDenied: (d) => denials.push(d) });
+    expect(denials).toEqual([{ layer: "browser-access", rule: "scheduled-not-persistent" }]);
+    expect(fake.launched).toHaveLength(0);
+  });
+
+  it.each([
+    ["루프백", "http://127.0.0.1/", ["93.184.216.34"]],
+    ["사설망", "http://192.168.0.1/", ["93.184.216.34"]],
+    ["file", "file:///etc/passwd", ["93.184.216.34"]],
+    ["안쪽으로 풀리는 이름", "https://inner.example.com/", ["10.0.0.5"]],
+  ])("PM-30 PM-28 A3·A4 안쪽 주소(%s)는 규칙 없이 알린다 — 승인하면 열릴 사이트로 읽히지 않는다", async (_label, url, resolved) => {
+    for (const window of ["anonymous", "logged-in"] as const) {
+      const { registry } = setup({ persistent: [], resolveHost: async () => resolved });
+      const denials: ToolDenial[] = [];
+      await registry.executeProbe("browser_open", { url, window }, SIGNAL, { onDenied: (d) => denials.push(d) });
+      expect(denials).toEqual([{ layer: "browser-access" }]);
+    }
   });
 
   it("T10 영구 승인 사이트·다른 도구 7개 → 거부 없음, 점검 표시, Chrome 0번", async () => {
@@ -279,6 +329,27 @@ describe("등록 사전 점검 — executeProbe (D4)", () => {
     expect(denials).toEqual([{ layer: "browser-access" }]);
     expect(out).toContain("localhost");
     expect(fake.launched).toHaveLength(0);
+  });
+
+  it.each<[string, BrowserSiteGrant[]]>([
+    ["로그인한 창 영구 승인", [{ site: SITE, domain: false, window: "logged-in" }]],
+    ["익명 창 영구 승인만", [{ site: SITE, domain: false, window: "anonymous" }]],
+    ["승인 없음", []],
+  ])("T-2161 PM-30 로그인한 창은 승인과 상관없이 자기 규칙으로 거부를 알린다 — %s", async (_label, persistent) => {
+    const { registry, fake, runs } = setup({ persistent });
+    const denials: ToolDenial[] = [];
+    const out = await registry.executeProbe("browser_open", { url: URL_, window: "logged-in" }, SIGNAL, { onDenied: (d) => denials.push(d) });
+    expect(denials).toEqual([{ layer: "browser-access", rule: "scheduled-logged-in" }]);
+    expect(out).toBe(COPY.scheduled);
+    expect(runs).toHaveLength(0);
+    expect(fake.launched).toHaveLength(0);
+  });
+
+  it("T-2161 로그인한 창이라도 안쪽 주소면 주소 거부가 먼저다 — 규칙 없이 알린다", async () => {
+    const { registry } = setup();
+    const denials: ToolDenial[] = [];
+    await registry.executeProbe("browser_open", { url: "http://localhost/", window: "logged-in" }, SIGNAL, { onDenied: (d) => denials.push(d) });
+    expect(denials).toEqual([{ layer: "browser-access" }]);
   });
 
   it("T10 점검은 쪽 수를 쓰지 않는다 — 점검 뒤 첫 실제 쪽은 기다리지 않는다", async () => {

@@ -260,6 +260,11 @@ describe("callOneShotLlm — cut-off answers (T-1218)", () => {
     expect(result).toEqual({ kind: "cut", text: "반쯤", why: "output-limit" });
   });
 
+  it("T-2057 C21 대화 공간이 차서 끊긴 답도 글과 이유를 담은 cut 이다", async () => {
+    const result = await callOneShotLlm(base(() => ({ assistantText: "반쯤", cutOff: "context-full" }) as AttemptOutput));
+    expect(result).toEqual({ kind: "cut", text: "반쯤", why: "context-full" });
+  });
+
   it("안전 거절(refusal)로 빈 글이 와도 cut 이다", async () => {
     const result = await callOneShotLlm(base(() => ({ cutOff: "refusal" }) as AttemptOutput));
     expect(result).toEqual({ kind: "cut", text: "", why: "refusal" });

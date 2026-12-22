@@ -22,7 +22,7 @@ export function buildModelHandlers(options: {
 }): Record<string, MethodHandler> {
   const { modelProfiles, fetchProfiles, logger, configPath } = options;
 
-  const { getProfiles, refreshLocalServers } =
+  const { getProfiles, pickerProfiles, refreshForPicker } =
     options.profilesAccessor ??
     createProfilesAccessor({ modelProfiles, fetchProfiles, logger, configPath, ...(options.learnedContextWindows ? { learnedContextWindows: options.learnedContextWindows } : {}) });
 
@@ -34,10 +34,10 @@ export function buildModelHandlers(options: {
       }
       const { refreshLocal } = parsed.value;
       logger.info("gateway.models.list", { refreshLocal });
-      // Only the picker asks for this. It never rejects, so a local server that is down still lets the list show.
-      if (refreshLocal) await refreshLocalServers();
+      // Only the picker asks for this. It never rejects, so a provider that is down still lets the list show.
+      if (refreshLocal) await refreshForPicker();
       const { profiles, defaultModelMismatch } = await getProfiles();
-      return { models: profiles, defaultModelMismatch };
+      return { models: pickerProfiles(profiles), defaultModelMismatch };
     },
 
     "model.set": async (params: unknown): Promise<ModelSetResult> => {
@@ -46,6 +46,7 @@ export function buildModelHandlers(options: {
         throw invalidRequest(parsed.reason);
       }
       const check = parsed.value;
+      // The full list, not the picker's: a model the picker hides can still be set.
       const { profiles } = await getProfiles();
       const profile = profiles.find(p => p.profileId === check.profileId);
       if (!profile) {

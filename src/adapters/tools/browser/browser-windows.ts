@@ -9,6 +9,12 @@
  * `attach` subscribes the window once: the navigation guard on every paused request, the response list on the
  * network events, and a reset of the element world whenever the main frame navigates.
  *
+ * The response list is of the document the window shows (T-1950): a new document in the main frame drops what earlier
+ * ones received. A response carrying the new document's `loaderId` stays, so the order of the two events does not
+ * matter. A move within the document or a stopped move sends no such event, and an inner frame's event is not the main
+ * frame's: they drop nothing. The numbers go on counting, so a number of an earlier page never names a response of this
+ * one.
+ *
  * A new tab the page opens (T-1492) never loads — the fleet closes it and hands over the address it asked for. That
  * address is judged as a move of this window: a stopped one leaves the same note as a stopped link, an allowed GET is
  * opened in this window (where this window's guard judges it again), and a form sent to a new tab (not a GET) is not
@@ -65,6 +71,8 @@ export const MAX_LISTED_RESPONSES = 200;
 export type ListedResponse = {
   readonly n: number;
   readonly requestId: string;
+  /** The document that asked for it; undefined when Chrome did not say. Never listed. */
+  readonly loaderId: string | undefined;
   readonly method: string;
   readonly status: number;
   readonly type: string;
@@ -90,7 +98,9 @@ export type BrowserWindow = {
   /** The isolated world holding the numbered images (T-1987); cleared the same way, and apart so a page read keeps the numbers. */
   imageWorld: number | undefined;
   notes: GuardNote[];
-  readonly responses: ListedResponse[];
+  /** What the document now shown received. */
+  responses: ListedResponse[];
+  /** Never goes back, not even when the list is dropped. */
   nextResponse: number;
   readonly methods: Map<string, string>;
   /** The window's JavaScript dialogs (T-1990): work in the window goes through its `during`. */
@@ -165,6 +175,9 @@ export class BrowserWindows {
           if (navigated.ok && navigated.value.frame.parentId === undefined) {
             window.world = undefined;
             window.imageWorld = undefined;
+            const { loaderId } = navigated.value.frame;
+            // Without an id nothing can be told to be the new document's, so nothing stays.
+            window.responses = loaderId === undefined ? [] : window.responses.filter((r) => r.loaderId === loaderId);
           }
           return;
         }
@@ -176,10 +189,11 @@ export class BrowserWindows {
         case "Network.responseReceived": {
           const received = parseNetworkResponseReceived(event.params);
           if (!received.ok || (received.value.type !== "XHR" && received.value.type !== "Fetch")) return;
-          const { requestId, type, response } = received.value;
+          const { requestId, loaderId, type, response } = received.value;
           window.responses.push({
             n: window.nextResponse++,
             requestId,
+            loaderId,
             method: window.methods.get(requestId) ?? "GET",
             status: response.status,
             type,

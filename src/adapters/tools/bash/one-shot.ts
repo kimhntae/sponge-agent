@@ -10,8 +10,12 @@
  * boundary. The cwd is the persistent shell's cwd.
  * ⚠️ The persistent shell's environment variables and shell functions are not available to this
  * command — the approval window and the result text say so.
+ *
+ * Until the time limit the result waits for every process that holds the output, background jobs included. At the
+ * limit (or an abort) everything the command started is ended (`SandboxedProcess.endAll`), and the output gets
+ * `OUTPUT_CLOSE_WAIT_MS` to close. Ending only `bash` left its children holding the output, and the result came when
+ * the last of them ended by itself — or never (T-2052). A process that got away (a daemon) is reported in the result.
  */
-import type { ChildProcess } from "node:child_process";
 import stripAnsi from "strip-ansi";
 import type { KernelSandbox } from "../../../contracts/security/sandbox.js";
 import { spawnSandboxed, whenClosed } from "../../../platform/sandbox/spawn-sandboxed.js";
@@ -21,6 +25,12 @@ import { childProcessEnv } from "../../../platform/config/env.js";
 import { realTimeTimer, type AwakeTimer } from "../../../platform/clock/wake-signal.js";
 import type { BashOutput } from "./types.js";
 import { MAX_OUTPUT_BYTES, truncationMarker, utf8CutPoint } from "./shared.js";
+
+/** After everything was ended, how long the output may stay open before the result comes without it closing. */
+const OUTPUT_CLOSE_WAIT_MS = 1_000;
+
+const TIMEOUT_MARK = "\n[timeout — the command exceeded the time limit]";
+const LEFT_BEHIND_MARK = "\n[a process started by this command left its process group and may still be running]";
 
 /**
  * Collects one stream of the one-shot process. Only the first `maxBytes` are held in memory; the rest is
@@ -96,6 +106,7 @@ export function runOneShot(
       stdin: "ignore",
       // Real pipes, not sockets: the command may write to `/dev/stderr`, which a socket cannot be reopened as (T-1035).
       outputKind: "pipe",
+      ownProcessGroup: true,
       // The start limit counts awake time too, like the command's own limit below (T-1639).
       ...(options.awakeTimer ? { timer: options.awakeTimer } : {}),
     });
@@ -106,21 +117,33 @@ export function runOneShot(
     }
     // The time limit and the abort cover the start too (bubblewrap wires the network before the command runs).
     let settled = false;
-    let child: ChildProcess | null = null;
-    let killed = false;
-    const kill = (): void => {
-      killed = true;
-      child?.kill("SIGKILL");
+    let timedOut = false;
+    let ending = false;
+    let closeWait: ReturnType<typeof setTimeout> | undefined;
+    /** Gives the result without waiting for the output to close. Set once the command runs. */
+    let giveUpOnOutput: (() => void) | undefined;
+    const endAll = (): void => {
+      if (ending) return;
+      ending = true;
+      const waitForClose = (): void => {
+        if (!settled) closeWait = setTimeout(() => giveUpOnOutput?.(), OUTPUT_CLOSE_WAIT_MS);
+      };
+      // `endAll` never rejects by contract; if it did, the result must still come.
+      spawned.process.endAll().then(waitForClose, waitForClose);
     };
     const finish = (fn: () => void): void => {
       if (settled) return;
       settled = true;
       cancelTimer();
-      options.signal.removeEventListener("abort", kill);
+      clearTimeout(closeWait);
+      options.signal.removeEventListener("abort", endAll);
       fn();
     };
-    const cancelTimer = (options.awakeTimer ?? realTimeTimer).awakeTimeout(options.timeoutMs, kill);
-    options.signal.addEventListener("abort", kill, { once: true });
+    const cancelTimer = (options.awakeTimer ?? realTimeTimer).awakeTimeout(options.timeoutMs, () => {
+      timedOut = true;
+      endAll();
+    });
+    options.signal.addEventListener("abort", endAll, { once: true });
 
     spawned.process.started.then(
       (started) => {
@@ -128,34 +151,45 @@ export function runOneShot(
           finish(() => reject(started.error));
           return;
         }
-        child = started.child;
-        if (killed) child.kill("SIGKILL");
+        const { child } = started;
         const maxBytes = options.maxOutputBytes ?? MAX_OUTPUT_BYTES;
         const stdout = cappedOutput(maxBytes);
         const stderr = cappedOutput(maxBytes);
         const { stdout: outStream, stderr: errStream } = started.output;
         outStream?.on("data", (chunk: Buffer) => stdout.push(chunk));
         errStream?.on("data", (chunk: Buffer) => stderr.push(chunk));
+        const finishWithResult = (code: number | null, killedBy: NodeJS.Signals | null, leftBehind: boolean): void =>
+          finish(() => {
+            if (options.signal.aborted) {
+              reject(new DOMException("bash execution aborted", "AbortError"));
+              return;
+            }
+            resolve({
+              stdout: stripAnsi(stdout.text()),
+              stderr:
+                stripAnsi(stderr.text()) +
+                (timedOut || killedBy === "SIGKILL" ? TIMEOUT_MARK : "") +
+                (leftBehind ? LEFT_BEHIND_MARK : ""),
+              // The command's own code: it may have ended well and left only a background job to the limit.
+              exitCode: code ?? 1,
+              cwd: options.cwd,
+            });
+          });
         // Pipe readers are not part of the child's `close`, so the result also waits for them to drain.
         for (const stream of [outStream, errStream]) stream?.on("error", (error) => finish(() => reject(error)));
         child.on("error", (error) => finish(() => reject(error)));
-        child.on("close", (code, killedBy) => {
-          void Promise.all([whenClosed(outStream), whenClosed(errStream)]).then(() =>
-            finish(() => {
-              if (options.signal.aborted) {
-                reject(new DOMException("bash execution aborted", "AbortError"));
-                return;
-              }
-              resolve({
-                stdout: stripAnsi(stdout.text()),
-                stderr:
-                  stripAnsi(stderr.text()) + (killedBy === "SIGKILL" ? "\n[timeout — the command exceeded the time limit]" : ""),
-                exitCode: code ?? 1,
-                cwd: options.cwd,
-              });
-            }),
-          );
+        let exit: { code: number | null; signal: NodeJS.Signals | null } = { code: null, signal: null };
+        child.on("exit", (code, signal) => {
+          exit = { code, signal };
         });
+        child.on("close", (code, killedBy) => {
+          void Promise.all([whenClosed(outStream), whenClosed(errStream)]).then(() => finishWithResult(code, killedBy, false));
+        });
+        giveUpOnOutput = () => {
+          finishWithResult(exit.code, exit.signal, true);
+          outStream?.destroy();
+          errStream?.destroy();
+        };
       },
       (error: unknown) => {
         // `started` never rejects by contract; this only keeps a broken promise from going unhandled.

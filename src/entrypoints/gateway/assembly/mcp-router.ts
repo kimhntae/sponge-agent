@@ -44,6 +44,7 @@ export async function assembleMcpAndRouter(
     | "dataLayoutPaths"
   > &
     Pick<ModelCatalog, "aliasMap" | "learnedContextWindows"> & {
+      readonly profilesAccessor: Pick<ModelCatalog["profilesAccessor"], "maxOutputTokens">;
       readonly stderr: (text: string) => void;
     },
   cells: Pick<GatewayCells, "sessionExecutor">,
@@ -59,6 +60,7 @@ export async function assembleMcpAndRouter(
     usageAggregator,
     aliasMap,
     learnedContextWindows,
+    profilesAccessor,
     stderr,
     dataLayoutPaths,
   } = deps;
@@ -91,6 +93,7 @@ export async function assembleMcpAndRouter(
   const router = createProviderRouter(env.providers, {
     locale,
     onContextWindow: (model, contextWindow) => learnedContextWindows.learn(model, contextWindow),
+    maxOutputTokens: (provider, model) => profilesAccessor.maxOutputTokens(provider, model),
     // The latest sonnet, resolved live; other providers use their descriptor's fallback model.
     defaultModels: aliasMap["sonnet"] ? { anthropic: aliasMap["sonnet"] } : {},
     mcp: {

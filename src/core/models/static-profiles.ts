@@ -75,7 +75,11 @@ export function withAddedModels(
     seen.add(entry.profileId);
     out.push(entry);
   };
-  for (const entry of listed) push(profileOf(id, entry.model, entry.contextWindow, settings));
+  for (const entry of listed) {
+    const profile = profileOf(id, entry.model, entry.contextWindow, settings);
+    // Only a listing knows the output limit, so it is carried over here and has no built-in fallback.
+    push(profile && entry.maxOutputTokens !== undefined ? { ...profile, maxOutputTokens: entry.maxOutputTokens } : profile);
+  }
   for (const name of added) push(profileOf(id, name, undefined, settings));
   return out;
 }

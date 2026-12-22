@@ -84,6 +84,8 @@ describe("정적 모델 목록 (옛 PROVIDER_REGISTRY)", () => {
   it("AC-9: Opus·Sonnet·Haiku 5.5는 1M, Haiku 4.5는 200k, gpt-6-luna는 1.05M 컨텍스트 창", () => {
     const all = providers.flatMap((p) => p.models);
     const window = (id: string) => all.find((m) => m.profileId === id)?.contextWindow;
+    expect(window("claude-opus-5-6")).toBe(1_000_000);
+    expect(window("claude-sonnet-5-6")).toBe(1_000_000);
     expect(window("claude-opus-5")).toBe(1_000_000);
     expect(window("claude-sonnet-5-5")).toBe(1_000_000);
     expect(window("cc-opus")).toBe(1_000_000);
@@ -283,5 +285,24 @@ describe("내장 목록의 컨텍스트 창 (T-2111)", () => {
   it("C14 저장한 모델의 프로필도 내장 ID 면 내장 창", () => {
     expect(savedModelProfile(builtIn.model, () => true)!.contextWindow).toBe(builtIn.contextWindow);
     expect(savedModelProfile("gpt-unknown", () => true)!.contextWindow).toBe(vendorDefault);
+  });
+});
+
+describe("withAddedModels — 목록이 준 출력 최대치 (T-2057)", () => {
+  const live = (provider: string, model: string, maxOutputTokens?: number) => ({
+    profileId: model, provider, model, isDefault: false, contextWindow: 200_000,
+    ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+  });
+
+  it("T-2057 C3 값이 있는 항목은 프로필 id 를 다시 매겨도 값이 남는다", () => {
+    expect(withAddedModels("anthropic", [live("anthropic", "claude-haiku-5-5", 128_000)])[0]!.maxOutputTokens).toBe(128_000);
+    const rekeyed = withAddedModels("openai", [live("openai", "o4-mini", 64_000)])[0]!;
+    expect(rekeyed).toMatchObject({ profileId: "openai:o4-mini", maxOutputTokens: 64_000 });
+  });
+
+  it("T-2057 C4 값이 없는 항목과 직접 더한 모델에는 칸 자체가 없다", () => {
+    const list = withAddedModels("anthropic", [live("anthropic", "claude-haiku-5-5")], ["claude-mine"]);
+    expect(list).toHaveLength(2);
+    for (const entry of list) expect("maxOutputTokens" in entry, entry.model).toBe(false);
   });
 });

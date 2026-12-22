@@ -72,6 +72,7 @@ function gatewayDeps(stderr: (text: string) => void): GatewayCommandDeps {
     now: () => 0,
     sleep: async () => undefined,
     stdout: () => undefined,
+    screen: {},
     stderr,
   };
 }

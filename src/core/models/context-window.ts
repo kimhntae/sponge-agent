@@ -7,7 +7,7 @@
  * onward, and Fable and Mythos, are 1M; the rest (Haiku 4.5, Sonnet 4.5 and older, etc.) are 200k.
  */
 import { ALIAS_FAMILIES } from "./family-latest.js";
-import { extractVersionNumber } from "./model-tier.js";
+import { compareModelVersions, readModelVersion } from "./model-version.js";
 import { stripProviderModelPrefix } from "../../contracts/providers/descriptor.js";
 import { asRecord, isRecord } from "../../contracts/parse.js";
 
@@ -27,8 +27,9 @@ export function defaultContextWindow(modelId: string): number | undefined {
   if (!match) return undefined;
   const family = match[1];
   if (family === "fable" || family === "mythos") return LARGE_CONTEXT_WINDOW;
-  const firstLargeVersion = family === "haiku" ? 5.5 : 4.6;
-  return extractVersionNumber(id) >= firstLargeVersion ? LARGE_CONTEXT_WINDOW : STANDARD_CONTEXT_WINDOW;
+  const firstLargeVersion = family === "haiku" ? { major: 5, minor: 5 } : { major: 4, minor: 6 };
+  const isLarge = compareModelVersions(readModelVersion(id), firstLargeVersion) >= 0;
+  return isLarge ? LARGE_CONTEXT_WINDOW : STANDARD_CONTEXT_WINDOW;
 }
 
 /**

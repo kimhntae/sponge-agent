@@ -36,6 +36,14 @@ describe("parseFrameNavigated", () => {
     expect(sub.ok && sub.value.frame.parentId).toBe("P");
   });
 
+  it("T-1950 P1·P2 문서의 loaderId 를 읽고, 없어도 받는다", () => {
+    const known = parseFrameNavigated({ frame: { id: "F", url: "u", loaderId: "L2" } });
+    expect(known.ok && known.value.frame.loaderId).toBe("L2");
+    const unknown = parseFrameNavigated({ frame: { id: "F", url: "u" } });
+    expect(unknown.ok).toBe(true);
+    expect(unknown.ok && unknown.value.frame.loaderId).toBeUndefined();
+  });
+
   it.each([[{}], [{ frame: "x" }], [{ frame: { parentId: 3 } }]])("J5 frame 의 모양이 다르면 거부 — %j", (raw) => {
     expect(parseFrameNavigated(raw).ok).toBe(false);
   });

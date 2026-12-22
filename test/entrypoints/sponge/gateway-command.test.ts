@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import path from "node:path";
+import stringWidth from "string-width";
 import {
   buildDaemonSpec,
   handleGatewayCommand,
@@ -21,6 +22,8 @@ import { DEFAULT_PROTOCOL_VERSION } from "../../../src/contracts/gateway/frames.
 import { CATALOGS } from "../../../src/contracts/copy/catalogs.js";
 import type { GatewayStatusPayload } from "../../../src/contracts/gateway/payloads.js";
 import { gatewayText } from "../../../src/entrypoints/gateway/gateway-text.js";
+import { SMALL_SCREENS, ansiRows, smallCharacter } from "../../../src/adapters/channels/cli/character-art.js";
+import { GatewayPidFileUnreadableError } from "../../../src/platform/gateway/pid-file.js";
 
 /** A protocol number this build does not speak. */
 const OTHER_PROTOCOL = DEFAULT_PROTOCOL_VERSION + 1;
@@ -1216,3 +1219,158 @@ describe("gateway status — 상태판 notices (T-1824)", () => {
   });
 });
 
+
+describe("gateway status — 상태 표정 (T-2098)", () => {
+  const colorScreen = (depth: number, columns?: number) => ({
+    getColorDepth: () => depth,
+    ...(columns !== undefined ? { columns } : {}),
+  });
+
+  async function status(
+    world: Partial<World>,
+    screen: GatewayCommandDeps["screen"],
+    overrides: Partial<GatewayCommandDeps> = {},
+  ): Promise<{ code: number; out: string }> {
+    const h = harness(world, { screen, ...overrides });
+    const code = await handleGatewayCommand(["status"], h.deps);
+    return { code, out: h.out.join("") };
+  }
+
+  const NAME = "\u001b[1;33m🧽 sponge gateway\u001b[0m";
+
+  /** 얼굴 네 줄과 그 옆 글, 빈 줄, 아래 줄들. 옆 글이 없는 줄은 얼굴만이다(뒤에 빈칸 없음). */
+  const drawnAs = (face: keyof typeof SMALL_SCREENS, depth: number, beside: string[], below: string[]): string => {
+    const rows = ansiRows(smallCharacter(SMALL_SCREENS[face]), depth).map((row, i) => (beside[i] === undefined ? ` ${row}` : ` ${row}  ${beside[i]}`));
+    return `${[...rows, "", ...below].join("\n")}\n`;
+  };
+
+  const running = { pid: 99, query: okQuery([{ kind: "cron", jobs: 2 }]) };
+
+  it("L1 실행 중 — 이름·상태·상주 사유·끄는 방법이 얼굴 옆에 있고 아래에 되풀이하지 않는다", async () => {
+    const { code, out } = await status(running, colorScreen(24, 100));
+    expect(code).toBe(0);
+    expect(out).toBe(
+      drawnAs("idle", 24, [NAME, "실행 중 (pid 99) · 세션 모드", "상주 사유: 예약 2건", "끄려면: sponge gateway stop"], [`  로그: ${LOG}`]),
+    );
+  });
+
+  it.each([
+    ["세션 모드", {}, "sleeping", [`  로그: ${LOG}`]],
+    [
+      "상시 모드",
+      { installed: true },
+      "off",
+      [`  서비스 정의: ${DEFINITION}`, `  부트 로그: ${path.join("/home/u", ".sponge", "logs", "daemon.log")}`, `  로그: ${LOG}`],
+    ],
+  ] as Array<[string, Partial<World>, keyof typeof SMALL_SCREENS, string[]]>)(
+    "L2 %s 꺼짐 — 옆은 이름·상태·켜는 방법 세 줄",
+    async (mode, world, face, below) => {
+      const { out } = await status(world, colorScreen(24, 100));
+      expect(out).toBe(drawnAs(face, 24, [NAME, `실행 중 아님 · ${mode}`, "시작: sponge chat 또는 sponge gateway start"], below));
+    },
+  );
+
+  it("L3·L4 상시 모드의 경고·정의·로그 줄은 얼굴 아래에 평문과 같은 글자·순서다", async () => {
+    const world: Partial<World> = {
+      installed: true,
+      pid: 99,
+      query: {
+        kind: "ok",
+        status: { uptime: 5, activeSessions: 0, pid: 99, keepAlive: [{ kind: "service" }], notices: [{ id: "a", text: "  ⚠ 알림" }] },
+      },
+    };
+    const plain = (await status(world, {})).out.trimEnd().split("\n");
+    const { out } = await status(world, colorScreen(24, 100));
+    // 평문의 머리 줄·상주 사유·끄는 방법만 옆으로 갔고, 나머지는 그대로다.
+    const below = plain.slice(2, -1);
+    expect(out).toBe(
+      drawnAs("idle", 24, [NAME, "실행 중 (pid 99) · 상시 모드", "상주 사유: 상시 모드 (OS 서비스)", "끄려면: sponge gateway stop"], below),
+    );
+  });
+
+  it("L6 en — 옆 상태 줄에 머리 접두가 없다", async () => {
+    const { out } = await status({}, colorScreen(24, 100), { text: spongeText("en") });
+    expect(out).toBe(
+      drawnAs("sleeping", 24, [NAME, "not running · session mode", "To start it: sponge chat or sponge gateway start"], [`  Log: ${LOG}`]),
+    );
+  });
+
+  it("W5 폭을 넘는 상주 사유는 들여쓰기째 아래의 원래 자리에 남고, 옆은 당겨 채운다", async () => {
+    const world = { pid: 99, query: okQuery([{ kind: "service" }, { kind: "telegram" }, { kind: "cron", jobs: 123456 }]) };
+    const reasonLine = (await status(world, {})).out.split("\n")[1]!;
+    expect(stringWidth(reasonLine.trimStart())).toBeGreaterThan(72 - 13);
+    const { out } = await status(world, colorScreen(24, 72));
+    expect(out).toBe(drawnAs("idle", 24, [NAME, "실행 중 (pid 99) · 세션 모드", "끄려면: sponge gateway stop"], [reasonLine, `  로그: ${LOG}`]));
+  });
+
+  it.each([
+    ["incompatible", { pid: 99, query: { kind: "incompatible" } }],
+    ["unresponsive", { pid: 99, silent: true }],
+    ["foreign", { responderPid: 55 }],
+    ["pid 파일의 프로세스가 아닌 쪽이 답함", { pid: 99, responderPid: 55 }],
+    ["port-taken", { portTaken: true }],
+  ] as Array<[string, Partial<World>]>)("%s 은 표정이 없다", async (_name, world) => {
+    const plain = await status(world, {});
+    expect((await status(world, colorScreen(24, 100))).out).toBe(plain.out);
+  });
+
+  it("pid 파일을 읽을 수 없으면 표정이 없다", async () => {
+    const readProcess = (): never => {
+      throw new GatewayPidFileUnreadableError("/home/u/.sponge/run/gateway.pid", "EPERM");
+    };
+    const drawn = await status({}, colorScreen(24, 100), { readProcess });
+    expect(drawn.code).toBe(1);
+    expect(drawn.out).not.toContain("\u001b");
+  });
+
+  it.each([
+    ["파이프", {}],
+    ["색 깊이 모름", { columns: 100 }],
+    ["16색", colorScreen(4, 100)],
+    ["71칸", colorScreen(24, 71)],
+    ["폭 모름", colorScreen(24)],
+  ] as Array<[string, GatewayCommandDeps["screen"]]>)("%s 터미널은 지금 출력 그대로다", async (_name, screen) => {
+    for (const world of [{}, { pid: 99 }]) {
+      const { out } = await status(world, screen);
+      expect(out).not.toContain("\u001b");
+      expect(out).toBe((await status(world, {})).out);
+    }
+  });
+
+  it("72칸·256색이면 256색 그림이다", async () => {
+    const { out } = await status({}, colorScreen(8, 72));
+    expect(out).toBe(drawnAs("sleeping", 8, [NAME, "실행 중 아님 · 세션 모드", "시작: sponge chat 또는 sponge gateway start"], [`  로그: ${LOG}`]));
+    expect(out).not.toContain(";2;");
+  });
+
+  it.each(["start", "stop", "restart"])("%s 에는 표정이 없다", async (sub) => {
+    const h = harness({ pid: 99 }, { screen: colorScreen(24, 100) });
+    await handleGatewayCommand([sub], h.deps);
+    expect(h.out.join("")).not.toContain("\u001b");
+  });
+});
+
+describe("gateway status — 얼굴 없는 출력의 글자 (T-2170)", () => {
+  const notices: GatewayStatusQuery = {
+    kind: "ok",
+    status: {
+      uptime: 5,
+      activeSessions: 0,
+      pid: 99,
+      keepAlive: [{ kind: "service" }],
+      notices: [
+        { id: "a", text: "  ⚠ 첫째 알림" },
+        { id: "b", text: "  ⚠ 둘째 알림" },
+      ],
+    },
+  };
+
+  it.each([
+    ["상시 모드 실행 중", { installed: true, pid: 99, query: notices }],
+    ["상시 모드 꺼짐", { installed: true }],
+  ] as Array<[string, Partial<World>]>)("N1 %s", async (_name, world) => {
+    const h = harness(world);
+    expect(await handleGatewayCommand(["status"], h.deps)).toBe(0);
+    expect(h.out.join("")).toMatchSnapshot();
+  });
+});

@@ -144,3 +144,21 @@ describe("T-120 등급 우선 여부는 기술자에서 온다", () => {
     expect(sortModelsByTier(models).map((m) => m.model)).toEqual(["gpt-4-pro", "gpt-5-mini"]);
   });
 });
+
+describe("T-2166 부 번호 10 이상", () => {
+  const sorted = (provider: string, ...ids: string[]) =>
+    sortModelsByTier(ids.map((model) => ({ model, provider }))).map((m) => m.model);
+
+  it("S1 claude 는 5.1 < 5.9 < 5.10", () => {
+    expect(sorted("anthropic", "claude-opus-5-10", "claude-opus-5-9", "claude-opus-5-1")).toEqual([
+      "claude-opus-5-1",
+      "claude-opus-5-9",
+      "claude-opus-5-10",
+    ]);
+  });
+
+  it("S2 점 버전도 같고, 모델 크기는 버전을 올리지 않는다", () => {
+    expect(sorted("openai", "gpt-5.10", "gpt-5.9")).toEqual(["gpt-5.9", "gpt-5.10"]);
+    expect(sorted("default", "qwen3.5", "qwen3-32b")).toEqual(["qwen3-32b", "qwen3.5"]);
+  });
+});

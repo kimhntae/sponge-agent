@@ -23,7 +23,7 @@
 const CLEAR_SCREEN_AND_SCROLLBACK = "\x1B[2J\x1B[3J\x1B[H";
 
 /** Erases the screen and scrollback and moves the cursor to the top left. */
-export function clearScreen(stream: NodeJS.WriteStream = process.stdout): void {
+export function clearScreen(stream: { write(text: string): unknown } = process.stdout): void {
   stream.write(CLEAR_SCREEN_AND_SCROLLBACK);
 }
 

@@ -97,7 +97,7 @@ export function assembleSessionExecutor(
     > &
     { readonly browser: BrowserAssembly } &
     Pick<SystemJobsAssembly, "projectDistillPort" | "dailySummaryPreparer" | "systemJobHistory"> &
-    Pick<ModelCatalog, "defaultProfile">,
+    Pick<ModelCatalog, "resolveDefaultModel">,
   cells: Pick<GatewayCells, "sessionExecutor" | "ownerCommands">,
 ) {
   const {
@@ -146,7 +146,7 @@ export function assembleSessionExecutor(
     projectDistillPort,
     dailySummaryPreparer,
     systemJobHistory,
-    defaultProfile,
+    resolveDefaultModel,
   } = deps;
 
   const projectContextLogger = logger.child({ component: "project-context" });
@@ -179,24 +179,21 @@ export function assembleSessionExecutor(
   });
 
   /**
-   * Verifier of `user_profile_update`, built on first use. When no key exists there is no default profile:
-   * `verify` throws, and the tool raises the change to the approval window. The model is the maintenance
-   * model when one is set: the check is a short classification.
+   * Verifier of `user_profile_update`, built for each check on the model the conversation uses now (T-2167).
+   * Without a model `verify` rejects, and the tool raises the change to the approval window. The model is the
+   * maintenance model when one is set: the check is a short classification.
    */
-  let profileVerifier: LlmUserProfileVerifier | undefined;
   const userProfileVerifier: UserProfileVerifier = {
-    verify: (slot, value, sessionKey, signal) => {
-      if (!profileVerifier) {
-        if (!defaultProfile) return Promise.reject(new Error("no model profile for the user profile verifier"));
-        profileVerifier = new LlmUserProfileVerifier({
-          executor: router.execute,
-          provider: defaultProfile.provider,
-          model: resolveMaintenanceModel(spongeConfig, defaultProfile),
-          template: prompts.userProfileVerify,
-          logger: logger.child({ component: "user-profile-verifier" }),
-        });
-      }
-      return profileVerifier.verify(slot, value, sessionKey, signal);
+    verify: async (slot, value, sessionKey, signal) => {
+      const target = await resolveDefaultModel?.();
+      if (!target) throw new Error("no model for the user profile verifier");
+      return new LlmUserProfileVerifier({
+        executor: router.execute,
+        provider: target.provider,
+        model: resolveMaintenanceModel(spongeConfig, target),
+        template: prompts.userProfileVerify,
+        logger: logger.child({ component: "user-profile-verifier" }),
+      }).verify(slot, value, sessionKey, signal);
     },
   };
 
@@ -230,8 +227,7 @@ export function assembleSessionExecutor(
       userAgent: webFetchUserAgent(spongeConfig),
       logger: logger.child({ component: "robots-check" }),
     }),
-    resolveModel: () =>
-      defaultProfile ? { provider: defaultProfile.provider, model: defaultProfile.model } : undefined,
+    resolveModel: async () => resolveDefaultModel?.(),
     logger: logger.child({ component: "cron-dry-run" }),
     // The check's time limit counts awake time (T-1564).
     timer: deps.wakeSignal,

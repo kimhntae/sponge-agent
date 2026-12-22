@@ -139,7 +139,7 @@ describe("연결이 끊겼다가 돌아온 폴링 (TG-54 4)", () => {
     expect(t.logs("telegram.polling.fetch_recovered")).toEqual([]);
   }
 
-  it("C32 TG-54 4 끊기면 fetch_failed 1건과 restarting(횟수 그대로), 답을 받으면 fetch_recovered 1건과 running 이고 글에 답한다", async () => {
+  it("C32 TG-54 4 끊기면 fetch_failed(info) 1건과 restarting(횟수 그대로), 답을 받으면 fetch_recovered 1건과 running 이고 글에 답한다", async () => {
     fakeGlobalTimeouts();
     // 먼저 409 로 한 번 다시 시작해 둔다 — 0 에서 시작하면 "그대로"와 "0 으로 되돌림"을 구별하지 못한다.
     const t = await startTelegram({ beforeStart: (api) => api.fail("getUpdates", { times: 1, with: TELEGRAM_ERRORS.conflict }) });
@@ -152,7 +152,7 @@ describe("연결이 끊겼다가 돌아온 폴링 (TG-54 4)", () => {
     t.api.say(DM, "돌아왔나");
     await t.finalized(1);
     expect(t.texts()).toEqual(["답: 돌아왔나"]);
-    expect(levels(t, "telegram.polling.fetch_failed")).toEqual(["warn", "warn"]); // 앞의 409 하나, 끊김 하나
+    expect(levels(t, "telegram.polling.fetch_failed")).toEqual(["info", "info"]); // 앞의 409 하나, 끊김 하나 — 각각 연속 실패의 첫 번째라 info
     expect(levels(t, "telegram.polling.fetch_recovered")).toEqual(["info"]);
     expect(t.logs("telegram.polling.restarting")).toHaveLength(1);
   });

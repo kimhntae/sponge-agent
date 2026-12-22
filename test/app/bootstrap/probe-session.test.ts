@@ -486,6 +486,6 @@ describe("사전 점검이 스킬 본문 뒤의 막힌 도구를 잡는다 (SV-0
     const report = await dryRun.inspect({ prompt: "news 스킬을 실행할 시간입니다", sessionKey: OTHER_KEY });
 
     expect(shellRuns).toEqual([]);
-    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "skill_create", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "skill_create", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
   });
 });

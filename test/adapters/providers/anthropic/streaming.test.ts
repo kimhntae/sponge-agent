@@ -181,6 +181,73 @@ describe("T-149 thinking 블록 수집", () => {
 
 });
 
+describe("T-2163 받은 순서의 블록 목록 (receivedBlocks)", () => {
+  const signal = () => new AbortController().signal;
+  const interleaved = () =>
+    makeReasoningStream([
+      { type: "thinking", chunks: ["t1a", "t1b"], signature: "s1" },
+      { type: "text", text: "x1ax1b", chunks: ["x1a", "x1b"] },
+      { type: "thinking", chunks: ["t2a", "t2b"], signature: "s2" },
+      { type: "text", text: "x2ax2b", chunks: ["x2a", "x2b"] },
+      { type: "thinking", chunks: ["t3a", "t3b"], signature: "s3" },
+      { type: "text", text: "x3ax3b", chunks: ["x3a", "x3b"] },
+      { type: "tool_use", id: "tu1", name: "bash", input: { cmd: "ls" } },
+    ]);
+
+  it("S1 생각과 글이 번갈아 온 응답은 7블록이 받은 순서 그대로이고 글은 합쳐지지 않는다", async () => {
+    const result = await collectStream(interleaved(), undefined, signal());
+    expect(result.receivedBlocks).toEqual([
+      { type: "thinking", thinking: "t1at1b", signature: "s1" },
+      { type: "text", text: "x1ax1b" },
+      { type: "thinking", thinking: "t2at2b", signature: "s2" },
+      { type: "text", text: "x2ax2b" },
+      { type: "thinking", thinking: "t3at3b", signature: "s3" },
+      { type: "text", text: "x3ax3b" },
+      { type: "tool_use", id: "tu1", name: "bash", input: { cmd: "ls" } },
+    ]);
+  });
+
+  it("S2 redacted·도구 사이의 생각도 받은 자리에 있다", async () => {
+    const u1 = { type: "tool_use" as const, id: "tu1", name: "bash", input: { cmd: "ls" } };
+    const u2 = { type: "tool_use" as const, id: "tu2", name: "bash", input: { cmd: "pwd" } };
+    const result = await collectStream(
+      makeReasoningStream([
+        { type: "redacted_thinking", data: "r" },
+        { type: "thinking", chunks: ["a"], signature: "sa" },
+        { type: "text", text: "x" },
+        u1,
+        { type: "thinking", chunks: ["b"], signature: "sb" },
+        u2,
+      ]),
+      undefined,
+      signal(),
+    );
+    expect(result.receivedBlocks).toEqual([
+      { type: "redacted_thinking", data: "r" },
+      { type: "thinking", thinking: "a", signature: "sa" },
+      { type: "text", text: "x" },
+      u1,
+      { type: "thinking", thinking: "b", signature: "sb" },
+      u2,
+    ]);
+  });
+
+  it("S3 번갈아 온 응답에서도 답 글·onChunk·onThinkingChunk·종류별 목록은 그대로다", async () => {
+    const chunks: string[] = [];
+    const thoughts: string[] = [];
+    const result = await collectStream(interleaved(), (t) => chunks.push(t), signal(), (t) => thoughts.push(t));
+    expect(result.text).toBe("x1ax1bx2ax2bx3ax3b");
+    expect(chunks).toEqual(["x1a", "x1b", "x2a", "x2b", "x3a", "x3b"]);
+    expect(thoughts).toEqual(["t1a", "t1b", "t2a", "t2b", "t3a", "t3b"]);
+    expect(result.reasoningBlocks).toEqual([
+      { type: "thinking", thinking: "t1at1b", signature: "s1" },
+      { type: "thinking", thinking: "t2at2b", signature: "s2" },
+      { type: "thinking", thinking: "t3at3b", signature: "s3" },
+    ]);
+    expect(result.toolUseBlocks).toEqual([{ type: "tool_use", id: "tu1", name: "bash", input: { cmd: "ls" } }]);
+  });
+});
+
 describe("message_start 캐시 토큰 (T-1219 단언 정리)", () => {
   async function usageOf(extra: Record<string, unknown>) {
     async function* stream() {
@@ -201,5 +268,37 @@ describe("message_start 캐시 토큰 (T-1219 단언 정리)", () => {
     const absent = await usageOf({});
     expect(absent?.cacheReadTokens).toBeUndefined();
     expect(absent?.cacheWriteTokens).toBeUndefined();
+  });
+});
+
+describe("message_start 캐시 쓰기의 5분·1시간 내역 (T-2152)", () => {
+  async function usageOf(extra: Record<string, unknown>) {
+    async function* stream() {
+      yield { type: "message_start", message: { usage: { input_tokens: 10, output_tokens: 0, ...extra } } } as never;
+    }
+    return (await collectStream(stream() as never, undefined, new AbortController().signal)).usage;
+  }
+
+  it("내역은 나눠 싣고 합계는 그대로 둔다", async () => {
+    const usage = await usageOf({
+      cache_creation_input_tokens: 100,
+      cache_creation: { ephemeral_5m_input_tokens: 30, ephemeral_1h_input_tokens: 70 },
+    });
+    expect(usage).toMatchObject({ cacheWriteTokens: 100, cacheWrite5mTokens: 30, cacheWrite1hTokens: 70 });
+  });
+
+  it("내역이 없거나 null 이면 두 칸은 undefined, 합계는 그대로", async () => {
+    for (const extra of [{}, { cache_creation: null }]) {
+      const usage = await usageOf({ cache_creation_input_tokens: 100, ...extra });
+      expect(usage?.cacheWriteTokens).toBe(100);
+      expect(usage?.cacheWrite5mTokens).toBeUndefined();
+      expect(usage?.cacheWrite1hTokens).toBeUndefined();
+    }
+  });
+
+  it("한쪽이 0 이고 다른 쪽이 없으면 0 은 남고 없는 쪽은 undefined", async () => {
+    const usage = await usageOf({ cache_creation: { ephemeral_5m_input_tokens: 0 } });
+    expect(usage?.cacheWrite5mTokens).toBe(0);
+    expect(usage?.cacheWrite1hTokens).toBeUndefined();
   });
 });

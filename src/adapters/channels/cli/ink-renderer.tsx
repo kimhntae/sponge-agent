@@ -67,12 +67,6 @@ export type InkRendererOptions = {
   onConnectNotices?: (outcome: "drawn" | "no-screen") => void;
   /** This is the first chat on this machine: the start banner's character greets (T-2097). */
   firstChat?: boolean;
-  /**
-   * Whether the terminal answered the kitty keyboard query (`probeKittyKeyboard`, run by the CLI entry before the
-   * screen exists). Absent means not asked, so the protocol stays off. Ink's own `"auto"` detection is never used:
-   * it reads keys that arrive during detection twice (T-1952, see `kitty-keyboard-probe.ts`).
-   */
-  kittyKeyboard?: boolean;
 };
 
 export class InkRenderer implements CliRenderer {
@@ -118,9 +112,10 @@ export class InkRenderer implements CliRenderer {
         firstChat={opts.firstChat === true}
       />,
       // Entering a line break with shift+enter requires the terminal to send Enter and Shift+Enter
-      // as distinct keys (Kitty keyboard protocol). This is opt-in, so it is enabled explicitly when the
-      // terminal answered the probe; elsewhere it stays off, keeping the existing Enter-only behavior.
-      { kittyKeyboard: { mode: opts.kittyKeyboard === true ? "enabled" : "disabled" } },
+      // as distinct keys (Kitty keyboard protocol). Ink asks the terminal and turns the protocol on only where it
+      // answers; elsewhere Enter-only behavior stays. Ink 8 reads the answer through the same input path as the keys,
+      // so keys typed while it asks reach the input once (T-1952 needed its own probe on Ink 7; T-1954 removed it).
+      { kittyKeyboard: { mode: "auto" } },
     );
   }
 

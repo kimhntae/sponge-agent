@@ -201,16 +201,18 @@ As a conversation grows it approaches the token limit. Sponge handles this by re
 
 | Path | Trigger |
 |------|-----------|
-| **Automatic** | When context usage reaches **80%**, automatically right after the answer has been fully received |
+| **Automatic** | When context usage reaches **80%**, or when an answer is cut off because the context filled up, automatically right after that answer is received |
 | **Manual** | You run `/compact` yourself |
 | **Recovery** | Before a retry, when the model raised a context overflow error — at most 3 attempts including the first |
 
 The automatic threshold is the **same value** as the red stage (80%) of the `⚠ Context low` warning shown at the bottom of the CLI.
 You can treat the moment the warning deepens as the moment compaction actually starts running.
+When an answer is cut off because the context window filled up, it compacts right away without the 80% check (even if the model's window size is unknown).
+After it has compacted, send `continue` to get the rest.
 
 ### What happens when it compacts
 
-1. The AI summarizes the conversation so far — "what was done / in progress / related files / next steps". The summary is made by the default model in effect when the Gateway started.
+1. The AI summarizes the conversation so far — "what was done / in progress / related files / next steps". The summary is made by the current default model (a change made with `/model` counts from the next summary).
 2. That summary replaces the conversation history. **The session key stays the same**, so it persists even if you reconnect.
 3. The token counter resets to the compacted size.
 

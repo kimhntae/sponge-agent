@@ -13,6 +13,7 @@
   "authServerRefused": "{{provider}} 서버가 인증을 요구하며 요청을 거절했습니다 — 서버의 인증 설정을 확인해 주세요",
   "authUnknownRefused": "모델 공급자가 인증을 거절했습니다 — 쓰는 모델의 공급자 설정을 확인해 주세요",
   "answerCutOffOutputLimit": "답이 출력 길이 한도에서 잘렸습니다 — 이어서 받으려면 \"계속\"이라고 보내세요",
+  "answerCutOffContextFull": "대화 공간이 가득 차 답이 잘렸습니다 — 이어서 받으려면 \"계속\"이라고 보내세요",
   "answerCutOffTurnLimit": "도구 호출 횟수 한도에 닿아 작업을 끝내지 못하고 멈췄습니다 — 이어서 하려면 \"계속\"이라고 보내세요",
   "answerCutOffRefusal": "모델이 안전 판정으로 이 요청에 답하지 않았습니다 — 다른 표현으로 다시 요청해 주세요",
   "answerCutOffEmpty": "모델이 답을 쓰지 않고 끝났습니다 — 다시 요청하거나 \"계속\"이라고 보내세요",

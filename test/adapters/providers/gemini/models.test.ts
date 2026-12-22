@@ -289,3 +289,20 @@ describe("T-2111 호출자가 아는 창", () => {
     });
   });
 });
+
+describe("T-2166 부 번호 10 이상인 세대", () => {
+  it.each([
+    ["G1 3.10 이 가장 최신", ["gemini-3.8-flash", "gemini-3.9-flash", "gemini-3.10-flash"], ["gemini-3.9-flash", "gemini-3.10-flash"]],
+    ["G2 3.1 과 3.10 은 다른 세대", ["gemini-3.1-pro", "gemini-3.9-flash", "gemini-3.10-flash"], ["gemini-3.9-flash", "gemini-3.10-flash"]],
+    ["G3 부 번호 없는 세대", ["gemini-3-flash-preview", "gemini-2.5-pro", "gemini-2.0-flash"], ["gemini-3-flash-preview", "gemini-2.5-pro"]],
+  ])("%s", async (_case, listed, kept) => {
+    const models = listed.map((id) => ({
+      name: `models/${id}`,
+      inputTokenLimit: 1_048_576,
+      supportedGenerationMethods: ["generateContent"],
+    }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ models })));
+    const result = await fetchGoogleModelProfiles("test-key", fallback);
+    expect(result.map((p) => p.profileId)).toEqual(kept);
+  });
+});

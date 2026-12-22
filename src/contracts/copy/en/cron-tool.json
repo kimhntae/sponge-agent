@@ -10,10 +10,13 @@
     "outside-path": "a path outside the project",
     "scheduled-tool": "a tool scheduled runs cannot use",
     "browser-site": "a site not approved always, or one the browser never opens",
+    "browser-logged-in": "the logged-in window, which a scheduled run never opens, even for a site the user approved always",
     "policy": "policy"
   },
   "unavailable": "⚠️ Pre-check: these tools are not available in this environment (not registered — e.g. no bash), so a job that runs a skill may not work when it fires — {{tools}}. This is a pre-check result and does not guarantee the behavior when the job fires.",
   "robotsDisallowed": "⚠️ Pre-check: the site's robots.txt asks automated visitors to stay out of these addresses this job's browser would open — {{urls}}. The job is registered; decide whether to keep it or delete it.",
   "robotsUnchecked": "⚠️ Pre-check: the robots.txt of these addresses this job's browser would open could not be read, so whether the site keeps automated visitors out was not checked — {{urls}}. The job is registered.",
+  "sitesApproved": "⚠️ Pre-check: you always allowed these sites — {{sites}}. The check stopped before opening them, so the steps after that were not checked.",
+  "sitesUnsaved": "⚠️ The lasting approval of these sites could not be saved, so the schedule cannot open them — {{sites}}.",
   "persistence": "⚠️ Pre-check: this job reads text written by others and also tries to write memory or instruction files that later sessions trust — text it reads could end up there. This pre-check sees only the instruction at registration; instructions hidden in text read while the job runs are not covered. This is a pre-check result and does not guarantee the behavior when the job fires."
 }

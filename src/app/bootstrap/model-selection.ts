@@ -1,10 +1,11 @@
 /**
  * app/bootstrap/model-selection.ts
  *
- * Default model profile selection policy, profile fetch, and compaction wiring.
+ * Profile fetch and compaction wiring.
  * Moved from the gateway entrypoint; the entrypoint is responsible for wiring only (ISSUE-03).
  */
 import type { ModelProfileEntry } from "../../contracts/gateway/payloads.js";
+import type { ModelRef } from "../../contracts/models/model-ref.js";
 import type { FetchProfiles } from "../../contracts/models/profiles-accessor.js";
 import type { AttemptExecutor } from "../../contracts/execution.js";
 import type { StructuredLogger } from "../../platform/observability/structured-logger.js";
@@ -24,29 +25,6 @@ import { CompactionManager } from "../compaction/compaction-manager.js";
 import { createLlmCompactionStrategy } from "../compaction/llm-strategy.js";
 import type { PromptTemplate } from "../../core/text/prompt-template.js";
 import type { AwakeTimer } from "../../platform/clock/wake-signal.js";
-
-/**
- * Start-up default profile: the priority is `pickDefaultProfile` (saved `defaultModel` > first profile),
- * shared with the per-run profile accessor. Marks isDefault on the selected profile and returns it.
- */
-export function selectDefaultProfile(params: {
-  profiles: ModelProfileEntry[];
-  savedDefaultModel: string | null | undefined;
-  logger?: StructuredLogger;
-}): ModelProfileEntry | undefined {
-  const { profiles, savedDefaultModel, logger } = params;
-  const mismatch = detectDefaultModelMismatch(profiles, savedDefaultModel);
-  if (!mismatch.matched) {
-    logger?.warn("model-selection.saved-default-not-found", {
-      savedDefaultModel: mismatch.savedProfileId,
-      message:
-        "The saved defaultModel is not in the current model list (the provider may have renamed the model) — another model is used instead.",
-    });
-  }
-  const selected = pickDefaultProfile(profiles, savedDefaultModel);
-  if (selected) selected.isDefault = true;
-  return selected;
-}
 
 /**
  * One provider's models: the family's live listing when the provider lists live and is switched on (a key, or
@@ -183,14 +161,14 @@ export function createProfileFetcher(options: {
 }
 
 /**
- * `/compact` — injects into the runtime an AI summary strategy that runs on the default model.
+ * `/compact` — injects into the runtime an AI summary strategy that runs on the default model, asked for each summary.
  * The runtime is created before the router, so the post-bind injection structure is kept.
- * Does nothing when there is no default profile.
+ * Does nothing when there is no model at start (`resolveDefaultModel` undefined).
  */
 export function wireCompaction(params: {
   runtime: { setCompactionManager(manager: CompactionManager): void };
   execute: AttemptExecutor;
-  defaultProfile: ModelProfileEntry | undefined;
+  resolveDefaultModel: (() => Promise<ModelRef | undefined>) | undefined;
   /** The compaction summary request (`prompts/compaction-summary.md`). */
   prompt: PromptTemplate;
   /** The summary language per session (`forSession` of the output-language resolver, spec PM-25). */
@@ -199,7 +177,8 @@ export function wireCompaction(params: {
   /** What the summary call's time limit counts (T-1515) — the gateway's wake signal. Absent: wall time. */
   timer?: AwakeTimer;
 }): void {
-  if (!params.defaultProfile) {
+  const { resolveDefaultModel } = params;
+  if (!resolveDefaultModel) {
     params.logger.warn("compaction.disabled.no-default-profile", {
       message:
         "No model profile can be selected, so CompactionManager is not injected — " +
@@ -208,18 +187,26 @@ export function wireCompaction(params: {
     });
     return;
   }
+  const logger = params.logger.child({ component: "compaction" });
   params.runtime.setCompactionManager(
     new CompactionManager({
-      logger: params.logger.child({ component: "compaction" }),
-      strategy: createLlmCompactionStrategy({
-        executor: params.execute,
-        provider: params.defaultProfile.provider,
-        model: params.defaultProfile.model,
-        prompt: params.prompt,
-        languageFor: params.languageFor,
-        logger: params.logger.child({ component: "compaction" }),
-        ...(params.timer ? { timer: params.timer } : {}),
-      }),
+      logger,
+      strategy: {
+        async summarise(entries, context) {
+          const target = await resolveDefaultModel();
+          // The resolver logged why; the conversation stays as it is.
+          if (!target) return { failed: "no-model" };
+          return createLlmCompactionStrategy({
+            executor: params.execute,
+            provider: target.provider,
+            model: target.model,
+            prompt: params.prompt,
+            languageFor: params.languageFor,
+            logger,
+            ...(params.timer ? { timer: params.timer } : {}),
+          }).summarise(entries, context);
+        },
+      },
     }),
   );
 }

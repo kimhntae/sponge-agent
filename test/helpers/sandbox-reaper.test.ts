@@ -190,13 +190,23 @@ describe("sandbox reaper — 주인이 죽거나 넘겨받으면 스스로 정�
   it("RP-7 넘겨받은 뒤 남은 것이 없으면 유예가 지나고 스스로 끝난다", async () => {
     const { pidFile, dir } = sandbox();
     const r = reaper({ pidFile, dirs: [dir], graceMs: 1_000 });
-    const startedAt = Date.now();
     r.handOff();
+    const traceText = (): string => `reaper trace: ${JSON.stringify(readTrace(r.traceFile))}`;
+    // Below the 30s test timeout, so a reaper that never ends fails here, with its trace, not as a bare timeout.
+    await vi.waitFor(() => expect(isAlive(r.pid), traceText()).toBe(false), { timeout: 25_000, interval: 50 });
     await r.exited;
-    const took = Date.now() - startedAt;
-    expect(took).toBeGreaterThanOrEqual(1_000);
-    expect(took).toBeLessThan(6_000);
-    expect(isAlive(r.pid)).toBe(false);
+
+    // Timed from the reaper's own steps, not from the spawn: macOS checks new `node` processes one at a time, so a burst
+    // of them elsewhere in the run holds this one back for seconds before its first line runs.
+    const { entries } = readTrace(r.traceFile);
+    expect(entries.map((entry) => entry.step), traceText()).toEqual(["trigger", "rm-start", "rm-end"]);
+    const [trigger, , cleaned] = entries;
+    expect(trigger, traceText()).toMatchObject({ mode: "grace", by: "control" });
+    const took = cleaned!.at - trigger!.at;
+    // The trace line is written just after the moment the grace is counted from: allow one poll (50ms).
+    expect(took, traceText()).toBeGreaterThanOrEqual(950);
+    expect(took, traceText()).toBeLessThan(6_000);
+    expect(fs.existsSync(dir)).toBe(false);
   });
 
   it("RP-9 유예가 지난 뒤에야 쓰인 pid 파일은 못 잡는다 — 그래도 reaper 는 끝난다(한계)", async () => {

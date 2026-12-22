@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { parseHTML } from "linkedom";
 import { domToMarkdown, markdownToText, withoutMarks } from "../../../../src/adapters/tools/web/html-markdown.js";
+import { startCpuTimer } from "../../../helpers/cpu-time.js";
 
 function convert(bodyHtml: string, pageUrl = "https://site.test/a/b"): string {
   const { document } = parseHTML(`<html><body>${bodyHtml}</body></html>`);
@@ -89,10 +90,10 @@ describe("withoutMarks — 변환이 붙인 줄머리를 뗀다 (T-2055)", () =>
     const size = 1_000_000;
     for (const unit of ["a plain line of text\n", "> ", " ", "|", "1. ", "\\|", "1", " |", "# "]) {
       const text = unit.repeat(Math.ceil(size / unit.length));
-      const start = performance.now();
+      const used = startCpuTimer();
       withoutMarks(text);
       withoutMarks(`${text}x`);
-      expect(performance.now() - start, JSON.stringify(unit)).toBeLessThan(2_000);
+      expect(used(), JSON.stringify(unit)).toBeLessThan(2_000);
     }
   });
 });
@@ -136,9 +137,9 @@ describe("withoutMarks — 변환이 줄 안에 붙인 표시를 뗀다 (T-2060)
     for (const unit of units) {
       const text = unit.repeat(Math.ceil(size / unit.length));
       for (const variant of [text, `${text}x`, `[${text}`, `| ${text}\nx`]) {
-        const start = performance.now();
+        const used = startCpuTimer();
         withoutMarks(variant);
-        expect(performance.now() - start, JSON.stringify(unit)).toBeLessThan(1_000);
+        expect(used(), JSON.stringify(unit)).toBeLessThan(1_000);
       }
     }
   });
@@ -291,9 +292,9 @@ describe("꾸밈 안쪽 앞뒤 공백은 표시 바깥으로 나간다 (T-2062)"
 
 /** 같은 조각을 길게 이은 글을 다 처리하는 데 걸린 시간(ms). 제곱으로 늘면 한도를 몇십 배 넘는다. */
 function elapsed(run: () => unknown): number {
-  const start = performance.now();
+  const used = startCpuTimer();
   run();
-  return performance.now() - start;
+  return used();
 }
 
 describe("길이에 비례하는 시간 (T-2063)", () => {

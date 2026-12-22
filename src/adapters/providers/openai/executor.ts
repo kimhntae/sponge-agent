@@ -29,6 +29,8 @@ export type OpenAIExecutorOptions = Omit<ApiExecutorOptions, "model"> & {
   baseUrl?: string;
   /** Model for a request that names none. Unset for a local model server: such a request fails explicitly. */
   model?: string;
+  /** Send no output token limit, so the server's own maximum holds (`outputLimitOmittable` of the descriptor). */
+  omitOutputLimit?: boolean;
 };
 
 /**
@@ -42,7 +44,10 @@ function reasoningContentOf(delta: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
-/** Output token cap per model call. An answer that reaches it is reported as cut off (`run-loop.ts`). */
+/**
+ * Output token cap per model call, unless `omitOutputLimit`: what most of these servers do without one is not documented,
+ * or is a small default. An answer that reaches it is reported as cut off (`run-loop.ts`).
+ */
 const OUTPUT_TOKEN_LIMIT = 4096;
 
 type ToolCallAccumulator = {
@@ -133,7 +138,7 @@ export class OpenAIAttemptExecutor {
           streamResult = await this.client.chat.completions.create({
             model,
             // Not the newer field OpenAI's reasoning models ask for: these servers may not know it.
-            max_tokens: OUTPUT_TOKEN_LIMIT,
+            ...(this.options.omitOutputLimit ? {} : { max_tokens: OUTPUT_TOKEN_LIMIT }),
             messages: wrapUp !== undefined ? [...messages, { role: "user", content: wrapUp }] : messages,
             tools: openaiTools.length > 0 ? openaiTools : undefined,
             // The tool list stays in place, so the cached prefix still matches; the API rejects this field without tools.

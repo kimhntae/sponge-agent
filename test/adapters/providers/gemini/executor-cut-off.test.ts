@@ -81,12 +81,16 @@ describe("GeminiAttemptExecutor — 잘린 답 (T-538)", () => {
     expect(result.cutOff).toBe("output-limit");
   });
 
-  it("G3 회귀: STOP 은 cutOff 없음, 출력 한도 4096 그대로", async () => {
+  it("G3 회귀: STOP 은 cutOff 없음 · T-2057 C24 출력 한도를 보내지 않아 모델 최대치가 된다", async () => {
     mockGenerateContentStream.mockResolvedValueOnce(streamWith({ text: "done", finish: "STOP" }));
-    const result = await makeExecutor().execute(baseInput());
+    const result = await makeExecutor().execute({ ...baseInput(), systemContext: { stable: "SYS" } });
     expect(result.cutOff).toBeUndefined();
-    const config = mockGetGenerativeModel.mock.calls[0]![0] as { generationConfig: { maxOutputTokens: number } };
-    expect(config.generationConfig.maxOutputTokens).toBe(4096);
+    const config = mockGetGenerativeModel.mock.calls[0]![0] as Record<string, unknown>;
+    expect(config).toMatchObject({ model: "gemini-2.0-flash", systemInstruction: "SYS" });
+    const request = mockGenerateContentStream.mock.calls[0]![0] as Record<string, unknown>;
+    expect("generationConfig" in config).toBe(false);
+    expect("generationConfig" in request).toBe(false);
+    expect(request["tools"] ?? config["tools"]).toBeDefined();
   });
 });
 

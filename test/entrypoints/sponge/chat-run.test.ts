@@ -149,6 +149,7 @@ function harness(options: Options = {}) {
       clock += ms;
     },
     stdout: () => undefined,
+    screen: {},
     stderr: () => undefined,
   };
   const deps: ChatFlowDeps = {

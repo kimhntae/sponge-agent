@@ -292,3 +292,24 @@ exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 uninstall 실패 1`] = `
   "stdout": "",
 }
 `;
+
+exports[`gateway status — 얼굴 없는 출력의 글자 (T-2170) > N1 상시 모드 꺼짐 1`] = `
+"[sponge] Gateway: 실행 중 아님 · 상시 모드
+  서비스 정의: /home/u/Library/LaunchAgents/com.sponge.gateway.plist
+  부트 로그: /home/u/.sponge/logs/daemon.log
+  로그: /home/u/.sponge/gateway.log
+  시작: sponge chat 또는 sponge gateway start
+"
+`;
+
+exports[`gateway status — 얼굴 없는 출력의 글자 (T-2170) > N1 상시 모드 실행 중 1`] = `
+"[sponge] Gateway: 실행 중 (pid 99) · 상시 모드
+  상주 사유: 상시 모드 (OS 서비스)
+  ⚠ 첫째 알림
+  ⚠ 둘째 알림
+  서비스 정의: /home/u/Library/LaunchAgents/com.sponge.gateway.plist
+  부트 로그: /home/u/.sponge/logs/daemon.log
+  로그: /home/u/.sponge/gateway.log
+  끄려면: sponge gateway stop
+"
+`;

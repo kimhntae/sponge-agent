@@ -288,7 +288,8 @@ export type AttemptOutput = {
   };
   /**
    * Set when the answer is not the whole answer, or not an answer: `"output-limit"` — the model hit its output token
-   * limit, so the text stops mid-way and any tool call of that turn was not run; `"turn-limit"` — the
+   * limit, so the text stops mid-way and any tool call of that turn was not run; `"context-full"` — the same, but the
+   * conversation and the answer together filled the context window, so asking to go on needs a compaction first; `"turn-limit"` — the
    * tool loop used up its turns while the model still wanted tools; `"refusal"` — the model declined to
    * answer on safety grounds, so there may be no answer at all; `"empty"` — the last model turn ended
    * normally with neither text nor a tool call (earlier turns may have written text); `"incomplete-stream"` —
@@ -298,7 +299,7 @@ export type AttemptOutput = {
   cutOff?: AttemptCutOff;
 };
 
-export type AttemptCutOff = "output-limit" | "turn-limit" | "refusal" | "empty" | "incomplete-stream";
+export type AttemptCutOff = "output-limit" | "context-full" | "turn-limit" | "refusal" | "empty" | "incomplete-stream";
 
 /**
  * Why a tool line has no result (T-1275): the attempt running the tool ended before the tool reported one — the

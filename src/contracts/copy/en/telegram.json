@@ -70,6 +70,9 @@
     },
     "browserDomainLine": "🌐 If you press a \"whole domain\" button: every site under {{domain}}",
     "browserNote": "Links or redirects to another site are asked again. The window opens on the screen of the computer sponge runs on.",
+    "browserScheduleTitle": "🌐 Always allow this site so the schedule can open it? — {{site}}",
+    "browserScheduleNote": "The schedule is already saved, and it opens only sites you always allow. If you allow it, conversations in this project also open this site in the anonymous window without asking. If you pick \"No\", the schedule stays and is blocked at this site.",
+    "browserScheduleDeny": "No",
     "browserActionTitle": {
       "click": "Press this in the logged-in window? — {{site}}",
       "type": "Type into the logged-in window? — {{site}}",
@@ -114,6 +117,7 @@
     "presumedWriteNote": "⚠️ It is not certain this command writes — a write can be allowed only once.",
     "onceShellNote": "(Once: only this command runs, in a separate shell without your shell's environment variables)",
     "howToAnswer": "Pick a scope with the buttons, or reply yes (once) / no.",
+    "buttonsHowToAnswer": "Press a button, or reply no.",
     "ownerOnly": "Only the owner can approve.",
     "expired": "This request was already handled or has expired.",
     "closed": {
@@ -171,7 +175,7 @@
     "expiredPopup": "This list has expired"
   },
   "commands": {
-    "project": "List, switch, create and delete projects",
+    "project": "List, switch, create and delete projects; delete without a name lets you pick one",
     "skills": "List skills, show one, or approve a draft",
     "grants": "List and revoke approvals for folders outside the project",
     "bypass": "Turn opening outside folders without approval on or off",

@@ -16,6 +16,7 @@ import {
   unavailableFallbacks,
   type ConfiguredFallback,
 } from "../../core/models/default-profile.js";
+import { recentModelsForPicker } from "../../core/models/picker-models.js";
 import { sortModelsByTier } from "../../core/models/model-tier.js";
 import { PROVIDER_DESCRIPTORS, isLocalModelServer } from "../../contracts/providers/descriptor.js";
 import { savedModelProfile } from "../../core/models/static-profiles.js";
@@ -31,7 +32,7 @@ const STATIC_PROVIDER_NAMES: ReadonlySet<string> = new Set(
   PROVIDER_DESCRIPTORS.filter((d) => d.modelListing === "static").map((d) => d.id),
 );
 
-/** Local model servers: their list is re-fetched when the user opens the `/model` picker. */
+/** Local model servers: their list is re-fetched every time the user opens the `/model` picker. */
 const LOCAL_PROVIDER_NAMES: ReadonlySet<string> = new Set(
   PROVIDER_DESCRIPTORS.filter((d) => isLocalModelServer(d)).map((d) => d.id),
 );
@@ -42,12 +43,22 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
  * refetch normally happens off the message path and the read-path expiry stays only a safety net.
  */
 export const BACKGROUND_REFRESH_AGE_MS = 23 * 60 * 60 * 1000;
-
+/**
+ * Opening the `/model` picker re-lists the remote providers too once the last full listing is this old. Below it only
+ * the local servers are listed: a remote provider that hangs costs the listing time limit, and that wait must not
+ * repeat on every reopen. A failed provider counts as listed for the same reason.
+ */
+export const PICKER_REFRESH_MIN_AGE_MS = 5 * 60 * 1000;
 
 /** The Gateway's profile accessor: the shared port plus the fallback lookup the runtime's candidate chain uses. */
 export type GatewayProfilesAccessor = ProfilesAccessor & {
   /** Profile ids of the configured `models.fallbacks` found in `profiles`, in declaration order (T-341). */
   fallbackProfileIds(profiles: readonly ModelProfileEntry[]): string[];
+  /**
+   * The output token limit the provider's listing gave for `model` (the name sent to the provider), or `undefined`
+   * when it gave none or has not listed. Reads memory only. Asked per provider: two may serve the same model name.
+   */
+  maxOutputTokens(provider: string, model: string): number | undefined;
 };
 
 /**
@@ -83,7 +94,7 @@ export function createProfilesAccessor(options: {
    * how a new local model shows up, without dropping the day-long cache that `chat.send` reads on every message.
    */
   refetchOnStart?: boolean;
-  /** Whether any local model server is switched on. Without one, `refreshLocalServers` lists nothing. */
+  /** Whether any local model server is switched on. Without one, there is no local-only re-list. */
   localServersOn?: boolean;
   /**
    * Config `models.fallbacks`, each as written and alias-resolved, in declaration order. `fallbackProfileIds`
@@ -217,6 +228,12 @@ export function createProfilesAccessor(options: {
     return { profiles, defaultModelMismatch };
   }
 
+  /** The config may name a model its provider also lists, which the merged list cannot tell, so the ids go along. */
+  function pickerProfiles(profiles: readonly ModelProfileEntry[]): ModelProfileEntry[] {
+    const configured = [...addedProfiles.map((p) => p.profileId), ...fallbackProfileIds(profiles, fallbacks)];
+    return recentModelsForPicker(profiles, new Set(configured));
+  }
+
   function getCachedProfiles(): ModelProfileEntry[] | undefined {
     if (!fetchProfiles) return sortModelsByTier(modelProfiles.map(withLearnedWindow));
     return cache?.profiles.map(withLearnedWindow);
@@ -229,24 +246,37 @@ export function createProfilesAccessor(options: {
     return learnedContextWindows?.get(profile?.model ?? modelRef) ?? profile?.contextWindow;
   }
 
-  async function refreshLocalServers(): Promise<void> {
-    if (!fetchProfiles || options.localServersOn !== true) return;
-    // A full re-list in progress already covers the local servers; so does the pending start-up one.
-    if (fullFetchInFlight) {
-      await fullFetchInFlight.then(
-        () => undefined,
-        () => undefined,
-      );
-      return;
+  function maxOutputTokens(provider: string, model: string): number | undefined {
+    return cache?.profiles.find((p) => p.provider === provider && p.model === model)?.maxOutputTokens;
+  }
+
+  async function refreshForPicker(): Promise<void> {
+    if (!fetchProfiles) return;
+    if (!fullFetchInFlight) {
+      // With no list yet, or the start-up fetch still due, the `getProfiles` that follows lists everything.
+      if (!cache || refetchPending) return;
+      if (nowMs() - cache.fetchedAt < PICKER_REFRESH_MIN_AGE_MS) {
+        await relistLocalServers(fetchProfiles, cache);
+        return;
+      }
     }
-    if (!cache || refetchPending) return;
     try {
-      const previous = cache.profiles.filter((p) => LOCAL_PROVIDER_NAMES.has(p.provider));
+      // Joins a full re-list already in progress, which covers the local servers too.
+      await fetchAll(fetchProfiles, true);
+    } catch (err) {
+      logger.warn("models.picker-refresh-failed", { message: errorMessage(err) });
+    }
+  }
+
+  async function relistLocalServers(fetch: FetchProfiles, listed: ModelCacheFile): Promise<void> {
+    if (options.localServersOn !== true) return;
+    try {
+      const previous = listed.profiles.filter((p) => LOCAL_PROVIDER_NAMES.has(p.provider));
       const failed = new Set<string>();
-      const local = await fetchProfiles({ only: "local", previous }, (id) => void failed.add(id));
+      const local = await fetch({ only: "local", previous }, (id) => void failed.add(id));
       // Merge into the cache as it is now (a full re-list may have landed meanwhile). The fetch time stays, so the
       // remote providers keep their day-long limit.
-      const current = cache;
+      const current = cache ?? listed;
       const unlisted = [
         ...(current.unlisted ?? []).filter((id) => !LOCAL_PROVIDER_NAMES.has(id)),
         ...stillUnlisted(failed, previous),
@@ -275,9 +305,11 @@ export function createProfilesAccessor(options: {
 
   return {
     getProfiles,
+    pickerProfiles,
     getCachedProfiles,
     getContextWindow,
-    refreshLocalServers,
+    maxOutputTokens,
+    refreshForPicker,
     refreshIfStale,
     fallbackProfileIds: (profiles) => fallbackProfileIds(profiles, fallbacks),
   };

@@ -200,7 +200,7 @@ rm ~/.sponge/state/projects/<프로젝트>/sessions/<sessionId>.jsonl
 
 ```
 ❯ /clear                # 새 세션으로 시작 — 오염된 이력을 더는 읽지 않음 (기록은 파일로 보관)
-❯ /compact              # 요약 압축 — 같은 세션 유지 (80% 도달 시 자동으로도 실행됨)
+❯ /compact              # 요약 압축 — 같은 세션 유지 (80% 도달·답이 잘린 때 자동 실행)
 ❯ /project use <other>  # 다른 프로젝트로 전환 (이력이 독립)
 ```
 

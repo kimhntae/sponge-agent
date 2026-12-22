@@ -10,6 +10,7 @@ const cronOf = (req: ApprovalRequest) => (req.kind === "cron" ? req.cron : undef
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import { MODEL_COPY } from "../../../../src/contracts/model-copy/catalog.js";
 import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
+import { noRobots } from "../../../helpers/passing-dry-run.js";
 
 const createCronToolRegistry = (deps: Parameters<typeof createCronTools>[0]) =>
   new CompositeToolRegistry(createCronTools(deps));
@@ -43,7 +44,7 @@ function setup(over: Setup = {}) {
   });
   const dryRun = vi.fn<CronDryRunPort["inspect"]>(async () => {
     order.push("dryRun");
-    return { ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] };
+    return { ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false };
   });
   const notice = vi.fn();
   const registry = createCronToolRegistry({
@@ -54,7 +55,7 @@ function setup(over: Setup = {}) {
     now: () => FIXED_NOW,
     logger,
     getNotice: () => notice,
-    ...(over.noDryRun ? {} : { dryRun: { inspect: dryRun } }),
+    ...(over.noDryRun ? {} : { dryRun: { checkRobots: noRobots, inspect: dryRun } }),
     ...(over.noApproval ? {} : { requestApproval: request }),
   });
   const create = async (input: Record<string, unknown>) => String(await registry.executeTool("cron_create", input, SIGNAL));
@@ -167,12 +168,12 @@ describe("cron_create — 예약 셸 네트워크 안내 없음 (T-1178)", () =>
       getSessionKey: () => "project:daily:cli:main",
       now: () => FIXED_NOW,
       getNotice: () => vi.fn(),
-      dryRun: { inspect: async () => report },
+      dryRun: { checkRobots: noRobots, inspect: async () => report },
       requestApproval: async () => "deny",
     });
     return async (input: Record<string, unknown>) => String(await registry.executeTool("cron_create", input, SIGNAL));
   }
-  const clean = { ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] } as const;
+  const clean = { ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false } as const;
 
   it("PM-25 R1 셸로 외부에 닿는 지시를 점검을 거쳐 등록하면 등록 줄 바로 다음이 점검 경고이고 네트워크 안내는 없다", async () => {
     const create = withReport({ ...clean, blockedTools: [{ tool: "bash", reasons: ["policy"] }] });

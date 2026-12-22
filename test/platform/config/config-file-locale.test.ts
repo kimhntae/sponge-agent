@@ -23,6 +23,7 @@ import { patchSpongeConfig } from "../../../src/platform/config/sponge-config.js
 import { saveWizardConfig } from "../../../src/platform/config/wizard-config-store.js";
 import { InMemoryStructuredLogger } from "../../../src/platform/observability/structured-logger.js";
 import { HANGUL } from "../../helpers/copy-leaves.js";
+import { startCpuTimer } from "../../helpers/cpu-time.js";
 
 const MARK = "sk-TESTSECRET-9f3";
 
@@ -229,9 +230,9 @@ describe("T-1721 문법 오류의 줄·칸", () => {
     ["긴 본문", () => `{\n${'"a":1,\n'.repeat(200_000)}@`, 200_002, 1],
   ])("T-1721 %s도 던지지 않고 줄·칸을 낸다", (_name, content, line, column) => {
     const raw = content();
-    const started = performance.now();
+    const used = startCpuTimer();
     const read = parseConfigText(raw);
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(used()).toBeLessThan(5_000);
     expect(read).toStrictEqual({ kind: "corrupt", reason: { kind: "syntax", line, column } });
   });
 

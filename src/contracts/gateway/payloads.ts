@@ -96,6 +96,8 @@ export type ProjectDeletedBlockedPayload = {
 // the site, the window kind and, when the `*-domain` choices are offered, the domain they would open. A client that
 // does not know the kind shows the plain `command` window (which names the site) and drops the domain choices it
 // does not know; a `*-domain` choice without the domain it opens is dropped like a folder choice without its folder.
+// `browser.purpose: "schedule"` (T-2162) marks the approval a saved schedule needs, asked at registration with lasting
+// scopes only; a client that does not know the field shows the ordinary browser window with the same choices.
 // `kind: "browser-action"` and `browserAction` carry a question about doing something that stays on a site in the
 // logged-in window (spec PM-29, T-1471, protocol 37): the site, the action, the element and any typed text. It only
 // ever offers `once`; a client that does not know the kind shows the plain `command` window, whose summary names the
@@ -157,6 +159,7 @@ export const BrowserDetailSchema = Type.Object({
   site: Type.String({ minLength: 1 }),
   window: Type.Union([Type.Literal("anonymous"), Type.Literal("logged-in")]),
   domain: Type.Optional(Type.String({ minLength: 1 })),
+  purpose: Type.Optional(Type.Literal("schedule")),
 });
 
 /** `kind: "browser-action"` only — the site, the action, the element and (typing) the text the window shows. */
@@ -251,7 +254,9 @@ function summarizeProjectDetail(project: ProjectApprovalDetail): string {
 
 /** One line that says what the browser question asks, for a client that shows only `command`. */
 function summarizeBrowserDetail(browser: BrowserApprovalDetail): string {
-  return `Open ${browser.site} in the project browser (${browser.window} window)?`;
+  return browser.purpose === "schedule"
+    ? `Always allow ${browser.site} in the project browser (${browser.window} window), so a saved schedule can open it?`
+    : `Open ${browser.site} in the project browser (${browser.window} window)?`;
 }
 
 /** What the web address question asks, for a client that shows only `command`. */
@@ -363,6 +368,7 @@ export function buildPermissionChallengeParams(request: ApprovalRequest): Permis
           site: browser.site,
           window: browser.window,
           ...(browser.domain !== undefined ? { domain: browser.domain } : {}),
+          ...(browser.purpose !== undefined ? { purpose: browser.purpose } : {}),
         },
       };
     }

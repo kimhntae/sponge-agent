@@ -64,6 +64,11 @@ export interface ProviderFactoryDeps {
   defaultModels?: Partial<Record<ProviderId, string>>;
   /** Receives the actual context window reported by a claudecode run (keyed by requested model ID). */
   onContextWindow?: (model: string, contextWindow: number) => void;
+  /**
+   * The output token limit a provider's model listing gave for a model (T-2057). Required: an assembly that forgot it
+   * would silently cut long answers at the executor's default.
+   */
+  maxOutputTokens: (provider: ProviderId, model: string) => number | undefined;
   /** The Claude Code CLI's `projects` folder, where a claudecode run removes a CLI session it sent a picture to. */
   claudeCodeProjectsDir?: string;
   /**
@@ -187,6 +192,7 @@ export const FAMILY_FACTORIES: { readonly [A in ProviderApi]: FamilyFactory } = 
         model: defaultModelOf(descriptor, deps),
         ...wireOptions(descriptor, deps),
         ...apiExecutorDeps(deps, "anthropic"),
+        maxOutputTokens: (model) => deps.maxOutputTokens(descriptor.id, model),
       }).execute,
     listModels: listAnthropicModels,
   },
@@ -207,6 +213,7 @@ export const FAMILY_FACTORIES: { readonly [A in ProviderApi]: FamilyFactory } = 
         ...optionalDefaultModelOf(descriptor, deps),
         ...wireOptions(descriptor, deps),
         ...apiExecutorDeps(deps, "openai"),
+        ...(descriptor.outputLimitOmittable ? { omitOutputLimit: true } : {}),
       }).execute,
     listModels: listOpenAIModels,
   },

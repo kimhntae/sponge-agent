@@ -130,7 +130,8 @@ export async function staleModelConfig() {
     }),
     getCachedProfiles: vi.fn().mockReturnValue(undefined),
     getContextWindow: vi.fn().mockReturnValue(undefined),
-    refreshLocalServers: vi.fn().mockResolvedValue(undefined),
+    pickerProfiles: (profiles) => [...profiles],
+    refreshForPicker: vi.fn().mockResolvedValue(undefined),
     refreshIfStale: vi.fn().mockResolvedValue(undefined),
   };
   return { profilesAccessor, configPath, cleanup: () => rm(dir, { recursive: true, force: true }) };

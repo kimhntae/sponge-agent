@@ -305,7 +305,7 @@ describe("점검 통합 — 집 밖 bash 쓰기 (CB-54)", () => {
       blockedTools: [{ tool: "bash", reasons: ["outside-path"] }],
       unavailableTools: [],
       readsExternalContent: false,
-      writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [],
+      writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false,
       
     });
   });

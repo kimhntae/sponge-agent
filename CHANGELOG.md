@@ -2,9 +2,35 @@
 
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
-While the version is `0.x`, breaking changes and new features bump the minor version and fixes bump the patch version.
+While the version is `0.x`, breaking changes and major features bump the minor version (`0.1.x` to `0.2.0`); small features and fixes bump the patch version (`0.1.1` to `0.1.2`).
 
 ## [Unreleased]
+
+## [0.1.2] - 2026-12-22
+
+### Added
+- When you schedule a job that needs a site you have not permanently approved, sponge asks for that approval right away.
+- `sponge gateway status` shows the Gateway's state with a character face next to the key status lines.
+- Anthropic API calls log their token usage, including cache reads and writes, to `gateway.log`.
+
+### Fixed
+- Long answers are no longer cut at 8,192 tokens on Anthropic models; the limit is now the model's own maximum.
+- When an answer is cut because the conversation is full, sponge compacts it right away and you only need to say "continue".
+- Claude replies that mix thinking and text no longer fail with a 400 error after a tool call.
+- `/compact`, background tasks and `status` use the same default model as your chat, and `/model` changes apply to them without a restart.
+- Shell commands you allow once return promptly at the time limit, and on macOS everything they started is stopped.
+- Model versions such as 5.10 are recognized as newer than 5.9.
+- Schedule checks explain more clearly which sites will be blocked and why, including sites opened in a logged-in window.
+- The agent no longer says a profile update is waiting for approval when it has already been saved.
+- `browser_responses` lists only the responses received by the current page.
+- `/project` help now says that `delete` without a name lets you choose a project.
+
+### Changed
+- The built-in `opus` and `sonnet` aliases and fallback models now point to Claude 5.6.
+- `/model` refreshes the model lists of remote providers and shows only the two latest versions of each Claude family.
+- The terminal interface now runs on Ink 8 and opens without waiting for keyboard detection.
+- Telegram connection errors are logged with their underlying cause, and a single failure after waking from sleep is no longer a warning.
+- The README now says that sponge is for macOS and that Windows has not been tested.
 
 ## [0.1.1] - 2026-12-20
 

@@ -6,12 +6,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import { assembleModelCatalog } from "../../../../src/entrypoints/gateway/assembly/model-catalog.js";
+import { assembleModelCatalog, createDefaultModelResolver } from "../../../../src/entrypoints/gateway/assembly/model-catalog.js";
 import { assembleModels } from "../../../../src/entrypoints/gateway/assembly/models.js";
 import { getDefaultConfigPath, getDefaultDataLayout, getDefaultModelCachePath } from "../../../../src/platform/config/default-paths.js";
 import { dataLayout } from "../../../../src/core/config/data-layout.js";
 import { staticModelProfiles } from "../../../../src/core/models/static-profiles.js";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
+import { CLAUDE_13, claude13, idsOf, shownWith } from "../../../helpers/claude-models.js";
 import { cleanupDir, makeTempDir } from "../../../helpers/temp-dir.js";
 
 /** The paths the foundation hands the catalog, read from this test's `SPONGE_DATA_DIR`. */
@@ -44,12 +45,21 @@ const writeConfig = (config: Record<string, unknown>): Record<string, unknown> =
 const events = (logger: InMemoryStructuredLogger, name: string) =>
   logger.snapshot().filter((entry) => entry.event === name);
 
+/** The profile id sponge's own calls would run on, `undefined` without a model. */
+const ownModel = async (catalog: Awaited<ReturnType<typeof assembleModelCatalog>>) => {
+  const target = await catalog.resolveDefaultModel?.();
+  const { profiles } = await catalog.profilesAccessor.getProfiles();
+  return profiles.find((p) => p.provider === target?.provider && p.model === target?.model)?.profileId;
+};
+const headOf = async (catalog: Awaited<ReturnType<typeof assembleModelCatalog>>) =>
+  (await catalog.profilesAccessor.getProfiles()).profiles[0]!.profileId;
+
 describe("assembleModelCatalog", () => {
   it("MC-1 설정의 기본 모델이 후보에 있으면 그 프로필이 기본이고 후보 체인의 첫째와 같다", async () => {
     const chosen = staticModelProfiles(providers, {}, {}).at(-1)!;
     const config = writeConfig({ defaultModel: chosen.profileId });
     const catalog = await assembleModelCatalog({ ...dataPaths(), env, logger: new InMemoryStructuredLogger(), spongeConfig: config });
-    expect(catalog.defaultProfile?.profileId).toBe(chosen.profileId);
+    expect(await ownModel(catalog)).toBe(chosen.profileId);
     const { profiles } = await catalog.profilesAccessor.getProfiles();
     expect(profiles.filter((p) => p.isDefault).map((p) => p.profileId)).toEqual([chosen.profileId]);
   });
@@ -60,16 +70,17 @@ describe("assembleModelCatalog", () => {
       logger: new InMemoryStructuredLogger(),
       spongeConfig: {},
     });
-    expect(catalog.defaultProfile).toBeUndefined();
+    expect(catalog.resolveDefaultModel).toBeUndefined();
     expect(catalog.modelProfiles).toEqual([]);
   });
 
-  it("MC-3 저장된 기본 모델이 목록에 없으면 경고 1건을 남기고 다른 프로필로 폴백한다", async () => {
+  it("MC-3 저장된 기본 모델이 목록에 없으면 다른 프로필로 폴백하고, 경고는 시작 때가 아니라 실제 목록을 읽을 때 난다", async () => {
     const config = writeConfig({ defaultModel: "anthropic/claude-gone-0" });
     const logger = new InMemoryStructuredLogger();
     const catalog = await assembleModelCatalog({ ...dataPaths(), env, logger, spongeConfig: config });
-    expect(events(logger, "model-selection.saved-default-not-found")).toHaveLength(1);
-    expect(catalog.defaultProfile).toBeDefined();
+    expect(events(logger, "model-selection.saved-default-not-found")).toHaveLength(0);
+    expect(await ownModel(catalog)).toBe(await headOf(catalog));
+    expect(events(logger, "models.saved-default-not-found").length).toBeGreaterThan(0);
   });
 
   it("T-2042 U12 캐시에 목록을 못 받은 provider 가 적혀 있으면 저장한 모델이 기본값이다", async () => {
@@ -82,6 +93,29 @@ describe("assembleModelCatalog", () => {
     const listed = await catalog.profilesAccessor.getProfiles();
     expect(listed.defaultModelMismatch).toEqual({ matched: true });
     expect(listed.profiles.find((p) => p.isDefault)?.profileId).toBe("claude-haiku-9-9");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("T-2164 M1 설정에 적은 옛 모델(업체 models·fallbacks)은 화면용 목록에 남고 전체 목록은 그대로다", async () => {
+    const config = writeConfig({
+      providers: { anthropic: { apiKey: "sk-ant-fake", models: ["claude-opus-4-6"] } },
+      models: { fallbacks: ["claude-sonnet-4-6"] },
+    });
+    fs.mkdirSync(path.dirname(getDefaultModelCachePath()), { recursive: true });
+    fs.writeFileSync(
+      getDefaultModelCachePath(),
+      JSON.stringify({ profiles: claude13(), fetchedAt: Date.now(), providers: ["anthropic"] }),
+      "utf-8",
+    );
+    const { profilesAccessor } = await assembleModelCatalog({
+      ...dataPaths(),
+      env: { providers, providerModels: { anthropic: ["claude-opus-4-6"] }, providerSettings: {} } as never,
+      logger: new InMemoryStructuredLogger(),
+      spongeConfig: config,
+    });
+    const { profiles } = await profilesAccessor.getProfiles();
+    expect(idsOf(profiles)).toEqual(CLAUDE_13);
+    expect(idsOf(profilesAccessor.pickerProfiles(profiles))).toEqual(shownWith("claude-opus-4-6", "claude-sonnet-4-6"));
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -132,14 +166,14 @@ describe("assembleModelCatalog", () => {
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(setIntervalSpy).not.toHaveBeenCalled();
       expect(Object.keys(catalog).sort()).toEqual(
-        ["aliasMap", "defaultProfile", "fetchProfiles", "learnedContextWindows", "modelProfiles", "profilesAccessor"],
+        ["aliasMap", "fetchProfiles", "learnedContextWindows", "modelProfiles", "profilesAccessor", "resolveDefaultModel"],
       );
     } finally {
       setIntervalSpy.mockRestore();
     }
   });
 
-  it("MC-6 T-1536 설정 파일이 아니라 받은 설정의 기본 모델을 따른다", async () => {
+  it("MC-6 T-2167 기본 모델은 시작 때 받은 설정이 아니라 지금 설정 파일의 값이다 — 대화와 같다", async () => {
     const statics = staticModelProfiles(providers, {}, {});
     const inFile = statics[1]!;
     const passed = statics.at(-1)!;
@@ -149,10 +183,10 @@ describe("assembleModelCatalog", () => {
       logger: new InMemoryStructuredLogger(),
       spongeConfig: { defaultModel: passed.profileId },
     });
-    expect(catalog.defaultProfile?.profileId).toBe(passed.profileId);
+    expect(await ownModel(catalog)).toBe(inFile.profileId);
   });
 
-  it("MC-7 T-1536 설정 파일이 없어도 받은 설정으로 기본 모델과 fallbacks 를 정하고 읽기 경고가 없다", async () => {
+  it("MC-7 T-1536 설정 파일이 없어도 받은 설정으로 fallbacks 를 정하고, 기본 모델은 목록 첫 모델이며 읽기 경고가 없다", async () => {
     const statics = staticModelProfiles(providers, {}, {});
     const chosen = statics.at(-1)!;
     const fallback = statics[1]!;
@@ -163,7 +197,7 @@ describe("assembleModelCatalog", () => {
       logger,
       spongeConfig: { defaultModel: chosen.profileId, modelAliases, models: { fallbacks: ["fast"] } },
     });
-    expect(catalog.defaultProfile?.profileId).toBe(chosen.profileId);
+    expect(await ownModel(catalog)).toBe(await headOf(catalog));
     const { profiles } = await catalog.profilesAccessor.getProfiles();
     expect(catalog.profilesAccessor.fallbackProfileIds(profiles)).toEqual([fallback.profileId]);
     expect(events(logger, "model-selection.config_unreadable")).toHaveLength(0);
@@ -175,8 +209,7 @@ describe("assembleModelCatalog", () => {
     const logger = new InMemoryStructuredLogger();
     const catalog = await assembleModelCatalog({ ...dataPaths(), env, logger, spongeConfig: config });
     expect(events(logger, "model-selection.invalid")).toHaveLength(1);
-    expect(catalog.defaultProfile).toBeDefined();
-    expect(catalog.defaultProfile?.profileId).toBe(staticModelProfiles(providers, {}, {})[0]?.profileId);
+    expect(await ownModel(catalog)).toBe(await headOf(catalog));
   });
 
   it("A1 T-557 models.primary 는 기본을 정하지 않는다 — 기본은 첫 모델 (T-559: 경고 없음)", async () => {
@@ -185,7 +218,7 @@ describe("assembleModelCatalog", () => {
     const config = writeConfig({ models: { primary: `${target.provider}:${target.model}` } });
     const logger = new InMemoryStructuredLogger();
     const catalog = await assembleModelCatalog({ ...dataPaths(), env, logger, spongeConfig: config });
-    expect(catalog.defaultProfile?.profileId).toBe(statics[0]!.profileId);
+    expect(await ownModel(catalog)).toBe(await headOf(catalog));
     expect(events(logger, "model-selection.retired-key")).toHaveLength(0);
     const { profiles } = await catalog.profilesAccessor.getProfiles();
     expect(profiles.filter((p) => p.isDefault).map((p) => p.profileId)).toEqual([profiles[0]!.profileId]);
@@ -244,12 +277,11 @@ describe("assembleModelCatalog — primary 없이 fallbacks 만 적으면 첫 fa
   };
 
   it("T354-1 fallbacks 만 — 시작 기본 프로필과 접근자 기본이 첫 fallback 이 아니라 목록 첫 모델이고 primary 경고도 없다", async () => {
-    const first = statics()[0];
     const other = await notFirstAnywhere();
     const config = writeConfig({ models: { fallbacks: [ref(other)] } });
     const logger = new InMemoryStructuredLogger();
     const catalog = await assembleModelCatalog({ ...dataPaths(), env, logger, spongeConfig: config });
-    expect(catalog.defaultProfile?.profileId).toBe(first!.profileId);
+    expect(await ownModel(catalog)).toBe(await headOf(catalog));
     const { profiles } = await catalog.profilesAccessor.getProfiles();
     expect(defaultsOf(profiles)).toEqual([profiles[0]!.profileId]);
     expect(defaultsOf(profiles)).not.toContain(other.profileId);
@@ -262,7 +294,7 @@ describe("assembleModelCatalog — primary 없이 fallbacks 만 적으면 첫 fa
     const fallback = all.at(-1)!;
     const config = writeConfig({ defaultModel: saved.profileId, models: { fallbacks: [ref(fallback)] } });
     const catalog = await assembleModelCatalog({ ...dataPaths(), env, logger: new InMemoryStructuredLogger(), spongeConfig: config });
-    expect(catalog.defaultProfile?.profileId).toBe(saved.profileId);
+    expect(await ownModel(catalog)).toBe(saved.profileId);
     const { profiles } = await catalog.profilesAccessor.getProfiles();
     expect(defaultsOf(profiles)).toEqual([saved.profileId]);
   });
@@ -273,7 +305,7 @@ describe("assembleModelCatalog — primary 없이 fallbacks 만 적으면 첫 fa
     const fallback = all[1]!;
     const config = writeConfig({ models: { primary: ref(primary), fallbacks: [ref(fallback)] } });
     const catalog = await assembleModelCatalog({ ...dataPaths(), env, logger: new InMemoryStructuredLogger(), spongeConfig: config });
-    expect(catalog.defaultProfile?.profileId).toBe(all[0]!.profileId);
+    expect(await ownModel(catalog)).toBe(await headOf(catalog));
     const { profiles } = await catalog.profilesAccessor.getProfiles();
     expect(defaultsOf(profiles)).toEqual([profiles[0]!.profileId]);
     expect(catalog.profilesAccessor.fallbackProfileIds(profiles)).toEqual([fallback.profileId]);
@@ -288,14 +320,14 @@ describe("assembleModelCatalog — primary 없이 fallbacks 만 적으면 첫 fa
     const { profiles } = await catalog.profilesAccessor.getProfiles();
     expect(catalog.profilesAccessor.fallbackProfileIds(profiles)).toEqual([x.profileId, y.profileId]);
     expect(defaultsOf(profiles)).toEqual([profiles[0]!.profileId]);
-    expect(catalog.defaultProfile?.profileId).toBe(all[0]!.profileId);
+    expect(await ownModel(catalog)).toBe(await headOf(catalog));
   });
 
   it("T354-5 레거시 defaultModel 만 — 기본은 그 모델이다", async () => {
     const chosen = statics().at(-1)!;
     const config = writeConfig({ defaultModel: chosen.profileId });
     const catalog = await assembleModelCatalog({ ...dataPaths(), env, logger: new InMemoryStructuredLogger(), spongeConfig: config });
-    expect(catalog.defaultProfile?.profileId).toBe(chosen.profileId);
+    expect(await ownModel(catalog)).toBe(chosen.profileId);
     const { profiles } = await catalog.profilesAccessor.getProfiles();
     expect(defaultsOf(profiles)).toEqual([chosen.profileId]);
   });
@@ -309,7 +341,7 @@ describe("assembleModels — 카탈로그의 값을 받아 새로고침을 시�
       const models = assembleModels({
         logger: new InMemoryStructuredLogger(),
         runtime: { setCompactionManager: () => undefined } as never,
-        defaultProfile: undefined,
+        resolveDefaultModel: undefined,
         profilesAccessor: { getProfiles, refreshIfStale: async () => undefined } as never,
         prompts: {} as never,
         router: { execute: async () => ({ assistantText: "" }) } as never,
@@ -371,5 +403,57 @@ describe("assembleModelCatalog — 켜진 업체가 바뀐 뒤의 모델 캐시 
     expect(catalog.aliasMap["sonnet"]).toBe("claude-sonnet-99-9");
     await catalog.profilesAccessor.getProfiles();
     expect(fetchSpy).toHaveBeenCalled();
+  });
+});
+
+describe("resolveDefaultModel — sponge 가 스스로 하는 호출의 모델은 대화와 같다 (T-2167)", () => {
+  const OUTSIDE = "gemini-3.8-flash";
+  const two = { anthropic: "sk-ant-fake", google: "g-fake" };
+  const twoEnv = { providers: two, providerModels: {}, providerSettings: {} } as never;
+  const google = { profileId: OUTSIDE, provider: "google", model: OUTSIDE, isDefault: false };
+  const cacheWith = (extra: Record<string, unknown>[]) => {
+    fs.mkdirSync(path.dirname(getDefaultModelCachePath()), { recursive: true });
+    fs.writeFileSync(
+      getDefaultModelCachePath(),
+      JSON.stringify({ profiles: [...staticModelProfiles(two, {}, {}), ...extra], fetchedAt: Date.now(), providers: Object.keys(two) }),
+      "utf-8",
+    );
+  };
+  const catalogOf = (config: Record<string, unknown>, logger = new InMemoryStructuredLogger()) =>
+    assembleModelCatalog({ ...dataPaths(), env: twoEnv, logger, spongeConfig: writeConfig(config) });
+
+  it("전제: 저장한 모델은 내장 목록에 없다", () => {
+    expect(staticModelProfiles(two, {}, {}).map((p) => p.model)).not.toContain(OUTSIDE);
+  });
+
+  it("C2 업체 둘 — 내장 목록에 없는 저장 모델이 받은 목록에 있으면 그 업체·모델이다", async () => {
+    cacheWith([google]);
+    const logger = new InMemoryStructuredLogger();
+    const catalog = await catalogOf({ defaultModel: OUTSIDE }, logger);
+    expect(await catalog.resolveDefaultModel!()).toEqual({ provider: "google", model: OUTSIDE });
+    expect(events(logger, "model-selection.default-unavailable")).toHaveLength(0);
+    expect(events(logger, "model-selection.saved-default-not-found")).toHaveLength(0);
+  });
+
+  it("C6 업체 둘 — 목록을 한 번도 받지 못했어도 저장한 모델의 업체를 떠나지 않는다", async () => {
+    const catalog = await catalogOf({ defaultModel: OUTSIDE });
+    expect(await catalog.resolveDefaultModel!()).toEqual({ provider: "google", model: OUTSIDE });
+  });
+
+  it("C5 돌고 있는 동안 저장한 모델을 바꾸면 다음 호출부터 새 업체·모델이다", async () => {
+    cacheWith([google]);
+    const catalog = await catalogOf({ defaultModel: OUTSIDE });
+    expect(await catalog.resolveDefaultModel!()).toEqual({ provider: "google", model: OUTSIDE });
+    writeConfig({ defaultModel: "claude-haiku-5-5" });
+    expect(await catalog.resolveDefaultModel!()).toEqual({ provider: "anthropic", model: "claude-haiku-5-5" });
+  });
+
+  it.each([
+    ["C3 목록 조회가 거절되면", async () => { throw new Error("list down"); }, "list_failed"],
+    ["C4 목록이 비면", async () => ({ profiles: [], defaultModelMismatch: { matched: true as const } }), "no_profile"],
+  ] as const)("%s 거절하지 않고 undefined 와 경고 1건", async (_name, getProfiles, reason) => {
+    const logger = new InMemoryStructuredLogger();
+    expect(await createDefaultModelResolver({ getProfiles }, logger)()).toBeUndefined();
+    expect(events(logger, "model-selection.default-unavailable")).toEqual([expect.objectContaining({ level: "warn", reason })]);
   });
 });

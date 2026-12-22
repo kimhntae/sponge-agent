@@ -186,7 +186,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
   };
 
   // Which models exist and which is the default. Before state: the runtime's profile closures need the accessor.
-  const { aliasMap, learnedContextWindows, modelProfiles, defaultProfile, fetchProfiles, profilesAccessor } =
+  const { aliasMap, learnedContextWindows, modelProfiles, resolveDefaultModel, fetchProfiles, profilesAccessor } =
     await assembleModelCatalog({ env, logger, spongeConfig, configPath, dataLayoutPaths });
 
   const {
@@ -261,6 +261,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
       usageAggregator,
       aliasMap,
       learnedContextWindows,
+      profilesAccessor,
       dataLayoutPaths,
       stderr: host.stderr,
     },
@@ -350,7 +351,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
       projectDistillPort,
       dailySummaryPreparer,
       systemJobHistory,
-      defaultProfile,
+      resolveDefaultModel,
     },
     cells,
   );
@@ -387,7 +388,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
   const { agentService, backgroundRefresh } = assembleModels({
     logger,
     runtime,
-    defaultProfile,
+    resolveDefaultModel,
     profilesAccessor,
     prompts,
     router,
@@ -504,7 +505,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
       systemJobQueue,
       systemJobHandles,
       retentionDeps,
-      defaultProfile,
+      resolveDefaultModel,
       outputLanguage,
       wakeSignal,
     },
@@ -530,7 +531,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
       profilesAccessor,
       prompts,
       router,
-      defaultProfile,
+      resolveDefaultModel,
       wakeSignal,
       onFetchSucceeded: () => networkSignal.noteReached(),
       // Read at failure time: the gateway cell is filled by then, and the windows open then are the ones told.

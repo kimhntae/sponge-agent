@@ -1,5 +1,6 @@
 import React from "react";
-import { Box, Text, useStdout } from "ink";
+import { Box, Text } from "ink";
+import { useTerminalStdout } from "./use-terminal-stdout.js";
 import stringWidth from "string-width";
 import { ToolBlock } from "./ToolBlock.js";
 import { AssistantText } from "./MarkdownText.js";
@@ -53,7 +54,7 @@ function padLineToWidth(line: string, width: number): string {
 }
 
 function UserEntryRow({ id, text }: { id: string; text: string }): React.ReactElement {
-  const { stdout } = useStdout();
+  const stdout = useTerminalStdout();
   const width = stdout.columns ?? 80;
   const padded = `❯ ${text}`
     .split("\n")
@@ -67,7 +68,7 @@ function UserEntryRow({ id, text }: { id: string; text: string }): React.ReactEl
 }
 
 function ToolEntryRow({ entry, earlierAttemptLabel }: { entry: Extract<ChatEntry, { type: "tool" }>; earlierAttemptLabel: string }): React.ReactElement {
-  const { stdout } = useStdout();
+  const stdout = useTerminalStdout();
   return (
     <Box>
       <ToolBlock
@@ -84,7 +85,7 @@ function ToolEntryRow({ entry, earlierAttemptLabel }: { entry: Extract<ChatEntry
 
 /** A finished answer, drawn from its Markdown in the same layout as while it streamed (T-1963). */
 function AssistantEntryRow({ text }: { text: string }): React.ReactElement {
-  const { stdout } = useStdout();
+  const stdout = useTerminalStdout();
   return (
     <Box marginBottom={1}>
       <AssistantText text={text} columns={stdout.columns ?? 80} mark={<Text>🧽</Text>} />

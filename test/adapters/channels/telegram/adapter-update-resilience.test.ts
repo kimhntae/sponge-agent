@@ -470,7 +470,8 @@ describe("받아오기 감시 등록 (T-1395)", () => {
       transformer(() => Promise.reject(new Error("socket hang up")), "getUpdates", { timeout: 30 }),
     ).rejects.toThrow("socket hang up");
     expect(bounds).toEqual([45_000]);
-    expect(eventsOf(logger, "warn", "telegram.polling.fetch_failed")).toHaveLength(1);
+    expect(eventsOf(logger, "info", "telegram.polling.fetch_failed")).toHaveLength(1);
+    expect(eventsOf(logger, "warn", "telegram.polling.fetch_failed")).toHaveLength(0);
     expect(adapter.health()).toMatchObject({ polling: "restarting", lastError: "socket hang up" });
     await transformer(() => Promise.resolve({ ok: true, result: [] }), "getUpdates", { timeout: 30 });
     expect(adapter.health().polling).toBe("running");
@@ -485,7 +486,8 @@ describe("받아오기 감시 등록 (T-1395)", () => {
     await adapter.start();
     await expect(transformer(() => Promise.reject(new Error("x")), "getUpdates", { timeout: 30 })).rejects.toThrow("x");
     expect(bounds).toHaveLength(0);
-    expect(eventsOf(logger, "warn", "telegram.polling.fetch_failed")).toHaveLength(1);
+    expect(eventsOf(logger, "info", "telegram.polling.fetch_failed")).toHaveLength(1);
+    expect(eventsOf(logger, "warn", "telegram.polling.fetch_failed")).toHaveLength(0);
   });
 });
 

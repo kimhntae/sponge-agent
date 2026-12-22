@@ -1,4 +1,7 @@
 {
+  // Defines what the test typecheck covers and with which options. `pnpm typecheck:test` does not run this file itself: one process
+  // over all of it needs more than the 2 GB heap CI gives Node, so it runs the three parts that extend it, one after another —
+  // tsconfig.test.{adapters,app,rest}.json. test/tooling/tsconfig-test-parts.test.ts checks that the parts add up to this set.
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true

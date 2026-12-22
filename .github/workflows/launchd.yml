@@ -1,0 +1,35 @@
+# Runs the real launchd tests (`pnpm test:launchd`): registers the Gateway as a macOS service, kills it, restarts it and removes it,
+# and drives the `sponge chat` and `sponge setup` screens on top of it in a tmux terminal.
+# They take over the one `com.sponge.gateway` service of the account they run in, so they run only on a throwaway GitHub-hosted runner.
+#
+# Starts when a release branch is pushed, not on ordinary pull requests or on main. The release command waits for the job below by name
+# and does not merge the release without its success, so keep the name in step with LAUNCHD_CHECK in the development repository.
+#
+# Source of truth: export-root/.github/workflows/launchd.yml in the development repository; the release export spreads it to the root.
+name: launchd
+
+on:
+  push:
+    branches: ["release/v*"]
+
+# Least privilege — this workflow only reads the repository. The tests need no credentials and call no model.
+permissions:
+  contents: read
+
+jobs:
+  launchd:
+    name: launchd service (macOS)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      # The screen tests read and type into a real terminal; the runner image has no tmux.
+      - run: brew install tmux
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+      - run: pnpm test:launchd

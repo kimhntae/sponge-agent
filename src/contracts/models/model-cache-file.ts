@@ -20,6 +20,11 @@ export const ModelProfileEntrySchema = Type.Object({
    * Omitted when unknown (the warning is suppressed then).
    */
   contextWindow: Type.Optional(Type.Number()),
+  /**
+   * The most output tokens one call may ask of this model, as its provider's listing says (T-2057). Absent when the
+   * listing does not say, and in files written before this field: the executor then sends its own safe default.
+   */
+  maxOutputTokens: Type.Optional(Type.Integer({ minimum: 1 })),
 });
 export type ModelProfileEntry = Static<typeof ModelProfileEntrySchema>;
 

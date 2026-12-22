@@ -77,6 +77,7 @@ const deps = () => ({
   hookRegistry: new HookRegistry([]),
   mcp: stubMcp(),
   pictureRefusals: new PictureRefusalMemory(),
+  maxOutputTokens: () => undefined,
 });
 
 const input = (model: string): AttemptInput =>

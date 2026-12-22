@@ -3,12 +3,9 @@ import { Box, Text } from "ink";
 import { COLOR } from "../theme.js";
 import type { CliText } from "../cli-text.js";
 import { PixelArt } from "./PixelArt.js";
+import { CHARACTER_MIN_COLUMNS } from "../character-art.js";
 
-/**
- * Below this width the boxed banner is used: the character and the gaps take 13 cells, and the line beside it with
- * the name, version and tagline about 57 more.
- */
-export const CHARACTER_MIN_COLUMNS = 72;
+export { CHARACTER_MIN_COLUMNS };
 
 /** Rows the character banner takes: the character's four rows and one blank row above and below. */
 export const CHARACTER_BANNER_ROWS = 6;

@@ -112,7 +112,9 @@
  *   Reaching the limit is a result sentence, not a failure: the run keeps what it gathered.
  * - **In the registration pre-check** (`executeProbe`) only `browser_open`'s address check and verdict run —
  *   no Chrome starts. A refusal is reported to the check (`browser-access` layer), so a job that would open a site
- *   it has no persistent approval for is warned about when it is registered, not found failing later.
+ *   it has no persistent approval for is warned about when it is registered, not found failing later. A refused
+ *   logged-in window is reported with its own rule: no approval opens it, so the warning must not suggest one (T-2161). A site
+ *   that lacks only the persistent approval is reported with its rule too: the registration asks for it (T-2162).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -565,7 +567,12 @@ class BrowserWindowTools {
   private async probeOpen(input: BrowserInput<"browser_open">, hooks?: ToolCallHooks): Promise<unknown> {
     const { verdict } = await this.verdictFor(input.url, input.window ?? "anonymous");
     if (verdict.kind !== "deny") return PROBE_RESULT;
-    hooks?.onDenied?.({ layer: "browser-access" });
+    hooks?.onDenied?.({
+      layer: "browser-access",
+      ...(verdict.reason === "scheduled-logged-in" || verdict.reason === "scheduled-not-persistent"
+        ? { rule: verdict.reason }
+        : {}),
+    });
     return this.denied(verdict, input.url);
   }
 
@@ -693,6 +700,7 @@ class BrowserWindowTools {
     this.options.logger?.info("browser.denied", {
       reason: verdict.reason,
       ...(verdict.addressReason !== undefined ? { addressReason: verdict.addressReason } : {}),
+      sessionKey: this.options.sessionKey,
     });
     switch (verdict.reason) {
       case "inner-address":

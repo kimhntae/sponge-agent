@@ -13,9 +13,6 @@ import { GEMINI_API_VERSION } from "./api-version.js";
 import { asConnectionFailure } from "./connection-failure.js";
 import { asInvalidKeyFailure } from "./invalid-key.js";
 
-/** Output token cap per model call. An answer that reaches it is reported as cut off (`run-loop.ts`). */
-const OUTPUT_TOKEN_LIMIT = 4096;
-
 export type GeminiExecutorOptions = ApiExecutorOptions & {
   /**
    * The provider this executor speaks for — the label on usage, chunks and failures. One wire family serves
@@ -79,7 +76,7 @@ export class GeminiAttemptExecutor {
       model,
       // Stable only: the variable context rides on this turn (`_common/project-context-turn.ts`).
       systemInstruction: input.systemContext?.stable || undefined,
-      generationConfig: { maxOutputTokens: OUTPUT_TOKEN_LIMIT },
+      // No output token limit: the API's default is the model's own maximum (`Model.output_token_limit`).
     });
     // Where the request goes rides on each call, beside the abort signal: the SDK merges these per-request options
     // over the model's (`SingleRequestOptions`), and keeping the model's construction unchanged keeps its options

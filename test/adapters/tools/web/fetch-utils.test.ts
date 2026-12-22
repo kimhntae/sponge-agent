@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { decodeEntities, extractHtml, htmlToPlainText, clipToMaxChars } from "../../../../src/adapters/tools/web/fetch-utils.js";
+import { startCpuTimer } from "../../../helpers/cpu-time.js";
 
 describe("텍스트 자르기", () => {
   it("한계 이하 시 전체 텍스트 반환", () => {
@@ -68,9 +69,9 @@ describe("htmlToPlainText — 닫히지 않은 태그 (T-2063)", () => {
     for (const unit of ["<script>", "<style>", "<", "<a ", "</script", "</p ", "<br ", " ", "\n", "\t", "&nbsp;"]) {
       const text = unit.repeat(Math.ceil(1_100_000 / unit.length));
       for (const variant of [text, `${text}x`]) {
-        const start = performance.now();
+        const used = startCpuTimer();
         htmlToPlainText(variant);
-        expect(performance.now() - start, JSON.stringify(unit)).toBeLessThan(10_000);
+        expect(used(), JSON.stringify(unit)).toBeLessThan(10_000);
       }
     }
   });
@@ -137,9 +138,9 @@ describe("extractHtml", () => {
     const filler = "x".repeat(1_000_001 - "<p></p>".length);
     const html = `<p>${filler}</p>`;
     expect(html.length).toBe(1_000_001);
-    const started = performance.now();
+    const used = startCpuTimer();
     const result = await extractHtml({ html, url: "https://example.com/", extractMode: "markdown", readability: true });
-    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(used()).toBeLessThan(2_000);
     expect(result.extractor).toBe("plain");
     expect(result.skipped).toBe("too-large");
     expect(result.text).not.toContain("<");
@@ -149,9 +150,9 @@ describe("extractHtml", () => {
     const depth = 5_000;
     const html = `<html><body>${"<div>".repeat(depth)}deep inner text${"</div>".repeat(depth)}</body></html>`;
     expect(html.length).toBeLessThan(1_000_000);
-    const started = performance.now();
+    const used = startCpuTimer();
     const result = await extractHtml({ html, url: "https://example.com/", extractMode: "markdown", readability: true });
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(used()).toBeLessThan(5_000);
     expect(result.skipped).toBe("too-deep");
     expect(result.extractor).toBe("dom");
     expect(result.text).toContain("deep inner text");
@@ -183,9 +184,9 @@ describe("태그만 걷는 길 (T-2068)", () => {
     for (const unit of ["<!--", "<!-- -->", "ig<!--x-->", "<b>"]) {
       const text = unit.repeat(Math.ceil(1_100_000 / unit.length));
       for (const variant of [text, `${text}x`]) {
-        const start = performance.now();
+        const used = startCpuTimer();
         htmlToPlainText(variant);
-        expect(performance.now() - start, JSON.stringify(unit)).toBeLessThan(10_000);
+        expect(used(), JSON.stringify(unit)).toBeLessThan(10_000);
       }
     }
   });

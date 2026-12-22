@@ -11,7 +11,7 @@ const two: ToolLoopCall[] = [
 
 type Expect = { none: TurnEnd; some: TurnEnd };
 const finished: Expect = { none: { kind: "final" }, some: { kind: "tools", calls: [two[0]!, two[1]!] } };
-const cut = (why: "output-limit" | "refusal" | "incomplete-stream"): Expect => ({
+const cut = (why: "output-limit" | "context-full" | "refusal" | "incomplete-stream"): Expect => ({
   none: { kind: "cut", why, dropped: 0 },
   some: { kind: "cut", why, dropped: 2 },
 });
@@ -22,6 +22,7 @@ const TABLE = {
   stop_sequence: finished, // AN3
   max_tokens: cut("output-limit"), // AN4
   refusal: cut("refusal"), // AN5
+  model_context_window_exceeded: cut("context-full"), // T-2057 C16
   pause_turn: cut("incomplete-stream"), // AN6
 } satisfies Record<AnthropicStopReason, Expect>;
 

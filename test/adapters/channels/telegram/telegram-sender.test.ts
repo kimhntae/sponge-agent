@@ -1,3 +1,5 @@
+import { inspect } from "node:util";
+import { HttpError } from "grammy";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createTelegramBot } from "../../../../src/adapters/channels/telegram/create-bot.js";
 import { TelegramSender } from "../../../../src/adapters/channels/telegram/telegram-sender.js";
@@ -484,5 +486,70 @@ describe("TelegramSender.sendText — 서식이 다른 조각 (T-2014)", () => {
     refuse({ error_code: 400, description: "can't parse entities" });
     await refused;
     expect(hanging.api.sendMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("TelegramSender — transport_error 의 원인 칸 (T-2138)", () => {
+  const URL_WITH_TOKEN = `https://api.telegram.org/bot${FAKE_TOKEN}/sendMessage`;
+  const TABLE = "| a | b |\n|---|---|\n| 1 | 2 |";
+  const lost = (inner?: object) => new HttpError("Network request for 'sendMessage' failed!", inner as Error);
+  const timedOut = () =>
+    lost(
+      Object.assign(new Error(`request to ${URL_WITH_TOKEN} failed`, { cause: new Error(URL_WITH_TOKEN) }), {
+        name: "FetchError",
+        code: "ETIMEDOUT",
+      }),
+    );
+
+  function failing(err: unknown) {
+    const api = { sendMessage: vi.fn().mockRejectedValue(err), sendRichMessage: vi.fn().mockRejectedValue(err) };
+    const logger = new InMemoryStructuredLogger();
+    const named = (event: string) => logger.snapshot().filter((e) => e.event === event);
+    return { api, logger, named, sender: new TelegramSender(api as never, logger) };
+  }
+
+  it.each([
+    ["조각 전송", "본문", "sendMessage"],
+    ["표 전송", TABLE, "sendRichMessage"],
+  ] as const)("%s이 연결에서 실패하면 안쪽 오류의 이름·코드만 남고 토큰은 없다", async (_name, text, method) => {
+    const { api, logger, named, sender } = failing(timedOut());
+    await expect(sender.sendText({ chatId: 1 }, text)).rejects.toThrow();
+    expect(api[method]).toHaveBeenCalledTimes(1);
+    const { at: _at, ...entry } = named("telegram.send.transport_error")[0]!;
+    expect(entry).toStrictEqual({
+      level: "warn",
+      event: "telegram.send.transport_error",
+      chatId: 1,
+      kind: "transport",
+      causeName: "FetchError",
+      causeCode: "ETIMEDOUT",
+    });
+    const written = inspect(logger.snapshot(), { depth: Infinity });
+    expect(written).not.toContain(FAKE_TOKEN);
+    expect(written).not.toContain("api.telegram.org");
+  });
+
+  it("안쪽 오류가 없으면 원인 칸 없이 남는다", async () => {
+    const { named, sender } = failing(lost());
+    await expect(sender.sendText({ chatId: 1 }, "본문")).rejects.toThrow();
+    const entries = named("telegram.send.transport_error");
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).not.toHaveProperty("causeName");
+    expect(entries[0]).not.toHaveProperty("causeCode");
+  });
+
+  it.each([
+    ["telegram.send.forbidden", { error_code: 403, description: "Forbidden" }],
+    ["telegram.send.thread_gone", { error_code: 400, description: "Bad Request: message thread not found" }],
+    ["telegram.send.retry_budget_exceeded", { error_code: 429, parameters: { retry_after: 60 } }],
+    ["telegram.send.attempts_exhausted", { error_code: 400, description: "Bad Request" }],
+  ])("서버가 답한 실패(%s)에는 원인 칸이 없다", async (event, err) => {
+    const { logger, named, sender } = failing({ ...err, error: { name: "FetchError", code: "ETIMEDOUT" } });
+    await expect(sender.sendText({ chatId: 1 }, "본문")).rejects.toBeDefined();
+    expect(named(event)).toHaveLength(1);
+    for (const entry of logger.snapshot()) {
+      expect(entry).not.toHaveProperty("causeName");
+      expect(entry).not.toHaveProperty("causeCode");
+    }
   });
 });

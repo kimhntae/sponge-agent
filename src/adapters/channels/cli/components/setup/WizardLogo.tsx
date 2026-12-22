@@ -1,5 +1,6 @@
 import React from "react";
-import { Box, Text, useStdout } from "ink";
+import { Box, Text } from "ink";
+import { useTerminalStdout } from "../use-terminal-stdout.js";
 import { COLOR } from "../../theme.js";
 import { PixelArt } from "../PixelArt.js";
 
@@ -32,7 +33,7 @@ const SLOGAN = "grab the best.";
 type Props = { version: string; tagline: string; character?: readonly string[] };
 
 export function WizardLogo({ version, tagline, character }: Props) {
-  const { stdout } = useStdout();
+  const stdout = useTerminalStdout();
   const cols = stdout?.columns ?? 80;
   const beside = character === undefined ? 0 : CHARACTER_WIDTH + CHARACTER_GAP;
   const logoMargin = Math.max(0, Math.floor((cols - beside - LOGO_WIDTH) / 2));

@@ -16,6 +16,8 @@ import type { PermissionChallengeParams } from "../../../../../src/contracts/gat
 
 const TEXT = cliText("ko").repl;
 const CLEAR = "\u001b[2J";
+// Ink 8's full clear (`homeAndEraseDown`, T-1954); recorded as CLEAR so one kind of full clear is counted.
+const INK8_FULL_CLEAR = "\u001b[1;1H\u001b[J";
 const BODY40: PermissionChallengeParams = {
   command: "Roll back?",
   kind: "rollback",
@@ -32,7 +34,7 @@ function mount({ depth = 24, columns = 80, rows = 30, debug = true } = {}) {
   let written = "";
   let last = "";
   stdout.on("data", (chunk: Buffer) => {
-    written += chunk.toString();
+    written += chunk.toString().replaceAll(INK8_FULL_CLEAR, CLEAR);
     last = chunk.toString();
   });
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: noop, ref: noop, unref: noop });

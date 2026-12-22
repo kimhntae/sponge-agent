@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, type RefObject } from "react";
-import { Box, Text, render, useInput, useStdout } from "ink";
+import { Box, Text, render, useInput } from "ink";
+import { useTerminalStdout } from "./components/use-terminal-stdout.js";
 import { canShowCharacter } from "./character-art.js";
 import { WELCOME_FRAMES } from "./character-motion.js";
 import { useCharacterFrames } from "./components/useCharacterFrames.js";
@@ -130,7 +131,7 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
   // coming back also waits for it. Nothing about the candidate is kept outside the step.
   const lastClaimEnd = useRef<Promise<void>>(Promise.resolve());
   const hold = useRef<ClaimGatewayHold>(claimHold ?? createClaimGatewayHold(gateway)).current;
-  const { stdout } = useStdout();
+  const stdout = useTerminalStdout();
   const cols = Math.max(40, stdout?.columns ?? 80);
   // The logo character on the welcome and result screens (T-2096); other terminals keep the screens without it.
   const showCharacter = canShowCharacter(stdout) && cols >= SETUP_CHARACTER_MIN_COLUMNS;

@@ -1,14 +1,16 @@
 /**
  * CLI 브라우저 승인 창 (spec PM-26, T-046 design §5 R-6 ③ · PM-29, T-1471 design §5 R-3).
  */
+import { PassThrough } from "node:stream";
 import React from "react";
-import { renderToString } from "ink";
+import { render as inkRender, renderToString } from "ink";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildBrowserActionLines,
   buildBrowserLines,
   buildConfirmOptions,
   ConfirmDialog,
+  ENTER_GUARD_MS,
 } from "../../../../../src/adapters/channels/cli/components/ConfirmDialog.js";
 import { cliText } from "../../../../../src/adapters/channels/cli/cli-text.js";
 import { parsePermissionChallengeParams } from "../../../../../src/contracts/gateway/payloads.js";
@@ -212,5 +214,83 @@ describe("CLI 행동 승인 창 — 지금 상태 (T-2030)", () => {
     expect(draw(locale, evil)!.startsWith(`${head}: `)).toBe(true);
     const off = draw(locale, evil, "off")!;
     expect(off.slice(0, off.indexOf(":"))).not.toContain(forged);
+  });
+});
+
+/** 가짜 stdin 에 창을 띄워 키를 누른다. */
+function live(element: React.ReactElement) {
+  const stdin = new PassThrough() as PassThrough & { isTTY: boolean; setRawMode: () => void; ref: () => void; unref: () => void };
+  stdin.isTTY = true;
+  stdin.setRawMode = () => {};
+  stdin.ref = () => {};
+  stdin.unref = () => {};
+  const stdout = new PassThrough() as PassThrough & { columns: number; rows: number };
+  stdout.columns = 200;
+  stdout.rows = 40;
+  let last = "";
+  stdout.on("data", (chunk: Buffer) => {
+    last = chunk.toString();
+  });
+  const app = inkRender(element, { stdin: stdin as never, stdout: stdout as never, patchConsole: false, debug: true });
+  return { app, press: (key: string) => stdin.write(key), frame: () => last };
+}
+
+describe("CLI 예약용 사이트 승인 창 (PM-30, T-2162)", () => {
+  const schedule = (domain?: string) =>
+    parsePermissionChallengeParams({
+      command: "x",
+      kind: "browser",
+      toolName: "cron_create",
+      mode: "read",
+      scopes: domain ? ["persistent", "persistent-domain"] : ["persistent"],
+      browser: { site: "fin.land.naver.com", window: "anonymous", ...(domain ? { domain } : {}), purpose: "schedule" },
+    });
+  const NOTE = {
+    ko: "예약은 이미 저장됐고, 영구 승인한 사이트만 엽니다. 허용하면 이 프로젝트의 대화에서도 이 사이트를 익명 창으로 묻지 않고 엽니다. \"아니요\"를 고르면 예약은 그대로 있고 이 사이트에서 막힙니다.",
+    en: "The schedule is already saved, and it opens only sites you always allow. If you allow it, conversations in this project also open this site in the anonymous window without asking. If you pick \"No\", the schedule stays and is blocked at this site.",
+  };
+  const TITLE = {
+    ko: "예약이 이 사이트를 열 수 있게 영구 허용할까요? — fin.land.naver.com",
+    en: "Always allow this site so the schedule can open it? — fin.land.naver.com",
+  };
+
+  it.each(["ko", "en"] as const)("PM-30 PM-26 G1·G3 %s: 제목·익명 창·도메인 줄·설명, 선택지는 영구·도메인 전체·아니요", (locale) => {
+    const text = cliText(locale).confirm;
+    const c = schedule("naver.com");
+    const out = renderToString(React.createElement(ConfirmDialog, { challenge: c, onSelect: vi.fn(), text }), { columns: 200 });
+    expect(out).toContain(TITLE[locale]);
+    expect(buildBrowserLines(c, text)).toEqual([text.browserWindow.anonymous, text.browserDomainLine("naver.com"), NOTE[locale]]);
+    expect(squash(out)).toContain(squash(NOTE[locale]));
+    const options = buildConfirmOptions(c, text);
+    expect(options.map((o) => o.answer)).toEqual(["persistent", "persistent-domain", "deny"]);
+    expect(options.map((o) => o.label)).toEqual([text.scope.persistent, text.scope["persistent-domain"], text.browserScheduleDeny]);
+    for (const absent of [text.scope.once, text.scope.session, text.browserNote]) expect(out).not.toContain(absent);
+  });
+
+  it.each(["ko", "en"] as const)("PM-30 G2 %s: 도메인 후보가 없으면 선택지 둘, 도메인 줄 없음", (locale) => {
+    const text = cliText(locale).confirm;
+    expect(buildConfirmOptions(schedule(), text).map((o) => o.answer)).toEqual(["persistent", "deny"]);
+    expect(buildBrowserLines(schedule(), text)).toEqual([text.browserWindow.anonymous, NOTE[locale]]);
+  });
+
+  it.each([
+    ["첫 선택지에서 Enter", ["\r"], "persistent"],
+    ["한 칸 내려 Enter", ["\u001B[B", "\r"], "persistent-domain"],
+    ["Esc", ["\u001B"], "deny"],
+  ] as const)("PM-30 G4 %s → %s", async (_label, keys, answer) => {
+    const onSelect = vi.fn();
+    const window = live(React.createElement(ConfirmDialog, { challenge: schedule("naver.com"), onSelect, text: KO }));
+    try {
+      await vi.waitFor(() => expect(window.frame()).toContain(TITLE.ko));
+      await new Promise((resolve) => setTimeout(resolve, ENTER_GUARD_MS + 100));
+      for (const key of keys) {
+        window.press(key);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      await vi.waitFor(() => expect(onSelect).toHaveBeenCalled());
+      expect(onSelect.mock.calls.map(([given]) => given as unknown)).toEqual([answer]);
+    } finally {
+      window.app.unmount();
+    }
   });
 });

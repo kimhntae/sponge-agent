@@ -112,12 +112,12 @@ describe("기본 모델 fallback (C-44)", () => {
   it.each([
     ["저장된 defaultModel 없음", {}],
     ["못 찾는 defaultModel", { defaultModel: "no-such-model" }],
-  ])("C-44 4 provider 전부 켬 + %s → 기본 프로필 = anthropic · claude-sonnet-5-5", async (_label, body) => {
+  ])("C-44 4 provider 전부 켬 + %s → 기본 프로필 = anthropic · claude-sonnet-5-6", async (_label, body) => {
     for (const id of ["anthropic", "openai", "google"]) failing.add(id);
     const profiles = await createProfileFetcher({ env: envOf(ALL_ON), configPath: await configWith(body) })();
     const defaults = profiles.filter((p) => p.isDefault);
     expect(defaults).toHaveLength(1);
-    expect(defaults[0]).toMatchObject({ provider: "anthropic", model: "claude-sonnet-5-5" });
+    expect(defaults[0]).toMatchObject({ provider: "anthropic", model: "claude-sonnet-5-6" });
     expect(defaults[0]!.model).not.toBe("cc-sonnet");
   });
 });

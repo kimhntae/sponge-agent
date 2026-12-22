@@ -3,6 +3,7 @@ import { buildHistoryMessages, type HistoryLine } from "../../../src/app/agent/t
 import { withoutRecordTags } from "../../../src/app/agent/tool-record-block.js";
 import { MODEL_COPY } from "../../../src/contracts/model-copy/catalog.js";
 import { normalizeForScan } from "../../../src/core/security/untrusted-content-scanner.js";
+import { startCpuTimer } from "../../helpers/cpu-time.js";
 
 const user = (text: string, runId = "run-1"): HistoryLine => ({ role: "user", text, runId });
 const assistant = (text: string, runId = "run-1"): HistoryLine => ({ role: "assistant", text, runId });
@@ -117,9 +118,9 @@ describe("도구 기록 블록 — 바깥 글이 블록을 닫거나 꾸미지 �
 
   it("TRB-10 표시가 없는 글은 그대로 돌려주고, 긴 글도 바로 끝난다", () => {
     expect(withoutRecordTags("a <b> 'tool_record' [tool use: x]")).toBe("a <b> 'tool_record' [tool use: x]");
-    const started = performance.now();
+    const used = startCpuTimer();
     withoutRecordTags(`${"<".repeat(200_000)}${"< \u200B".repeat(100_000)}`);
-    expect(performance.now() - started).toBeLessThan(3_000);
+    expect(used()).toBeLessThan(3_000);
   });
 });
 

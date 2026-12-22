@@ -20,6 +20,9 @@ describe("blockReasonOf (CB-40)", () => {
     ["layer trust-clamp", { layer: "trust-clamp" }, "scheduled-tool"],
     // T-1472 B1: the browser's own site verdict (no persistent approval, or an inner address).
     ["layer browser-access", { layer: "browser-access" }, "browser-site"],
+    // The logged-in window stays refused whatever the user approves (T-2161).
+    ["PM-30 rule scheduled-not-persistent (T-2162)", { layer: "browser-access", rule: "scheduled-not-persistent" }, "browser-site"],
+    ["rule scheduled-logged-in", { layer: "browser-access", rule: "scheduled-logged-in" }, "browser-logged-in"],
     ["bash-permission, rule 없음", { layer: "bash-permission" }, "policy"],
     ["path-boundary + write-carved-out", { layer: "path-boundary", rule: "write-carved-out" }, "policy"],
     ["path-boundary + read-denied", { layer: "path-boundary", rule: "read-denied" }, "policy"],
@@ -68,6 +71,7 @@ describe("isPersistentLayerWrite (CB-40)", () => {
     { layer: "personal-read" },
     { layer: "path-boundary", rule: "read-personal" },
     { layer: "bash-permission" },
+    { layer: "browser-access", rule: "scheduled-logged-in" },
   ];
   it.each(truthy.map((d) => [JSON.stringify(d), d] as const))("CB-40 참: %s", (_label, denial) => {
     expect(isPersistentLayerWrite(denial)).toBe(true);

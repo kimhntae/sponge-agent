@@ -73,7 +73,7 @@ describe("createCronDryRun — 거부 접두 식별 (DR-21; skill_run 의 DR-18~
       { tool: "bash", result: `${TOOL_POLICY_DENIAL_PREFIX} x]`, denied: { layer: "global" } },
       { tool: "web_fetch", result: `[DENIED by permission mode: y]`, denied: { layer: "bash-permission" } },
     ]);
-    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }, { tool: "web_fetch", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }, { tool: "web_fetch", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
   });
 });
 
@@ -86,7 +86,7 @@ describe("createCronDryRun", () => {
 
     const report = await makePort(executor).inspect({ prompt: "매일 브리핑", sessionKey: SESSION });
 
-    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: true, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: true, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
   });
 
   it("막힌 도구가 없으면 빈 목록", async () => {
@@ -94,7 +94,7 @@ describe("createCronDryRun", () => {
 
     const report = await makePort(executor).inspect({ prompt: "x", sessionKey: SESSION });
 
-    expect(report).toEqual({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: true, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    expect(report).toEqual({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: true, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
   });
 
   it("점검 run은 실제 크론 run과 **같은 신뢰 좌표**로 돈다 — 다르면 다른 세계를 검사하는 것", async () => {
@@ -183,7 +183,7 @@ describe("createCronDryRun — 실제 executeToolCall과 연동", () => {
       sessionKey: SESSION,
     });
 
-    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "bash", reasons: ["scheduled-tool"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "bash", reasons: ["scheduled-tool"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
   });
 
   it("막히지 않으면 빈 목록 — 거짓 경고를 내지 않는다", async () => {
@@ -192,7 +192,7 @@ describe("createCronDryRun — 실제 executeToolCall과 연동", () => {
       sessionKey: SESSION,
     });
 
-    expect(report).toEqual({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    expect(report).toEqual({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
   });
 
   it("권한 모드가 막은 도구도 잡는다 — 크론엔 승인할 사람이 없다", async () => {
@@ -219,7 +219,7 @@ describe("createCronDryRun — 실제 executeToolCall과 연동", () => {
 
     const report = await makePort(executor).inspect({ prompt: "x", sessionKey: SESSION });
 
-    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "bash", reasons: ["outside-path"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "bash", reasons: ["outside-path"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
   });
 
   it("점검 run은 도구를 실행하지 않겠다고 신고한다 (probeTools)", async () => {
@@ -241,12 +241,12 @@ describe("createCronDryRun — 등록되지 않은 도구 보고 (run 20261003_c
 
   it("CS-9 onProbeUnavailable로 알린 도구가 unavailableTools에 담긴다", async () => {
     const report = await makePort(reporting(["skill_run"])).inspect({ prompt: "x", sessionKey: SESSION });
-    expect(report).toEqual({ ok: true, blockedTools: [], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    expect(report).toEqual({ ok: true, blockedTools: [], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
   });
 
   it("CS-10 아무것도 알리지 않으면 unavailableTools는 빈 배열이다 (undefined 아님 — 필수 필드)", async () => {
     const report = await makePort(reporting()).inspect({ prompt: "x", sessionKey: SESSION });
-    expect(report).toEqual({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    expect(report).toEqual({ ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
   });
 
   it("CS-11 같은 도구를 여러 번 알려도 한 번만 담긴다", async () => {
@@ -263,7 +263,7 @@ describe("createCronDryRun — 등록되지 않은 도구 보고 (run 20261003_c
       return { assistantText: "done" } as never;
     };
     const report = await makePort(executor).inspect({ prompt: "x", sessionKey: SESSION });
-    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "bash", reasons: ["policy"] }], unavailableTools: ["skill_run"], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
   });
 
   it("CS-13 점검 자체가 실패하면 ok:false이고 unavailableTools 필드는 없다 (통과로 오해되지 않는다)", async () => {
@@ -313,7 +313,7 @@ describe("createCronDryRun — 예약 실행 차단 목록 (PM-02·PM-25)", () =
 
     const report = await makePort(executor).inspect({ prompt: "news 스킬을 실행할 시간입니다", sessionKey: SESSION });
 
-    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "skill_create", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [] });
+    expect(report).toEqual({ ok: true, blockedTools: [{ tool: "skill_create", reasons: ["policy"] }], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false });
   });
 });
 

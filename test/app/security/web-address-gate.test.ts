@@ -22,6 +22,7 @@ import { InMemoryStructuredLogger } from "../../../src/platform/observability/st
 import { WebGrantFileStore } from "../../../src/platform/projects/web-grant-file.js";
 import { JsonlTranscriptWriter } from "../../../src/platform/transcript/writer.js";
 import { cleanupDir, makeTempDir } from "../../helpers/temp-dir.js";
+import { startCpuTimer } from "../../helpers/cpu-time.js";
 
 const KEY = normalizeStoreSessionKey("project:alpha:cli:main");
 const OTHER = normalizeStoreSessionKey("project:alpha:cli:other");
@@ -396,10 +397,9 @@ describe("기록에서 되살리기", () => {
     const asked = `${JSON.stringify(user(`${A} 읽어줘`))}\n`;
     writeFileSync(t.writer.resolvePath(KEY, "s1"), asked + line.repeat(20_000));
     // CPU time, not the wall clock: the wall clock also counts time spent waiting for other processes or asleep.
-    const started = process.cpuUsage();
+    const used = startCpuTimer();
     expect(await t.open(asks(A))).toEqual({ ok: true });
-    const used = process.cpuUsage(started);
-    expect((used.user + used.system) / 1_000).toBeLessThan(2_000);
+    expect(used()).toBeLessThan(2_000);
     expect((await t.open(asks(B))).ok).toBe(false);
   });
 

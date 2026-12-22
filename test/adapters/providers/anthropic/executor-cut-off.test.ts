@@ -325,3 +325,70 @@ describe("AnthropicAttemptExecutor — 턴 끝 (T-1226)", () => {
     ]);
   });
 });
+
+// T-2057 — 출력 한도는 목록이 준 모델별 최대치를 요청마다 물어 보내고, 대화 공간이 찬 종료는 따로 알린다.
+describe("AnthropicAttemptExecutor — 모델별 출력 한도 (T-2057)", () => {
+  let requests: Captured[];
+  let executed: string[];
+  const registry: ToolRegistry = {
+    listTools: async () => [defineTool("echo", "", Type.Unknown(), TEST_TOOL_SECURITY)],
+    executeTool: async (name) => {
+      executed.push(name);
+      return "ok";
+    },
+  };
+  const answer = (stream: () => AsyncIterable<RawEvent>) =>
+    mockStream.mockImplementation((params: Captured) => {
+      requests.push(structuredClone(params));
+      return stream();
+    });
+  const executor = (maxOutputTokens: (model: string) => number | undefined, logger = new InMemoryStructuredLogger()) =>
+    new AnthropicAttemptExecutor({
+      apiKey: "sk-test", model: "claude-default", toolPolicy: allowAllPolicy(), toolRegistry: registry, logger, maxOutputTokens,
+    });
+
+  beforeEach(() => {
+    mockStream.mockReset();
+    requests = [];
+    executed = [];
+  });
+
+  it("T-2057 C12 아는 모델은 그 최대치, 모르면 8192 — 나머지 요청은 같다", async () => {
+    answer(() => makeTextStream(["x"]));
+    for (const limit of [128_000, 64_000, undefined]) await executor(() => limit).execute(baseInput());
+    expect(requests.map((r) => r.max_tokens)).toEqual([128_000, 64_000, 8192]);
+    const rest = requests.map((r) => ({ ...r, max_tokens: 0 }));
+    expect(rest[1]).toEqual(rest[0]);
+    expect(rest[2]).toEqual(rest[0]);
+  });
+
+  it("T-2057 C13 값은 요청마다 다시 묻고, 모델 이름이 비면 기본 모델로 묻는다", async () => {
+    answer(() => makeTextStream(["x"]));
+    let limit: number | undefined;
+    const asked: string[] = [];
+    const one = executor((model) => {
+      asked.push(model);
+      return limit;
+    });
+    await one.execute(baseInput());
+    limit = 128_000;
+    await one.execute({ ...baseInput(), model: "" });
+    expect(requests.map((r) => r.max_tokens)).toEqual([8192, 128_000]);
+    expect(asked).toEqual(["claude-sonnet-5", "claude-default"]);
+  });
+
+  it.each([
+    ["글 뒤", () => makeTextStream(["part"], "model_context_window_exceeded")],
+    ["완결된 tool_use 뒤", () => rawToolStream([{ id: "t1", name: "echo", json: "{}" }], "model_context_window_exceeded", "part")],
+  ] as const)("T-2057 C17 %s 대화 공간이 차면 context-full — 글 보존, 도구 0회, 경고 1건", async (_name, stream) => {
+    answer(stream);
+    const logger = new InMemoryStructuredLogger();
+    const result = await executor(() => 128_000, logger).execute(baseInput());
+    expect(result).toMatchObject({ assistantText: "part", cutOff: "context-full" });
+    expect(executed).toHaveLength(0);
+    expect(requests).toHaveLength(1);
+    const warned = (event: string) => logger.snapshot().filter((e) => e.level === "warn" && e.event === event);
+    expect(warned("anthropic.executor.context-full")).toHaveLength(1);
+    expect(warned("anthropic.executor.incomplete-stream")).toHaveLength(0);
+  });
+});

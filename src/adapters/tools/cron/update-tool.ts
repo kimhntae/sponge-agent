@@ -13,7 +13,7 @@
  *   see gets the same answer as an id that does not exist; a settings-file job points at `cron.jobs`.
  * - **Checks**: a changed `prompt` goes through `cron_create`'s checks in the same order (its header table):
  *   injection scan, the web addresses in it (spec PM-33), the "change without the pre-check?" window, the past-time recheck, the save, then the
- *   pre-check warning. An unchanged `prompt` skips the scan, the window and the pre-check — the instruction
+ *   pre-check warning with its "always allow this site?" windows. An unchanged `prompt` skips the scan, the window and the pre-check — the instruction
  *   already passed them when it was saved. `when`, `recurring` and `watch` are read and checked exactly as
  *   `cron_create` reads them.
  * - **Names**: a name given in the call wins. Without one, a changed `prompt` renames a job whose name was
@@ -89,10 +89,10 @@ function sameSchedule(a: CronRegistrationSchedule, b: CronRegistrationSchedule):
 }
 
 export function createCronUpdateTool(deps: CronToolDeps): Tool {
-  return implementTool(CRON_UPDATE_TOOL, { execute: (input) => run(deps, input) });
+  return implementTool(CRON_UPDATE_TOOL, { execute: (input, signal) => run(deps, input, signal) });
 }
 
-async function run(deps: CronToolDeps, input: ToolInput<typeof CRON_UPDATE_TOOL>): Promise<unknown> {
+async function run(deps: CronToolDeps, input: ToolInput<typeof CRON_UPDATE_TOOL>, signal: AbortSignal): Promise<unknown> {
   const { id, when, recurring, prompt, name: givenName, watch: givenWatch } = input;
   if (when === undefined && recurring === undefined && prompt === undefined && givenName === undefined && givenWatch === undefined) {
     throw toolFailure(NOTHING_TO_CHANGE);
@@ -229,7 +229,7 @@ async function run(deps: CronToolDeps, input: ToolInput<typeof CRON_UPDATE_TOOL>
   if (message === undefined) return base;
 
   // Check 3 — after saving, as in cron_create, so a slow or failed pre-check cannot lose the change.
-  const warning = skipDryRun ? skippedNotice(deps, "update") : await dryRunNotice(deps, message, sessionKey);
+  const warning = skipDryRun ? skippedNotice(deps, "update") : await dryRunNotice(deps, message, sessionKey, { toolName: "cron_update", signal });
   if (warning) {
     deps.getNotice?.()?.(skipDryRun ? "cron_dry_run_skipped" : "cron_dry_run", warning.forUser, {
       toolResultText: warning.forModel,

@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { ApprovalRequest } from "../../../../src/contracts/security/approval.js";
 import { TelegramApprovals, formatApprovalMessage } from "../../../../src/adapters/channels/telegram/approvals.js";
 import { chatIdToSessionKey } from "../../../../src/adapters/channels/telegram/session-key.js";
-import { telegramText } from "../../../../src/adapters/channels/telegram/telegram-text.js";
+import { CONFIRM_YES_TOKENS, telegramText } from "../../../../src/adapters/channels/telegram/telegram-text.js";
+import { cliText } from "../../../../src/adapters/channels/cli/cli-text.js";
 import { TELEGRAM_MAX_MESSAGE_LENGTH } from "../../../../src/adapters/channels/telegram/split.js";
 
 const buttons: Array<{ label: string; data: string }> = [];
@@ -229,5 +230,94 @@ describe("Telegram 행동 승인 창 — 지금 상태 (T-2030)", () => {
     expect(plain!.startsWith(`${head}: `)).toBe(true);
     const [off] = draw(locale, evil, "off");
     expect(off!.slice(0, off!.indexOf(":"))).not.toContain(forged);
+  });
+});
+
+describe("Telegram 예약용 사이트 승인 창 (PM-30, T-2162)", () => {
+  const schedule = (domain?: string): ApprovalRequest => ({
+    kind: "browser",
+    toolName: "cron_create",
+    mode: "read",
+    scopes: domain ? ["persistent", "persistent-domain"] : ["persistent"],
+    browser: { site: "fin.land.naver.com", window: "anonymous", ...(domain ? { domain } : {}), purpose: "schedule" },
+  });
+  const KEY = chatIdToSessionKey(79, undefined, undefined);
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  async function openWindow(request: ApprovalRequest, locale: "ko" | "en" = "ko") {
+    buttons.length = 0;
+    const api = { sendMessage: vi.fn().mockResolvedValue({ message_id: 5 }), editMessageText: vi.fn().mockResolvedValue(true) };
+    const approvals = new TelegramApprovals(api as never, undefined, telegramText(locale));
+    const answer = approvals.requestForSession(KEY, request, new AbortController().signal)!;
+    await tick();
+    const press = (label: string): boolean => {
+      const [, id, given] = buttons.find((b) => b.label === label)!.data.split(":");
+      return approvals.answerButton(id!, given as never);
+    };
+    return { api, approvals, answer, press };
+  }
+
+  it.each([
+    ["ko", "🌐 예약이 이 사이트를 열 수 있게 영구 허용할까요? — fin.land.naver.com", "버튼을 누르거나 no로 답하세요."],
+    ["en", "🌐 Always allow this site so the schedule can open it? — fin.land.naver.com", "Press a button, or reply no."],
+  ] as const)("PM-30 PM-26 H1·H3 %s: 제목·익명 창·도메인 줄·설명·안내, 버튼은 영구·도메인 전체·아니요", async (locale, title, hint) => {
+    const T = telegramText(locale).approval;
+    expect(formatApprovalMessage(schedule("naver.com"), T).split("\n")).toEqual([
+      title,
+      T.browserWindow.anonymous,
+      T.browserDomainLine("naver.com"),
+      "",
+      T.browserScheduleNote,
+      "",
+      hint,
+    ]);
+    await openWindow(schedule("naver.com"), locale);
+    expect(buttons.map((b) => b.label)).toEqual([T.buttonLabel.persistent, T.buttonLabel["persistent-domain"], T.browserScheduleDeny]);
+  });
+
+  it.each(["ko", "en"] as const)("PM-30 H1 %s: 설명은 저장됨·영구 승인만 엶·대화에도 적용·거부하면 막힘을 CLI 와 같은 글로 말한다", (locale) => {
+    expect(telegramText(locale).approval.browserScheduleNote).toBe(cliText(locale).confirm.browserScheduleNote);
+  });
+
+  it("PM-30 H2 도메인 후보가 없으면 버튼 둘, 도메인 줄 없음", async () => {
+    const T = telegramText("ko").approval;
+    await openWindow(schedule());
+    expect(buttons.map((b) => b.label)).toEqual([T.buttonLabel.persistent, T.browserScheduleDeny]);
+    expect(formatApprovalMessage(schedule(), T)).not.toContain("naver.com 아래");
+  });
+
+  it.each(["persistent", "persistent-domain", "deny"] as const)("PM-30 H4 %s 버튼 → 그 답으로 풀리고 닫힌 줄도 같다", async (given) => {
+    const T = telegramText("ko").approval;
+    const w = await openWindow(schedule("naver.com"));
+    expect(w.press(given === "deny" ? T.browserScheduleDeny : T.buttonLabel[given])).toBe(true);
+    await expect(w.answer).resolves.toBe(given);
+    await tick();
+    expect((w.api.editMessageText.mock.calls[0]![2] as string).split("\n").at(-1)).toBe(T.closed[given]);
+  });
+
+  const noOnce: Array<[string, ApprovalRequest]> = [
+    ["예약용 창", schedule("naver.com")],
+    ["예약용이 아닌 창 (H10)", { ...noDomain, scopes: ["persistent"] }],
+  ];
+  it.each(noOnce)("PM-30 H6·H7·H10 %s: yes 는 답이 아니다 — 창은 그대로 열려 있고 그 뒤 버튼이 듣는다", async (_label, request) => {
+    const w = await openWindow(request);
+    for (const token of CONFIRM_YES_TOKENS) expect(w.approvals.answerText(KEY, token)).toBe(false);
+    await tick();
+    expect(w.approvals.isPending(KEY)).toBe(true);
+    expect(w.api.editMessageText).not.toHaveBeenCalled();
+    expect(w.press(telegramText("ko").approval.buttonLabel.persistent)).toBe(true);
+    await expect(w.answer).resolves.toBe("persistent");
+  });
+
+  it("PM-30 H8 no 는 거부로 닫는다", async () => {
+    const w = await openWindow(schedule());
+    expect(w.approvals.answerText(KEY, "no")).toBe(true);
+    await expect(w.answer).resolves.toBe("deny");
+  });
+
+  it("H9 한 번을 내는 창에서 yes 는 지금처럼 한 번이다 (회귀)", async () => {
+    const w = await openWindow(noDomain);
+    expect(w.approvals.answerText(KEY, "yes")).toBe(true);
+    await expect(w.answer).resolves.toBe("once");
   });
 });

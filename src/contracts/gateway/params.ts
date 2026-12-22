@@ -343,9 +343,10 @@ export function parseChatInjectParams(params: unknown): ParsedParams<ChatInjectP
 // ── models.list ───────────────────────────────────────────────────────────────
 
 /**
- * `models.list` params. `refreshLocal: true` asks the Gateway to list the switched-on local model servers again
- * before answering — the CLI sends it only when the user opens the model picker, not on connect. Unknown keys are
- * ignored, so an extra param does not make the Gateway refuse the request.
+ * `models.list` params. `refreshLocal: true` asks the Gateway to list the models again before answering — the CLI
+ * sends it only when the user opens the model picker, not on connect. The name is older than the meaning: it covers
+ * the remote providers too, and keeps its name so that a CLI already installed gets that. Unknown keys are ignored,
+ * so an extra param does not make the Gateway refuse the request.
  */
 export function parseModelsListParams(params: unknown): ParsedParams<{ refreshLocal: boolean }> {
   if (params === undefined || params === null) return ok({ refreshLocal: false });

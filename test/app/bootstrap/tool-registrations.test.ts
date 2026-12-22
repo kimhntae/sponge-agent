@@ -26,13 +26,18 @@ import { BrowserFleet } from "../../../src/platform/browser/fleet.js";
 import { BrowserWindows } from "../../../src/adapters/tools/browser/browser-windows.js";
 import { fakeFleetDeps } from "../../helpers/fake-browser.js";
 import { claudecode } from "../../helpers/web-tool-deps.js";
-import { passingDryRun } from "../../helpers/passing-dry-run.js";
+import { okDryRunReport, noRobots, passingDryRun } from "../../helpers/passing-dry-run.js";
 import { makeSandboxOptions } from "../../helpers/sandbox-options.js";
 import { requiredExecutorDeps } from "../../helpers/session-executor-deps.js";
 import { createToolRegistry } from "../../../src/app/bootstrap/tools.js";
 import { NARROWEST_TRUST } from "../../../src/contracts/projects/context.js";
 import { allowAllGate } from "../../helpers/allow-all-gate.js";
 import { fakeToolSession, fakeToolShell, toolEnv } from "../../helpers/tool-session.js";
+import { BrowserGrantStore, combineGrantAdmins } from "../../../src/app/security/browser-grant-store.js";
+import { PathGrantStore } from "../../../src/app/security/path-grant-store.js";
+import { WebGrantStore } from "../../../src/app/security/web-grant-store.js";
+import type { ManifestParseResult, ProjectManifest } from "../../../src/contracts/projects/manifest.js";
+import type { ApprovalRequest } from "../../../src/contracts/security/approval.js";
 import { testApprovalsFileFor } from "../../helpers/skill-approvals.js";
 
 const MESSAGE_TOOL_NAMES = ["telegram_react", "telegram_edit_message", "telegram_delete_message"];
@@ -357,5 +362,99 @@ describe("T-1526 세션 핸들 — 도구는 세션 값을 호출 시점에 핸�
     await registry.executeTool("telegram_delete_message", {}, new AbortController().signal);
     expect(sessionFacts).toHaveBeenCalled();
     expect(shellContext).not.toHaveBeenCalled();
+  });
+});
+
+describe("예약 등록의 사이트 영구 승인 — 조립 (PM-30, T-2162)", () => {
+  const KEY = normalizeStoreSessionKey("project:daily:cli");
+  const registrar = {
+    addJob: () => ({ ok: true }) as const,
+    updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+    removeJob: () => ({ ok: true }) as const,
+    listJobs: () => [],
+  };
+
+  function assemble(opts: { browser?: false; writeFails?: true } = {}) {
+    const files = new Map<string, ProjectManifest>(
+      ["daily", "news"].map((name) => [name, { name, createdAt: "2026-01-01", templateVersion: 1, agent: {} }]),
+    );
+    const manifests = {
+      loadManifest: (name: string): ManifestParseResult => ({ ok: true, value: files.get(name)! }),
+      updateManifest: (name: string, mutate: (m: ProjectManifest) => ProjectManifest) => {
+        if (opts.writeFails) return { ok: false as const, reason: "disk full" };
+        files.set(name, mutate(files.get(name)!));
+        return { ok: true as const, manifest: files.get(name)! };
+      },
+    };
+    const grants = new BrowserGrantStore({ manifests });
+    const asked: ApprovalRequest[] = [];
+    const registry = createToolRegistry(
+      toolEnv({
+        cron: {
+          registrar,
+          dryRun: {
+            inspect: async () =>
+              okDryRunReport({
+                blockedTools: [{ tool: "browser_open", reasons: ["browser-site"] }],
+                approvableSites: [{ site: "a.test", urls: ["https://a.test/"] }],
+              }),
+            checkRobots: noRobots,
+          },
+        },
+        ...(opts.browser === false
+          ? {}
+          : {
+              browser: {
+                fleet: new BrowserFleet(fakeFleetDeps().deps),
+                windows: new BrowserWindows(),
+                grants,
+                resolveHost: async () => [],
+                stepsDir: (projectId: string) => `/nonexistent/browser-steps/${projectId}`,
+              },
+            }),
+      }),
+      fakeToolSession({
+        key: KEY,
+        getTrust: () => TRUSTS["live-owner"].trust,
+        requestApproval: async (request) => {
+          asked.push(request);
+          return request.kind === "browser" ? "persistent" : "deny";
+        },
+      }),
+    );
+    const create = async () =>
+      String(await registry.executeTool("cron_create", { when: "0 9 * * *", prompt: "매물" }, new AbortController().signal));
+    const admin = combineGrantAdmins(
+      new PathGrantStore({ notApplied: () => [], manifests }),
+      grants,
+      new WebGrantStore({ file: { read: () => [], update: () => true } }),
+    );
+    return { create, files, admin, siteWindows: () => asked.filter((request) => request.kind === "browser") };
+  }
+
+  it("PM-30 PM-26 J1 허용하면 그 프로젝트의 project.json 에 익명 창 승인이 남고, /grants 에 보이고 철회된다", async () => {
+    const h = assemble();
+    await h.create();
+    expect(h.files.get("daily")?.browserGrants).toEqual([
+      { site: "a.test", domain: false, window: "anonymous", grantedAt: expect.any(String), via: "cli" },
+    ]);
+    expect(h.files.get("news")?.browserGrants).toBeUndefined();
+    const listed = h.admin.list(KEY);
+    expect(listed).toEqual([expect.objectContaining({ kind: "browser", site: "a.test", window: "anonymous", scope: "persistent" })]);
+    expect(h.admin.revoke(KEY, listed[0]!.n)).toMatchObject({ ok: true });
+    expect(h.admin.list(KEY)).toEqual([]);
+  });
+
+  it("PM-30 J2 저장소가 쓰지 못하면 승인했다고 말하지 않는다", async () => {
+    const out = await assemble({ writeFails: true }).create();
+    expect(out.startsWith("✅")).toBe(true);
+    expect(out).toContain("could not be saved");
+    expect(out).not.toContain("the user just approved");
+  });
+
+  it("PM-30 J3 브라우저가 없는 환경에서는 묻지 않고 등록한다", async () => {
+    const h = assemble({ browser: false });
+    expect((await h.create()).startsWith("✅")).toBe(true);
+    expect(h.siteWindows()).toHaveLength(0);
   });
 });

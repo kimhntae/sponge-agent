@@ -36,6 +36,7 @@ import {
   type SendFailure,
   type SendGiveUpReason,
 } from "./send-retry.js";
+import { httpErrorCause } from "./http-error-cause.js";
 import { errorMessage } from "../../../contracts/errors.js";
 
 /**
@@ -199,7 +200,7 @@ export class TelegramSender {
             continue;
           }
 
-          this.logSendGiveUp(dest.chatId, decision.reason, failure, deadline - this.nowMs());
+          this.logSendGiveUp(dest.chatId, decision.reason, failure, err, deadline - this.nowMs());
           throw err;
         }
       }
@@ -239,7 +240,7 @@ export class TelegramSender {
         }
         this.logger?.warn("telegram.rich.failed", { ...where, kind: failure.kind, ...errorCode });
         if (decision.action === "retry_plain" || decision.reason === "attempts_exhausted") return false;
-        this.logSendGiveUp(dest.chatId, decision.reason, failure, deadline - this.nowMs());
+        this.logSendGiveUp(dest.chatId, decision.reason, failure, err, deadline - this.nowMs());
         throw err;
       }
       options.onSent?.(messageId);
@@ -322,12 +323,13 @@ export class TelegramSender {
    * Records why the retry was abandoned.
    *
    * **Does not include the error message or `description`**, because Telegram can echo request content back
-   * and leak conversation text into the logs.
+   * and leak conversation text into the logs. A lost connection adds only what `httpErrorCause` takes from `err`.
    */
   private logSendGiveUp(
     chatId: number,
     reason: SendGiveUpReason,
     failure: SendFailure,
+    err: unknown,
     remainingMs: number,
   ): void {
     const base = {
@@ -336,7 +338,7 @@ export class TelegramSender {
       ...(failure.errorCode !== undefined ? { errorCode: failure.errorCode } : {}),
     };
     if (reason === "transport") {
-      this.logger?.warn("telegram.send.transport_error", base);
+      this.logger?.warn("telegram.send.transport_error", { ...base, ...httpErrorCause(err) });
       return;
     }
     if (reason === "thread_gone") {

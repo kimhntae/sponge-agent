@@ -83,6 +83,7 @@ describe("모델 질문 — mdl:pick:<token>:<n> (T-1205)", () => {
         ],
         defaultModelMismatch: { matched: false, savedProfileId: "anthropic/gone", fallbackProfileId: "anthropic/claude-a" },
       }),
+      pickerProfiles: (listed: Parameters<ProfilesAccessor["pickerProfiles"]>[0]) => [...listed],
     } as unknown as ProfilesAccessor;
     const gate = new DefaultModelGate({
       api: api as never,

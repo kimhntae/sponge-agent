@@ -60,6 +60,8 @@ export const CHARACTER_COLOR = {
   K: "#2A2018",
   /** A lit pixel on the screen. */
   M: "#7CF5B5",
+  /** A dimly lit pixel: the screen of a Gateway that is off. */
+  m: "#3B7A5E",
   /** The screen's color while the run waits for the user. */
   A: "#FFD24A",
   /** The screen's color after an error. */

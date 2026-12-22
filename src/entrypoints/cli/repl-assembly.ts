@@ -39,7 +39,7 @@ export function createWindowKey(): string {
 }
 
 /** The renderer's input callbacks; the caller adds the display-only options (model, version, locale, connection lines). */
-export type CliRendererHandlers = Omit<InkRendererOptions, "model" | "version" | "locale" | "connectNotices" | "onConnectNotices" | "firstChat" | "kittyKeyboard">;
+export type CliRendererHandlers = Omit<InkRendererOptions, "model" | "version" | "locale" | "connectNotices" | "onConnectNotices" | "firstChat">;
 
 export type CliReplDeps = {
   /** Not yet connected: the caller connects it with `callbacks` after this returns. */

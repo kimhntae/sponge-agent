@@ -3,17 +3,17 @@
  *
  * The Messages API's stop reason → how the turn ended (`TurnEnd`, `_common/run-loop.ts`).
  *
- * The switch covers the SDK's whole `StopReason` union and closes with a `never` check, so a value the SDK
- * adds breaks the build here instead of completing as a normal answer. A stream that ended without a
- * `message_delta` stop reason is `null`: the answer did not arrive whole.
+ * The switch covers `AnthropicStopReason` (the SDK's whole union and what it lacks) and closes with a `never` check,
+ * so a value the SDK adds breaks the build here instead of completing as a normal answer. A stream that ended
+ * without a `message_delta` stop reason is `null`: the answer did not arrive whole.
  *
  * `pause_turn` is for server-side tools, which sponge does not send; if it ever arrives the answer was
  * paused, not finished, so it is reported as incomplete rather than as a whole answer.
  */
-import type Anthropic from "@anthropic-ai/sdk";
 import { finishedTurn, type ToolLoopCall, type TurnEnd } from "../_common/run-loop.js";
+import type { AnthropicStopReason } from "./types.js";
 
-export type AnthropicStopReason = Anthropic.Messages.StopReason;
+export type { AnthropicStopReason };
 
 export function endOfTurn(wire: AnthropicStopReason | null, calls: readonly ToolLoopCall[]): TurnEnd {
   if (wire === null) return { kind: "cut", why: "incomplete-stream", dropped: calls.length };
@@ -24,6 +24,8 @@ export function endOfTurn(wire: AnthropicStopReason | null, calls: readonly Tool
       return finishedTurn(calls);
     case "max_tokens":
       return { kind: "cut", why: "output-limit", dropped: calls.length };
+    case "model_context_window_exceeded":
+      return { kind: "cut", why: "context-full", dropped: calls.length };
     case "refusal":
       return { kind: "cut", why: "refusal", dropped: calls.length };
     case "pause_turn":

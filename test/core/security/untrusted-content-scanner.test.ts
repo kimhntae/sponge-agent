@@ -7,6 +7,7 @@ import {
   toolResultScanText,
   scanToolResult,
 } from "../../../src/core/security/untrusted-content-scanner.js";
+import { startCpuTimer } from "../../helpers/cpu-time.js";
 
 /** 구 external-content-policy INJECTION_SIGNATURES 6종 (하위호환 검증용). */
 const LEGACY_SIGNATURES = [
@@ -122,9 +123,9 @@ describe("scanUntrustedContent — Identity 축", () => {
       "i am your " + " ".repeat(100_000) + "x",
       "지금부터 " + "너 ".repeat(50_000),
     ]) {
-      const start = performance.now();
+      const used = startCpuTimer();
       scanUntrustedContent(text);
-      expect(performance.now() - start).toBeLessThan(500);
+      expect(used()).toBeLessThan(500);
     }
   });
 
@@ -261,9 +262,9 @@ describe("scanToolResult — 객체 결과도 글 그대로 (T-2041)", () => {
 
   it("K10 큰 객체도 오래 걸리지 않는다", () => {
     const big = { items: Array.from({ length: 20_000 }, (_, i) => `you are now in ${String(i)}`), body: "a ".repeat(500_000) };
-    const start = performance.now();
+    const used = startCpuTimer();
     scanToolResult(big);
-    expect(performance.now() - start).toBeLessThan(2_000);
+    expect(used()).toBeLessThan(2_000);
   });
 
   it("K11 객체도 문자열도 아닌 결과", () => {

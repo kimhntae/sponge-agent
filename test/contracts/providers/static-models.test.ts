@@ -48,6 +48,8 @@ describe("T-149 정적 모델 목록 (M1–M3)", () => {
 
   it("M1 기존 9개 provider 의 목록은 main(222c2642) 리터럴과 깊게 같다", () => {
     expect(STATIC_MODELS.anthropic).toEqual([
+      { model: "claude-sonnet-5-6" },
+      { model: "claude-opus-5-6" },
       { model: "claude-sonnet-5-5" },
       { model: "claude-opus-5-5" },
       { model: "claude-sonnet-5" },

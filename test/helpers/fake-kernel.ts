@@ -45,6 +45,9 @@ export function passThroughSpawner(): PassThroughSpawner {
         started: Promise.resolve({ ok: true, child, output: { stdout: child.stdout, stderr: child.stderr } }),
         isStale: () => false,
         helperPids: () => [],
+        endAll: async () => {
+          child.kill("SIGKILL");
+        },
       },
     };
   };

@@ -21,6 +21,7 @@ export interface PageNode {
   setAttribute(name: string, value: string): void;
   removeAttribute(name: string): void;
   contains(other: PageNode): boolean;
+  querySelector(selector: string): PageNode | null;
   replaceWith(node: PageNode): void;
   cloneNode(deep?: boolean): PageNode;
   insertAdjacentHTML(where: string, html: string): void;
@@ -194,7 +195,8 @@ export class LaidOutPage {
     if (el.tagName !== "LABEL") return null;
     const id = el.getAttribute("for");
     if (id !== null) return this.document.getElementById(id);
-    return Array.from(this.document.querySelectorAll("input, button, select, textarea")).find((one) => el.contains(one)) ?? null;
+    // label 안만 찾는다. 문서 전체를 훑으면 `labels` 를 거쳐 읽기 한 번이 쌍 수의 세제곱이 된다(T-2133).
+    return el.querySelector("input, button, select, textarea");
   }
 
   private hit(x: number, y: number): PageNode | null {
