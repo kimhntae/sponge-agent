@@ -19,10 +19,10 @@ import { dataLayout } from "../../src/core/config/data-layout.js";
 import { projectIdOfSessionKey } from "../../src/core/routing/session-key.js";
 import { INITIAL_USER_PROFILE } from "../../src/core/projects/user-profile.js";
 import { defaultTone } from "../../src/core/projects/project-seed-text.js";
+import { CLEARED_ENV } from "../helpers/cleared-env.js";
 import {
   boot,
   canConnect,
-  CLEARED_ENV,
   connectClient,
   failureOf,
   findFreePort,
@@ -590,6 +590,16 @@ describe("Gateway 종료 — 띄운 것을 남기지 않는다", () => {
   });
 });
 
+// `tsx` 래퍼를 거치지 않는다 — 래퍼는 자식의 답이 늦으면 SIGKILL 해 종료 코드가 래퍼의 것이 된다(T-2223).
+// 상시 모드 서비스 정의와 같은 `node --import` 형태라 보는 종료 코드가 Gateway 자신의 것이다.
+function spawnEntry(env: NodeJS.ProcessEnv, preload: readonly string[] = []): ReturnType<typeof spawn> {
+  return spawn(process.execPath, ["--import", "tsx", ...preload.flatMap((file) => ["--import", file]), path.join(ROOT, "src/entrypoints/gateway/index.ts")], {
+    cwd: ROOT,
+    env,
+    stdio: "ignore",
+  });
+}
+
 describe("Gateway 진입점 — 실제 프로세스", () => {
   let dir: string | undefined;
   afterEach(() => { if (dir) cleanupDir(dir); });
@@ -599,10 +609,7 @@ describe("Gateway 진입점 — 실제 프로세스", () => {
     const port = await findFreePort();
     const env: NodeJS.ProcessEnv = { ...process.env, SPONGE_DATA_DIR: dir, SPONGE_WORKING_DIR: dir, PORT: String(port) };
     for (const name of CLEARED_ENV) delete env[name];
-    const child = spawn(path.join(ROOT, "node_modules/.bin/tsx"), [path.join(ROOT, "src/entrypoints/gateway/index.ts")], {
-      env,
-      stdio: "ignore",
-    });
+    const child = spawnEntry(env);
     const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
     try {
       await vi.waitFor(async () => expect(await canConnect(port)).toBe(true), { timeout: 30_000, interval: 200 });
@@ -625,10 +632,7 @@ describe("Gateway 진입점 — 실제 프로세스", () => {
     const port = await findFreePort();
     const env: NodeJS.ProcessEnv = { ...process.env, SPONGE_DATA_DIR: dir, SPONGE_WORKING_DIR: dir, PORT: String(port) };
     for (const name of CLEARED_ENV) delete env[name];
-    const child = spawn(path.join(ROOT, "node_modules/.bin/tsx"), [path.join(ROOT, "src/entrypoints/gateway/index.ts")], {
-      env,
-      stdio: "ignore",
-    });
+    const child = spawnEntry(env);
     const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
     try {
       await vi.waitFor(async () => expect(await canConnect(port)).toBe(true), { timeout: 30_000, interval: 200 });
@@ -643,5 +647,80 @@ describe("Gateway 진입점 — 실제 프로세스", () => {
       child.kill("SIGTERM");
     }
     expect(await exited).toBe(0);
+  });
+
+  // 종료 신호를 받는 때 셋(T-2206). 서비스 관리자는 0 이 아닌 종료를 되살리므로, 켜지는 중에 받은 신호도 0 으로 끝나야 한다.
+  // 신호로 죽은 프로세스는 `code` 가 null 이라 둘 다 본다.
+  interface Exit { readonly code: number | null; readonly signal: NodeJS.Signals | null }
+
+  /** 진입점을 띄워 `act` 를 하고 끝난 모양을 돌려준다. 대기 상한은 첫 접속 한도(60초)보다 짧다 — 그 종료를 신호의 결과로 읽지 않는다. */
+  async function exitOfEntry(
+    extraEnv: NodeJS.ProcessEnv,
+    preload: readonly string[],
+    act: (child: ReturnType<typeof spawn>, port: number) => Promise<void> = async () => {},
+  ): Promise<Exit> {
+    const port = await findFreePort();
+    const env: NodeJS.ProcessEnv = { ...process.env, SPONGE_DATA_DIR: dir, SPONGE_WORKING_DIR: dir, PORT: String(port) };
+    for (const name of CLEARED_ENV) delete env[name];
+    const child = spawnEntry({ ...env, ...extraEnv }, preload);
+    let exit: Exit | undefined;
+    const exited = new Promise<void>((resolve) => child.once("exit", (code, signal) => { exit = { code, signal }; resolve(); }));
+    try {
+      await act(child, port);
+      await vi.waitFor(() => expect(exit, "신호 뒤 프로세스 종료").toBeDefined(), { timeout: 30_000, interval: 50 });
+      return exit!;
+    } finally {
+      if (exit === undefined) child.kill("SIGKILL");
+      await exited;
+    }
+  }
+
+  const pidFileExists = (): boolean => fs.existsSync(path.join(dir!, "run", "gateway.pid"));
+  /** `gateway.log` 의 `gateway.shutdown` 줄들. */
+  function shutdownEntries(): Array<Record<string, unknown>> {
+    const file = path.join(dir!, "logs", "gateway.log");
+    if (!fs.existsSync(file)) return [];
+    return fs.readFileSync(file, "utf8").split("\n").filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((entry) => entry["event"] === "gateway.shutdown");
+  }
+
+  const SIGNALS = ["SIGTERM", "SIGINT"] as const;
+  const selfSignal = (at: "before" | "after", name: string): [NodeJS.ProcessEnv, string[]] => [
+    { SELF_SIGNAL_AT: at, SELF_SIGNAL_NAME: name, SELF_SIGNAL_MARK: path.join(dir!, "signal-sent") },
+    [path.join(ROOT, "test/helpers/signal-self-at-listen.mjs")],
+  ];
+  const sentMark = (): string => fs.readFileSync(path.join(dir!, "signal-sent"), "utf8");
+
+  it.each(SIGNALS)("포트를 열기 전에 받은 %s 는 종료 코드 0 으로 바로 끝난다(pid 파일도 종료 로그도 없다)", async (name) => {
+    dir = makeTempDir("sponge-gateway-early-");
+    const exit = await exitOfEntry(...selfSignal("before", name));
+    expect(sentMark()).toBe(name);
+    expect(exit).toEqual({ code: 0, signal: null });
+    expect(pidFileExists()).toBe(false);
+    expect(shutdownEntries()).toEqual([]);
+  });
+
+  it.each(SIGNALS)("포트를 연 직후에 받은 %s 도 종료 코드 0 으로 끝난다", async (name) => {
+    dir = makeTempDir("sponge-gateway-early-");
+    const exit = await exitOfEntry(...selfSignal("after", name));
+    expect(sentMark()).toBe(name);
+    expect(exit).toEqual({ code: 0, signal: null });
+    // 조립이 그 사이 끝났는지는 부하가 정한다. 종료 절차를 돌았다면 끝까지 돈 것이다.
+    if (shutdownEntries().length > 0) expect(pidFileExists()).toBe(false);
+  });
+
+  it.each(SIGNALS)("조립이 끝난 뒤에 받은 %s 는 종료 절차를 거쳐 그 신호를 로그에 남긴다", async (name) => {
+    dir = makeTempDir("sponge-gateway-entry-");
+    const exit = await exitOfEntry({}, [], async (child, port) => {
+      await vi.waitFor(async () => expect(await canConnect(port)).toBe(true), { timeout: 30_000, interval: 200 });
+      // 연결을 쥔 채로 신호를 보낸다 — 먼저 끊으면 idle 종료가 돈다.
+      const client = await connectClient(port);
+      expect((await client.request("system.ping"))["ok"]).toBe(true);
+      child.kill(name);
+    });
+    expect(exit).toEqual({ code: 0, signal: null });
+    expect(pidFileExists()).toBe(false);
+    expect(shutdownEntries()).toEqual([expect.objectContaining({ reason: "signal", signal: name })]);
   });
 });

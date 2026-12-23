@@ -10,7 +10,7 @@
  *
  * The loop also owns what a turn's end means: a hook only translates its wire's stop reason into one
  * closed `TurnEnd` (each provider's `stop-reason.ts`, an exhaustive switch over its SDK's union), and the
- * loop decides the rest, so the three providers cannot drift apart on it:
+ * loop decides the rest, so the four executors that use it cannot drift apart on it:
  *   - every turn's end is logged at debug (`provider.turn_end` — provider, wire value, kind), so a run that
  *     stopped without an answer can be told apart afterwards;
  *   - a cut turn ends the loop without running its calls, with a warning and `cutOff` on the result;
@@ -22,7 +22,7 @@
  * after a step that sent pictures fails with HTTP 400, the loop withdraws that step's results, submits them again with
  * each result's pictures replaced by its text version, and calls the model once more. If that passes, the pictures were
  * the cause — the model is remembered and from then on gets text from the start; if it fails with 400 again, the
- * first error is thrown as it was. Each executor only puts what it is given in its wire's shape, so the three cannot
+ * first error is thrown as it was. Each executor only puts what it is given in its wire's shape, so the four cannot
  * drift apart on this either.
  *
  * The loop also owns what happens at the turn limit (T-1978). Pictures are only in this run and the last turn's tool

@@ -41,6 +41,7 @@ function fakeRegistrar(initial: CronRegistrationEntry[]) {
       return { ok: true } as const;
     },
     updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+    holdOneShot: () => () => {},
     removeJob: vi.fn((id: string) => {
       const i = live.findIndex((j) => j.id === id);
       if (i < 0) return { ok: false, reason: "not-found" } as const;

@@ -202,6 +202,11 @@ export type PipelineSubmitParams = Omit<RuntimeRunParams, "sessionKey"> & {
    * decides — not the shape of the session key.
    */
   pastToolLines?: "trace";
+  /**
+   * The most earlier runs of the conversation the model is sent, this run not counted (cron, T-2153). A smaller
+   * `historyLimit` still wins. Absent sends the conversation's own window. In-process only, like `pastToolLines`.
+   */
+  pastRunLimit?: number;
   /** Where the run's model reads today's date (cron, T-2027). In-process only, like `pastToolLines`. */
   runDate?: RunDate;
 };

@@ -56,6 +56,7 @@ describe("세션 모드 예약 안내 — 실제 스케줄러와 도구로 조�
         addJob: (job) => scheduler.addJob({ ...job, enabled: true }),
         listJobs: (sessionKey) => scheduler.listJobs(sessionKey),
         updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+        holdOneShot: () => () => {},
         removeJob: (id) => scheduler.removeJob(id),
       },
       getSessionKey: () => "project:daily:cli:main",

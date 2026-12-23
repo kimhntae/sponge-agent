@@ -341,8 +341,9 @@ describe("BashPermissionGate — 커널에 맡기는 hard 규칙 (T-1109)", () =
         ...(granted ? { sessionGrants: [{ path: work, mode: "write" }] } : {}),
       });
       const approval = vi.fn<RequestPathApproval>(async () => ({ granted: true, scope: "once" }));
+      const logger = new InMemoryStructuredLogger();
       const check = (command: string, leaveToKernel?: SandboxBackend) =>
-        new BashPermissionGate({ homeDir: f.homeDir }).checkTool(
+        new BashPermissionGate({ homeDir: f.homeDir, logger }).checkTool(
           tool,
           leaveToKernel === undefined ? { command } : { command, leaveToKernel },
           {
@@ -350,7 +351,8 @@ describe("BashPermissionGate — 커널에 맡기는 hard 규칙 (T-1109)", () =
             sandbox: boundary.spec, pathGrants: boundary.grants, requestPathApproval: approval,
           },
         );
-      return { work, app, approval, check };
+      const leftRules = () => logger.snapshot().filter((e) => e.event === "bash.permission.kernel_left").map((e) => e["rules"]);
+      return { work, app, approval, check, leftRules };
     }
 
     it("PM-21 PM-22 C24 지우기·옮기기(링크로 적은 것 포함)는 묻지 않고 — 커널 없으면 거부, 있으면 맡긴다", async () => {
@@ -368,6 +370,12 @@ describe("BashPermissionGate — 커널에 맡기는 hard 규칙 (T-1109)", () =
         }
       }
       expect(approval).not.toHaveBeenCalled();
+    });
+
+    it("PM-14 PM-21 커널에 맡긴 지우기·옮기기는 그 규칙 이름으로 로그에 남는다", async () => {
+      const { work, app, check, leftRules } = holder();
+      for (const command of [`rm -rf ${app}`, `mv ${app} ${work}/x`]) await check(command, "macos-seatbelt");
+      expect(leftRules()).toEqual([["write-covers-carved-out"], ["write-covers-carved-out"]]);
     });
 
     it("PM-05 PM-07 C25·C26 안으로 옮겨 넣기·복사와 안의 다른 것 옮기기는 새 규칙에 걸리지 않는다", async () => {

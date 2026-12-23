@@ -73,6 +73,8 @@ Scheduling goes through these steps, in order.
    - On Telegram, allow with the buttons. The approval is permanent, so a `yes` reply is not taken; `no` is the same as `No`.
    - The logged-in window is not asked about, because a scheduled run never opens it even for a site approved "Always".
 
+A one-time schedule runs only after steps 4 and 5 are over. If you ask for "in one minute" and that time passes while the pre-check runs or a window is open, it runs once right after the pre-check ends and you answer the window (or it closes unanswered), so that run can open the site you just allowed. The same goes for a change to a schedule. If the pre-check never finishes, the schedule runs after 15 minutes anyway. Repeating schedules do not wait and run on time.
+
 What the pre-check tells you:
 
 | Warning | Meaning |

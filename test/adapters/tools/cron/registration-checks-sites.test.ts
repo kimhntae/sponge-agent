@@ -68,6 +68,7 @@ function setup(over: Over = {}) {
       jobs.set(id, next);
       return { ok: true, entry: next };
     },
+    holdOneShot: () => () => {},
     removeJob,
     listJobs: () => [...jobs.values()],
   };

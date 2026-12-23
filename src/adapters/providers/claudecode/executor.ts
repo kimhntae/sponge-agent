@@ -247,7 +247,7 @@ export type ClaudeCodeExecutorOptions = {
   mcp: ClaudeCodeMcpOptions;
   /**
    * Token usage aggregation, read by `/usage` (`usage.get`).
-   * It is wired the same as the other three executors (it used to be missing for claudecode only,
+   * It is wired the same as the other four executors (it used to be missing for claudecode only,
    * so both screens were always empty, 2026-09-29 F-2).
    */
   usageAggregator?: UsageAggregator;
@@ -347,8 +347,9 @@ export type ClaudeCodeMcpOptions = {
  * `failIfUnavailable` is **always true** (2026-09-26 kernelless-exec-retire). If a kernel is handed over
  * but claude cannot engage it, startup fails instead of running unisolated.
  *
- * As a result, **a claudecode path with no kernel value has no sponge-side boundary** (Windows, or Linux without
- * bubblewrap or `socat`). CLAUDE.md already notes this as the known "claudecode provider bypass" limitation.
+ * As a result, a claudecode path with no kernel value (Windows, or Linux without bubblewrap or `socat`) has no
+ * kernel second line inside the CLI. It is not unguarded: native tools are off (`--tools ""`), so tool calls still
+ * go through sponge's own MCP tools and their policy gates.
  *
  * Both kernels are passed on — Linux only when `socat` was found (`claudeSandboxSkipReason`). A Linux kernel value
  * first meant only that sponge's own shell could be wrapped in bubblewrap (T-026 design D8); how Claude Code's own
@@ -1071,7 +1072,7 @@ export class ClaudeCodeAttemptExecutor {
                 // The display/aggregation name drops the sponge MCP prefix. Isolation (checkToolIsolation)
                 // checks the `init` event's advertisedTools separately, so stripping here has no effect.
                 const name = stripMcpPrefix(typeof block["name"] === "string" ? block["name"] : "tool");
-                // Same validation as the other three executors: if safety differed per provider,
+                // Same validation as the other four executors: if safety differed per provider,
                 // the same event (odd tool arguments) would be caught by one and slip through another.
                 const parsedInput = parseToolCallInput(block["input"] ?? {});
                 if (!parsedInput.ok) {

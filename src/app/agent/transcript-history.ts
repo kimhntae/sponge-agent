@@ -1,6 +1,7 @@
 import { MODEL_COPY } from "../../contracts/model-copy/catalog.js";
 import { isCompactionSeedRunId, leadingCompactionSeedLength } from "../../core/compaction/compaction-seed.js";
 import type { ContextEntry } from "../../core/compaction/types.js";
+import { cutToolResult } from "../../core/sessions/cut-tool-result.js";
 import { INJECTED_USER_RUN_ID_PREFIX, recordedLineKind } from "../../core/sessions/recorded-line.js";
 import { toolEntryText, toolOutputRef } from "../../core/sessions/tool-output-ref.js";
 import { fillTemplate } from "../../core/text/template.js";
@@ -38,14 +39,15 @@ function safeSlice(str: string, limit: number): string {
 }
 
 /**
- * The text as it fits in the history: whole when short, otherwise its start followed by the full length and the
- * reference the `tool_output` tool reads the whole text with (T-1152). A line recorded without a call number has no
- * reference, so its cut shows only the full length (T-1225).
+ * A tool line's input as it fits in the history: whole when short, otherwise its start followed by the full length and
+ * the reference the `tool_output` tool reads the whole text with (T-1152). Only the start: it says what was called, and
+ * nothing is appended to an input the way an exit code is to a result — results are cut by `cutToolResult` (T-1970).
+ * A line recorded without a call number has no reference, so its cut shows only the full length (T-1225).
  * The tail with a reference names `tool_output` as a placeholder filled with the attempt's naming, the same one the
  * line's tool name uses: without the name beside the cut, claudecode models re-ran the command instead of reading
  * the reference, and a written-out name would be one the MCP bridge does not have (T-1349).
  */
-function fitToHistory(text: string, limit: number, ref: string | undefined, naming: ToolNaming): string {
+function fitInputToHistory(text: string, limit: number, ref: string | undefined, naming: ToolNaming): string {
   if (text.length <= limit) return text;
   const copy = MODEL_COPY.messages.toolHistory;
   const tail = ref === undefined
@@ -82,14 +84,16 @@ function traceOfResult(text: string, ref: string | undefined, naming: ToolNaming
 }
 
 /**
- * Render a single tool-entry as one line of the tool record (`toolRecordLine`). A line cut off before its tool reported a result (its
- * `cutOff`, T-1275) shows that in place of the result, so the model does not take it for a tool that printed nothing;
- * a trace of such a line keeps it, since there is no result to leave out.
+ * Render a single tool-entry as one line of the tool record (`toolRecordLine`). A long result keeps its start and its
+ * end, the shape it had in the turn that ran the tool, so a command's exit code and stderr are still there in the next
+ * turn (T-1970). A line cut off before its tool reported a result (its `cutOff`, T-1275) shows that in place of the
+ * result, so the model does not take it for a tool that printed nothing; a trace of such a line keeps it, since there
+ * is no result to leave out.
  */
 function renderToolEntry(entry: ToolEntry & { readonly asTrace?: true }, view: HistoryView): string {
   const ref = view.toolOutputReadable === false ? undefined : toolOutputRef(entry);
   const naming = view.toolName ?? bareToolName;
-  const inputStr = fitToHistory(toolEntryText(entry, "input"), INPUT_TRUNCATE_CHARS, ref, naming);
+  const inputStr = fitInputToHistory(toolEntryText(entry, "input"), INPUT_TRUNCATE_CHARS, ref, naming);
   const name = naming(entry.toolName);
   if (entry.cutOff !== undefined) {
     return toolRecordLine(name, inputStr, fillTemplate(MODEL_COPY.messages.toolHistory.cutOff, { why: entry.cutOff }));
@@ -98,7 +102,7 @@ function renderToolEntry(entry: ToolEntry & { readonly asTrace?: true }, view: H
   const resultStr =
     entry.asTrace === true && result.length > TRACE_MIN_RESULT_CHARS
       ? traceOfResult(result, ref, naming)
-      : fitToHistory(result, RESULT_TRUNCATE_CHARS, ref, naming);
+      : cutToolResult(result, RESULT_TRUNCATE_CHARS, ref === undefined ? undefined : { ref, naming });
   return toolRecordLine(name, inputStr, `result: ${resultStr}`);
 }
 
@@ -366,6 +370,26 @@ function droppedInSteps(count: number, limit: number, step: number): number {
   return count <= limit ? 0 : Math.ceil((count - limit) / step) * step;
 }
 
+/** The turn window one run reads: `limit` counts this run's own turn, `step` is how many turns a cut drops at once. */
+export type HistoryWindow = { readonly limit: number | undefined; readonly step: number | undefined };
+
+/**
+ * The window of a run that may ask for fewer earlier runs than the conversation keeps (`pastRunLimit`, cron, T-2153).
+ * Without it, the conversation's own window.
+ *
+ * The limit is one more than `pastRunLimit` because the window counts this run's turn; a smaller conversation limit
+ * wins, and one that is unset or not positive (no limit) does not. The cut moves one turn at a time: with the
+ * conversation's step, a window this small would shrink to a single earlier run right after each cut. The price is that
+ * once the window is full every run starts a new claudecode CLI session and writes its history to the prompt cache
+ * again, which a daily schedule does anyway because the cache has expired by then.
+ */
+export function historyWindowFor(conversation: HistoryWindow, pastRunLimit: number | undefined): HistoryWindow {
+  if (pastRunLimit === undefined) return conversation;
+  const own = pastRunLimit + 1;
+  const { limit } = conversation;
+  return { limit: limit !== undefined && limit > 0 ? Math.min(limit, own) : own, step: 1 };
+}
+
 /**
  * Keep only the most recent `limit` user turns of a transcript.
  *
@@ -417,7 +441,7 @@ export function keepRecentTurns<L extends HistoryLine>(
 export function olderToolLinesAsTraces(
   entries: readonly TranscriptEntry[],
   wholeTurns: number | undefined,
-  window: { readonly limit: number | undefined; readonly step: number | undefined },
+  window: HistoryWindow,
 ): readonly HistoryLine[] {
   if (!wholeTurns || wholeTurns <= 0) return entries;
   const limit = window.limit !== undefined && window.limit > 0 ? window.limit : undefined;

@@ -127,39 +127,56 @@ describe("예약 실행 대화 줄 — 개인 기억이 없다고 알린다 (PM-
   });
 });
 
-describe("예약 실행 대화 줄 — 결과의 기본 뼈대 (T-1852)", () => {
-  const SHAPE = "first, the conclusion in one line; then sections, each opened by a bold heading that starts with an emoji and followed by short `-` bullets; last, a single line holding both the sources and the lookup time";
+/** 실측한 문장 그대로다 (T-2191). `shared.json` 에서 가져오면 문장이 달라져도 통과하므로 여기에 적는다. */
+const REPLY_SHAPE =
+  "Write for someone glancing at a chat on their phone: the answer first, in about 10 lines. Keep what matters to them, not everything you found, and use bullets, small tables and emoji to make it quick to read.";
+/** 첫 글자를 뺀 문장 — 예약 줄은 소문자로 이어지므로 대소문자 차이만으로 "없다"가 통과하지 않게 이것으로 센다. */
+const REPLY_SHAPE_CORE = REPLY_SHAPE.slice(1);
+
+describe("예약 실행 대화 줄 — 결과의 기본 모양 (T-1852 · T-2191)", () => {
   const DEFAULT_ONLY = "Unless the instruction or PROJECT.md asks for another shape";
-  const NO_TABLES = "No tables unless the instruction asks for one; caveats (such as notes on the looked-up values) go after the conclusion, not before it.";
+  const SOURCES_LINE = "End with a single line holding both the sources and the lookup time.";
+  const CLAUSE = `${DEFAULT_ONLY}: w${REPLY_SHAPE_CORE} ${SOURCES_LINE}`;
   const lineFor = (trust: SessionTrust): string =>
     renderConversationLine(real(), { channelLabel: "Telegram", drawsTables: true, ownerCommands: [{ label: "CLI", commands: [{ name: "help", description: "Show help" }] }], trust });
   const scheduled = (): string => lineFor({ reach: "owner-only", trust: "deferred-owner" });
 
-  it("U1 실제 파일의 예약 실행 줄은 뼈대를 더해도 한 줄이고 자리표시가 없다", () => {
+  it("U1 실제 파일의 예약 실행 줄은 모양 구절을 담고도 한 줄이고 자리표시가 없다", () => {
     expect(real().conversation.scheduled).not.toContain("\n");
     expect(real().conversation.scheduled).not.toContain("{{");
-    expect(scheduled()).toContain(SHAPE);
+    expect(scheduled()).toContain(CLAUSE);
   });
 
-  it("U2 뼈대는 기본값이다 — 요청문·PROJECT.md 가 정한 모양이 먼저고, 표 금지·단서는 결론 뒤", () => {
+  it("U2 모양은 기본값이다 — 요청문·PROJECT.md 가 정한 모양이 먼저고, 출처·조회 시각 한 줄로 끝낸다", () => {
     const line = scheduled();
-    expect(line).toContain(DEFAULT_ONLY);
-    expect(line).toContain(NO_TABLES);
-    // The default-only clause comes before the shape it qualifies.
-    expect(line.indexOf(DEFAULT_ONLY)).toBeLessThan(line.indexOf(SHAPE));
-    expect(line.split(SHAPE)).toHaveLength(2);
+    expect(line.split(CLAUSE)).toHaveLength(2);
+    // The default-only clause comes before the shape it qualifies, the sources line after it.
+    expect(line.indexOf(DEFAULT_ONLY)).toBeLessThan(line.indexOf(REPLY_SHAPE_CORE));
+    expect(line.indexOf(SOURCES_LINE)).toBeGreaterThan(line.indexOf(REPLY_SHAPE_CORE));
   });
 
-  it("U3 뼈대는 예약 실행 줄에만 있다 — 소유자 1:1·제3자 줄과 소유자 세션 본문에는 없다", () => {
-    expect(lineFor({ reach: "owner-only", trust: "live-owner" })).not.toContain(SHAPE);
-    expect(lineFor({ reach: "third-party", trust: "third-party" })).not.toContain(SHAPE);
-    expect(ownerText()).not.toContain(SHAPE);
-    expect(ownerText()).not.toContain(DEFAULT_ONLY);
+  it("U3 우선순위 절과 출처 줄은 예약 실행 줄에만 있다 — 소유자 1:1·제3자 줄과 소유자 세션 본문에는 없다", () => {
+    for (const text of [
+      lineFor({ reach: "owner-only", trust: "live-owner" }),
+      lineFor({ reach: "third-party", trust: "third-party" }),
+      ownerText(),
+    ]) {
+      expect(text).not.toContain(DEFAULT_ONLY);
+      expect(text).not.toContain(SOURCES_LINE);
+    }
+  });
+
+  it("T-2191 A2 어느 대화 줄에도 옛 모양 문구(고정 순서·표 금지·단서 위치)가 남지 않는다", () => {
+    const { owner, scheduled: scheduledLine, thirdParty } = real().conversation;
+    for (const text of [owner, scheduledLine, thirdParty]) {
+      for (const old of ["Open with the answer", "use this shape", "the conclusion in one line", "No tables unless", "caveat", "not before it"]) {
+        expect(text, old).not.toContain(old);
+      }
+    }
   });
 });
 
-describe("대화 답의 모양 — 소유자·제3자 줄에만, 표 문장은 표를 못 그리는 채널에만 (T-2011)", () => {
-  const SHAPE = "Open with the answer, and say a caveat that covers several items once, after them.";
+describe("대화 답의 모양 — 세 대화 줄이 같은 문장을 한 번씩, 표 문장은 표를 못 그리는 채널에만 (T-2011)", () => {
   const OWNER: SessionTrust = { reach: "owner-only", trust: "live-owner" };
   const THIRD: SessionTrust = { reach: "third-party", trust: "third-party" };
   const SCHEDULED: SessionTrust = { reach: "owner-only", trust: "deferred-owner" };
@@ -170,7 +187,7 @@ describe("대화 답의 모양 — 소유자·제3자 줄에만, 표 문장은 �
   it.each([["소유자", OWNER], ["제3자", THIRD]])("T-2011 S3·S4 %s 줄 — 모양 문장은 늘 한 번, 표 문장은 못 그리는 채널에서만 한 번", (_label, trust) => {
     for (const drawsTables of [true, false]) {
       const text = line(trust, drawsTables);
-      expect(count(text, SHAPE)).toBe(1);
+      expect(count(text, REPLY_SHAPE)).toBe(1);
       expect(text).not.toContain("\n");
       expect(text).not.toContain("{{");
       expect(count(text, "Write lists, never tables: Telegram cannot show a table.")).toBe(drawsTables ? 0 : 1);
@@ -181,9 +198,9 @@ describe("대화 답의 모양 — 소유자·제3자 줄에만, 표 문장은 �
     expect(other).not.toContain("Telegram");
   });
 
-  it("T-2011 S5 예약 실행 줄은 그대로다", () => {
+  it("T-2011 S5 예약 실행 줄 — 채널과 상관없이 같고, 같은 모양 문장이 한 번 있고 표 문장은 없다", () => {
     expect(line(SCHEDULED, false)).toBe(line(SCHEDULED, true));
-    expect(line(SCHEDULED, false)).not.toContain(SHAPE);
+    expect(count(line(SCHEDULED, false), REPLY_SHAPE_CORE)).toBe(1);
     expect(line(SCHEDULED, false)).not.toContain("cannot show a table");
   });
 
@@ -194,7 +211,7 @@ describe("대화 답의 모양 — 소유자·제3자 줄에만, 표 문장은 �
       renderBasePrompt(real(), { project: DAILY, reach: "third-party" }),
       renderBasePrompt(real(), { reach: "owner-only" }),
     ]) {
-      expect(text).not.toContain(SHAPE);
+      expect(text).not.toContain(REPLY_SHAPE_CORE);
       expect(text).not.toContain("cannot show a table");
     }
   });

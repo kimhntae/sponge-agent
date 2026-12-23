@@ -229,7 +229,7 @@ async function run(deps: CronToolDeps, input: ToolInput<typeof CRON_UPDATE_TOOL>
   if (message === undefined) return base;
 
   // Check 3 — after saving, as in cron_create, so a slow or failed pre-check cannot lose the change.
-  const warning = skipDryRun ? skippedNotice(deps, "update") : await dryRunNotice(deps, message, sessionKey, { toolName: "cron_update", signal });
+  const warning = skipDryRun ? skippedNotice(deps, "update") : await dryRunNotice(deps, message, sessionKey, { toolName: "cron_update", jobId: id, signal });
   if (warning) {
     deps.getNotice?.()?.(skipDryRun ? "cron_dry_run_skipped" : "cron_dry_run", warning.forUser, {
       toolResultText: warning.forModel,

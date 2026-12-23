@@ -283,16 +283,35 @@ describe("LlmUserProfileVerifier — 단발 호출 도우미 (T-092)", () => {
     controller.abort();
     await expect(verifier.verify("name", "태", SESSION_KEY, controller.signal)).rejects.toThrow("the user profile verifier call failed");
     expect(executor).not.toHaveBeenCalled();
-    expect(logger.warn.mock.calls).toEqual([["user_profile.verifier.failed", { slot: "name", aborted: true }]]);
+    expect(logger.warn.mock.calls).toEqual([["user_profile.verifier.failed", { provider: "anthropic", model: "claude-haiku-5-5", slot: "name", aborted: true }]]);
   });
 
   it("UP-162 실행기 오류는 aborted:false 와 오류 이름으로 남고 메시지는 남지 않는다", async () => {
     const { verifier, logger } = make(() => new TypeError("provider quoted 반말"));
     await expect(verifier.verify("language_tone", "반말", SESSION_KEY, signal())).rejects.toThrow();
     expect(logger.warn.mock.calls).toEqual([
-      ["user_profile.verifier.failed", { slot: "language_tone", aborted: false, error: "TypeError", errorKind: "unknown" }],
+      ["user_profile.verifier.failed", { provider: "anthropic", model: "claude-haiku-5-5", slot: "language_tone", aborted: false, error: "TypeError", errorKind: "unknown" }],
     ]);
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain("provider quoted");
+  });
+
+  it("T-2172 실패 로그의 provider·model 은 주입한 값 그대로이고 실행기가 받은 값과 같다", async () => {
+    const inputs: AttemptInput[] = [];
+    const logger = makeLogger();
+    const executor = async (input: AttemptInput): Promise<AttemptOutput> => {
+      inputs.push(input);
+      throw new Error("provider 500");
+    };
+    const verifier = new LlmUserProfileVerifier({
+      executor,
+      provider: "google",
+      model: "maintenance-model",
+      template: realTemplate(),
+      logger,
+    });
+    await expect(verifier.verify("name", "태", SESSION_KEY, signal())).rejects.toThrow();
+    expect(logger.warn.mock.calls[0]![1]).toMatchObject({ provider: "google", model: "maintenance-model" });
+    expect(inputs[0]).toMatchObject({ provider: "google", model: "maintenance-model" });
   });
 
   it("자체 시계를 걸지 않는다 — 호출 중 타이머가 없다", async () => {
@@ -336,7 +355,7 @@ describe("LlmUserProfileVerifier — 잘린 답 (T-1252)", () => {
     await expect(verifier.verify("name", "ZZ-CUT-VALUE", SESSION_KEY, signal())).rejects.toThrow("the user profile verifier call failed");
     expect(executor).toHaveBeenCalledOnce();
     expect(logger.warn.mock.calls).toEqual([
-      ["user_profile.verifier.failed", { slot: "name", aborted: false, reason: "cut", why: "output-limit" }],
+      ["user_profile.verifier.failed", { provider: "anthropic", model: "claude-haiku-5-5", slot: "name", aborted: false, reason: "cut", why: "output-limit" }],
     ]);
     expect(logger.info.mock.calls.filter((call) => call[0] === "user_profile.verifier.verdict")).toHaveLength(0);
     expect(JSON.stringify([logger.info.mock.calls, logger.warn.mock.calls])).not.toContain("ZZ-CUT-VALUE");

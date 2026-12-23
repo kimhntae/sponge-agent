@@ -268,12 +268,14 @@ export function assembleCliRepl(deps: CliReplDeps): CliRepl {
       showSystem(cliText(locale).repl.sessionResumedElsewhere);
       showNewerLines(newerLines);
     },
-    // A new window starts from the session's recent turns, drawn like a `/resume` (T-234). A `/project`
-    // switch reports an empty history too: the old project's screen is cleared (T-884). The status values
+    // A new window starts from the session's recent turns (T-234), printed below what the terminal already shows
+    // (T-2190). A `/project` switch reports an empty history too: the old project's screen is cleared (T-884). The
+    // client knows which of the two this is. The status values
     // of the new conversation follow from the same answer through `applySessionInit`.
     onRecentConversation: (messages, newerLines) => {
-      if (messages.length === 0) renderer.clearSession?.("switch");
-      else renderer.restoreSession?.(restoreEntries(messages, cliText(locale).restoredToolCutOff), "switch");
+      const why = client.conversationChange() ?? "switch";
+      if (messages.length === 0) renderer.clearSession?.(why);
+      else renderer.restoreSession?.(restoreEntries(messages, cliText(locale).restoredToolCutOff), why);
       showNewerLines(newerLines);
     },
     onModelsReceived: (models, openPicker) => {

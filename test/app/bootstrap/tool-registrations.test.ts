@@ -82,7 +82,7 @@ function makeAll(skillsDir: string) {
     enabledProviders: claudecode(true),
     messageOpsByChannel: { telegram: ops },
     cron: {
-      registrar: { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob: () => ({ ok: true }) as const },
+      registrar: { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, holdOneShot: () => () => {}, removeJob: () => ({ ok: true }) as const },
       dryRun: passingDryRun(),
     },
     projectDistill: { distill: async () => ({ status: "nothing" as const }) },
@@ -294,6 +294,7 @@ describe("T-1526 세션 핸들 — 도구는 세션 값을 호출 시점에 핸�
   const registrar = {
     addJob: () => ({ ok: true }) as const,
     updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+    holdOneShot: () => () => {},
     removeJob: () => ({ ok: true }) as const,
     listJobs: (key?: string) => (key === undefined ? jobs : jobs.filter((job) => job.sessionKey === key)),
   };
@@ -370,6 +371,7 @@ describe("예약 등록의 사이트 영구 승인 — 조립 (PM-30, T-2162)", 
   const registrar = {
     addJob: () => ({ ok: true }) as const,
     updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+    holdOneShot: () => () => {},
     removeJob: () => ({ ok: true }) as const,
     listJobs: () => [],
   };

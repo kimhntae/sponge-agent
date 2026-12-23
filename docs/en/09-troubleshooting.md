@@ -389,6 +389,10 @@ Project Chromes are limited to 4 at a time across all projects. A slot frees up 
 
 The browser could not start. Close the other program that holds the port and ask again. The agent does not retry on its own.
 
+### The browser takes long to open the first time, or the tool says it could not start
+
+macOS sometimes checks Chrome's signature again from scratch, so a start that usually takes 1–2 seconds can take about 15. sponge waits up to one minute while Chrome is alive. If Chrome quits while starting, it tells you at once instead of waiting. If it still says the browser could not start after a minute, ask once more. The time a start took is in `~/.sponge/logs/gateway.log`, as `startMs` (milliseconds) on the `browser.started` and `browser.launch_failed` lines.
+
 ### A CAPTCHA or bot check stops the page
 
 The agent neither solves nor works around it. Solve it yourself in the Chrome window on the computer running sponge, then tell the agent to continue.

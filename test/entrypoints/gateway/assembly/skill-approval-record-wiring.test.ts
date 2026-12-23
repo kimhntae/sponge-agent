@@ -74,6 +74,30 @@ describe("assembleState — 스킬 승인을 대화 기록에 잇는다 (T-268)"
     expect(runId).toMatch(/^skill-approved-deploy-\d+$/);
   });
 
+  it("T-272 조립 뒤 삭제 → 휴지통 복구가 각각 대화 기록 한 줄로 이어진다", async () => {
+    const { state } = await assemble();
+    const append = vi.spyOn(state.runtime, "appendAfterSessionWork").mockResolvedValue(undefined);
+    const raw = "project:alpha::telegram:dm:42";
+    expect(state.skillDraftService.approve(raw, "deploy").ok).toBe(true);
+
+    append.mockClear();
+    expect(state.skillDraftService.remove(raw, "deploy").ok).toBe(true);
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(append.mock.calls[0]![0]).toBe(normalizeStoreSessionKey(raw));
+    expect(append.mock.calls[0]![2]).toMatch(/^skill-removed-deploy-\d+$/);
+
+    append.mockClear();
+    const trash = state.skillDraftService.listTrash(raw);
+    if (!trash.ok) throw new Error("listTrash failed");
+    expect(trash.value).toHaveLength(1);
+    expect(state.skillDraftService.restore(raw, trash.value[0]!).ok).toBe(true);
+    expect(append).toHaveBeenCalledTimes(1);
+    const [key, text, runId] = append.mock.calls[0]!;
+    expect(key).toBe(normalizeStoreSessionKey(raw));
+    expect(text).toContain('"deploy" is active again');
+    expect(runId).toMatch(/^skill-restored-deploy-\d+$/);
+  });
+
   it("SA-13 조립의 승인은 상태 폴더의 기록에 쓰이고, 같은 조립의 로더가 그 기록으로 스킬을 싣는다", async () => {
     const { foundation, state } = await assemble();
     vi.spyOn(state.runtime, "appendAfterSessionWork").mockResolvedValue(undefined);

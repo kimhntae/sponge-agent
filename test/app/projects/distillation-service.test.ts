@@ -792,7 +792,7 @@ describe("DistillationService — 호출 실패의 종류 (T-092)", () => {
     expect(distillArtifacts("stocks")).toEqual([]);
     const llm = logger.snapshot().filter((e) => e.event === "project.distill.llm_error");
     expect(llm).toHaveLength(1);
-    expect(llm[0]).toMatchObject({ projectId: "stocks", reason: "timeout" });
+    expect(llm[0]).toMatchObject({ provider: "anthropic", model: "claude-sonnet-5", projectId: "stocks", reason: "timeout" });
     expect("error" in llm[0]!).toBe(false);
   });
 
@@ -805,14 +805,14 @@ describe("DistillationService — 호출 실패의 종류 (T-092)", () => {
     const out = await makeService(exec).distillProject("stocks", { signal: controller.signal });
     expect(out).toMatchObject({ status: "failed", reason: "aborted" });
     const llm = logger.snapshot().filter((e) => e.event === "project.distill.llm_error");
-    expect(llm[0]).toMatchObject({ projectId: "stocks", reason: "aborted" });
+    expect(llm[0]).toMatchObject({ provider: "anthropic", model: "claude-sonnet-5", projectId: "stocks", reason: "aborted" });
   });
 
   it("D6 실행기 오류는 기존 문구이고, 로그의 error 는 이름이지 메시지가 아니다", async () => {
     const out = await makeService(makeExecutor(() => new TypeError("provider quoted 배당주 선호"))).distillProject("stocks");
     expect(out).toMatchObject({ status: "failed", reason: "the LLM call failed" });
     const llm = logger.snapshot().filter((e) => e.event === "project.distill.llm_error");
-    expect(llm[0]).toMatchObject({ projectId: "stocks", reason: "error", error: "TypeError", errorKind: "unknown" });
+    expect(llm[0]).toMatchObject({ provider: "anthropic", model: "claude-sonnet-5", projectId: "stocks", reason: "error", error: "TypeError", errorKind: "unknown" });
     expect(JSON.stringify(logger.snapshot())).not.toContain("provider quoted");
   });
 
@@ -846,7 +846,7 @@ describe("DistillationService — 잘린 답 (T-1252)", () => {
 
     const records = logger.snapshot() as Array<Record<string, unknown>>;
     expect(records.filter((e) => e["event"] === "project.distill.llm_error")).toEqual([
-      expect.objectContaining({ projectId: "stocks", reason: "cut", why: "output-limit" }),
+      expect.objectContaining({ projectId: "stocks", provider: "anthropic", model: "claude-sonnet-5", reason: "cut", why: "output-limit" }),
     ]);
     expect(records.filter((e) => e["event"] === "project.distill.failed")).toEqual([
       expect.objectContaining({ projectId: "stocks", phase: "llm" }),

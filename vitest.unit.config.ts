@@ -2,6 +2,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import "./test/helpers/vitest-path-env.js";
 import "./test/helpers/vitest-secret-env.js";
 import { unitRerunTriggers } from "./test/helpers/vitest-rerun-triggers.js";
 import { cappedDefaultWorkers, vitestWorkers } from "./test/helpers/vitest-workers.js";

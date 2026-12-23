@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { SkillLoader } from "../../../src/platform/skills/loader.js";
 import { testApprovalsFileFor } from "../../helpers/skill-approvals.js";
+import { MODEL_COPY } from "../../../src/contracts/model-copy/catalog.js";
 
 const BUNDLED = path.resolve("skills");
 
@@ -73,6 +74,27 @@ describe("번들 web 스킬", () => {
     expect(body).toMatch(/HTTP `200` but the body is only a shell/);
     const blockedLine = body.split("\n").find((l) => l.startsWith("- **Blocked**"))!;
     expect(blockedLine).not.toMatch(/empty/i);
+  });
+
+  it("web-access: 스크립트가 그리는 페이지는 바로 브라우저로 열어도 된다 — 시키지는 않는다 (T-2184)", async () => {
+    const skill = (await loader().loadEligibleSkills()).find((s) => s.name === "web-access")!;
+    // A1: a permission, not an order — going through the earlier steps first stays fine.
+    for (const text of [skill.description, skill.body]) {
+      expect(text).toMatch(/a script draws/);
+      expect(text).toMatch(/may be opened/);
+      expect(text).not.toMatch(/start (with|at) (step 4|\{\{tool:browser_open\}\})/i);
+    }
+    expect(skill.body).toMatch(/going through the earlier steps first is fine too/);
+    // A2: web_fetch first stays the default; the exception is one sentence and orders nothing.
+    const opening = MODEL_COPY.tools.browser_open;
+    expect(opening).toContain("Try {{tool:web_fetch}} first unless scripts draw the page. ");
+    expect(opening).not.toMatch(/(start|open|begin)[^.]*browser[^.]* first/i);
+    // A3: a block or a stand-in source is always named; the short form is only for a page the browser opened.
+    expect(skill.description).toMatch(/stopped you/);
+    expect(skill.description).toMatch(/another source/);
+    const report = skill.body.split("\n").find((l) => l.includes("which step you reached"))!;
+    expect(report).toMatch(/which site and by which signal/);
+    expect(report).toMatch(/If the browser opened the page right away, naming the source is enough/);
   });
 
   it("document-to-action-items는 gating 없이 항상 활성이다 (T-297)", async () => {

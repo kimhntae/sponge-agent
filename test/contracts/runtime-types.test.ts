@@ -141,3 +141,10 @@ describe("runDate 는 in-process 제출 계약에만 있다 (T-2027)", () => {
     expect(other.message).toBe("m");
   });
 });
+
+describe("pastRunLimit 는 in-process 제출 계약에만 있다 (T-2153)", () => {
+  it("PL-1 wire 의 RuntimeRunParams 에는 없고, PipelineSubmitParams 는 수를 받는다", () => {
+    expectTypeOf<RuntimeRunParams>().not.toHaveProperty("pastRunLimit");
+    expectTypeOf<PipelineSubmitParams["pastRunLimit"]>().toEqualTypeOf<number | undefined>();
+  });
+});

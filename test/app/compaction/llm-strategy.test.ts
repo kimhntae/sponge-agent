@@ -203,7 +203,7 @@ describe("createLlmCompactionStrategy — 실패와 신호 (T-092)", () => {
       throw new TypeError("provider echoed 응 안녕");
     });
     expect(await strategy.summarise(ENTRIES, KEY)).toEqual({ failed: "unknown" });
-    expect(logger.warn.mock.calls).toEqual([["compaction.summarise_failed", { reason: "error", error: "TypeError", errorKind: "unknown" }]]);
+    expect(logger.warn.mock.calls).toEqual([["compaction.summarise_failed", { provider: "claudecode", model: "cc-claude-sonnet-5", reason: "error", error: "TypeError", errorKind: "unknown" }]]);
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain("응 안녕");
   });
 
@@ -214,7 +214,7 @@ describe("createLlmCompactionStrategy — 실패와 신호 (T-092)", () => {
       const pending = strategy.summarise(ENTRIES, KEY);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(await pending).toEqual({ failed: "timeout" });
-      expect(logger.warn.mock.calls).toEqual([["compaction.summarise_failed", { reason: "timeout" }]]);
+      expect(logger.warn.mock.calls).toEqual([["compaction.summarise_failed", { provider: "claudecode", model: "cc-claude-sonnet-5", reason: "timeout" }]]);
     } finally {
       vi.useRealTimers();
     }
@@ -248,7 +248,7 @@ describe("createLlmCompactionStrategy — 실패와 신호 (T-092)", () => {
     });
     expect(await strategy.summarise(ENTRIES, { ...KEY, signal: controller.signal })).toEqual({ failed: "aborted" });
     expect(seen?.aborted).toBe(true);
-    expect(logger.warn.mock.calls).toEqual([["compaction.summarise_failed", { reason: "aborted" }]]);
+    expect(logger.warn.mock.calls).toEqual([["compaction.summarise_failed", { provider: "claudecode", model: "cc-claude-sonnet-5", reason: "aborted" }]]);
   });
 
   it("빈 응답은 로그 없이 null 이다 — 실패가 아니라 가지치기로 넘기는 것", async () => {
@@ -323,6 +323,6 @@ describe("createLlmCompactionStrategy — 비용 귀속 (T-227 D1)", () => {
     });
 
     expect(await strategy.summarise(ENTRIES, KEY)).toEqual({ failed: "output-limit" });
-    expect(logger.warn).toHaveBeenCalledWith("compaction.summarise_failed", { reason: "cut", why: "output-limit" });
+    expect(logger.warn).toHaveBeenCalledWith("compaction.summarise_failed", { provider: "claudecode", model: "m", reason: "cut", why: "output-limit" });
   });
 });

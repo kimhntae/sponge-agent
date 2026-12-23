@@ -155,6 +155,16 @@ describe("업체 둘 — sponge 가 스스로 하는 호출은 저장한 기본 
     expect(anthropicCalls).toBe(0);
   }, 40_000);
 
+  it("(옛 TC-CHAT-03 의 3) 압축은 같은 세션에서 일어난다 — 뒤 턴까지 새 세션 초기화가 없다", async () => {
+    const { app, say, compact } = await start();
+    await say();
+    const inits = logsOf(app, "gateway.session.init").length;
+    expect(inits).toBeGreaterThan(0);
+    await compact();
+    await say();
+    expect(logsOf(app, "gateway.session.init")).toHaveLength(inits);
+  }, 40_000);
+
   it("E3·E4 증류와 일일 요약", async () => {
     const { app } = await start({ yesterdayLog: true });
     await vi.waitFor(() => {

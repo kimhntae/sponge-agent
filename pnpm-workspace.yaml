@@ -13,3 +13,7 @@ overrides:
   # T-1383 (pnpm audit, 2026-11-18) — hono and @hono/node-server via @modelcontextprotocol/sdk
   hono@<4.13.16: ^4.13.16
   '@hono/node-server@>=2.0.0 <2.1.6': ^2.1.6
+  # T-2203 (pnpm audit, 2026-12-23) — GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr. linkedom > htmlparser2 10 asks for domutils 3, which has no
+  # fixed release. Its parser does not use domutils (only a re-export does); htmlparser2 12 would change what web_fetch returns.
+  # Starts at 3.0.0 so that the dev-only telegram > htmlparser2 6 > domutils 2 stays as it is.
+  domutils@>=3.0.0 <4.1.0: ^4.1.0

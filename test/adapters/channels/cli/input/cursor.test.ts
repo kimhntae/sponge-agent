@@ -56,6 +56,18 @@ describe("Cursor — editing", () => {
     expect(r.pos).toBe(2);
   });
 
+  it.each([
+    ["C1 `\\r`", Cursor.empty(), "aa\rbb\rcc", "aa\nbb\ncc", 8],
+    ["C2 `\\r\\n` 은 하나", Cursor.from("XY", 1), "a\r\nb", "Xa\nbY", 4],
+    ["C3 `\\n` 은 그대로", Cursor.empty(), "a\nb", "a\nb", 3],
+    ["C4 섞여도 빈 줄 수가 남는다", Cursor.empty(), "a\r\r\nb\n\rc", "a\n\nb\n\nc", 7],
+  ])("insert 는 터미널의 줄바꿈을 `\\n` 으로 맞춘다 — %s (T-2185)", (_name, at, pasted, text, pos) => {
+    const r = at.insert(pasted);
+    expect(r.text).toBe(text);
+    expect(r.pos).toBe(pos);
+    expect(r.lines.lines).toEqual(text.split("\n"));
+  });
+
   it("deleteLeft removes char before cursor, no-op at start", () => {
     expect(Cursor.from("abc", 2).deleteLeft().text).toBe("ac");
     expect(Cursor.from("abc", 0).deleteLeft().text).toBe("abc");

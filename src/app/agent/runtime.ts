@@ -41,7 +41,7 @@ import type { ClosedSessionSnapshot } from "../../contracts/sessions/closed-sess
 import { catchUpLine, unseenTurns } from "../../core/sessions/continuation-notice.js";
 import { composeTurn } from "../../core/sessions/turn-input.js";
 import { conversationKindOf } from "../../core/sessions/conversation-kind.js";
-import { conversationPreview } from "../../core/sessions/conversation-list.js";
+import { conversationPreview, isPreviewKnown } from "../../core/sessions/conversation-list.js";
 import type { ProfileStore } from "../../platform/models/profile-store.js";
 import type { CompactionManager } from "../compaction/compaction-manager.js";
 import type { CompactionTrigger, ContextEntry } from "../../core/compaction/types.js";
@@ -67,6 +67,7 @@ import {
 import {
   buildContextEntries,
   buildHistoryMessages,
+  historyWindowFor,
   toolCallsOfRun,
   keepRecentRecordedLines,
   keepRecentTurns,
@@ -157,6 +158,8 @@ export type RuntimeRunParams = ContractRuntimeRunParams & {
   runAttempt?: AttemptExecutor;
   /** See `PipelineSubmitParams.pastToolLines` — passed through the pipeline by cron, never from the wire. */
   pastToolLines?: "trace";
+  /** See `PipelineSubmitParams.pastRunLimit` — the same way in. */
+  pastRunLimit?: number;
   /** See `PipelineSubmitParams.runDate` — the same way in, and the same value for every attempt of the run. */
   runDate?: RunDate;
 };
@@ -483,11 +486,12 @@ export class SpongeAgentRuntime implements RuntimeLike {
 
   /**
    * What `/resume` offers this seat. A conversation whose picker line is still unknown (one carried over
-   * from before the conversation list) gets it from its record once, and the store keeps it.
+   * from before the conversation list, or one an older build filled with a project's first-run message) gets
+   * it from its record, and the store keeps it.
    */
   listConversations(sessionKey: StoreSessionKey): ClosedSessionSnapshot[] {
     return this.sessionStore.listClosedSessions(sessionKey).map((item) => {
-      if (item.preview !== "") return item;
+      if (isPreviewKnown(item.preview)) return item;
       const preview = conversationPreview(this.transcriptOfConversation(sessionKey, item.sessionId));
       this.sessionStore.notePreview(sessionKey, item.sessionId, preview);
       return { ...item, preview };
@@ -835,22 +839,26 @@ export class SpongeAgentRuntime implements RuntimeLike {
   /**
    * The conversation's lines a run's attempt renders — the most recent turns, the tool lines of the older ones among
    * them as traces (T-2022), with only the most recent of the lines sponge recorded (T-1934). `pastToolLines: "trace"`
-   * (cron, T-2020) makes the tool lines of every other run traces. The attempt's history and the compaction manager
-   * both read this, so the two see the same lines.
+   * (cron, T-2020) makes the tool lines of every other run traces, and `pastRunLimit` (cron, T-2153) narrows the turn
+   * window (`historyWindowFor`). The attempt's history and the compaction manager both read this, so the two see the
+   * same lines.
    */
   private windowedHistory(
     sessionKey: string,
     sessionId: string,
-    run: { readonly runId: string; readonly pastToolLines: "trace" | undefined },
+    run: {
+      readonly runId: string;
+      readonly pastToolLines: "trace" | undefined;
+      readonly pastRunLimit: number | undefined;
+    },
   ): readonly HistoryLine[] {
+    const window = historyWindowFor({ limit: this.historyLimit, step: this.historyStep }, run.pastRunLimit);
     // The trace boundary counts the conversation's turns, so it is set before the window cuts them.
-    const lines = olderToolLinesAsTraces(this.transcriptOfConversation(sessionKey, sessionId), this.wholeToolTurns, {
-      limit: this.historyLimit,
-      step: this.historyStep,
-    });
-    const turns = keepRecentTurns(lines, this.historyLimit, this.historyStep);
-    const window = keepRecentRecordedLines(turns, this.recordedLineLimit, this.recordedLineStep);
-    return run.pastToolLines === "trace" ? pastToolLinesAsTraces(window, run.runId) : window;
+    const transcript = this.transcriptOfConversation(sessionKey, sessionId);
+    const lines = olderToolLinesAsTraces(transcript, this.wholeToolTurns, window);
+    const turns = keepRecentTurns(lines, window.limit, window.step);
+    const kept = keepRecentRecordedLines(turns, this.recordedLineLimit, this.recordedLineStep);
+    return run.pastToolLines === "trace" ? pastToolLinesAsTraces(kept, run.runId) : kept;
   }
 
   /**
@@ -940,7 +948,11 @@ export class SpongeAgentRuntime implements RuntimeLike {
     params: RuntimeRunParams & { sessionId: string; sessionKey: string; catchUp?: string },
   ): Promise<void> {
     // Which lines of the conversation every attempt and compaction of this run reads (T-1920).
-    const historyRun = { runId: record.runId, pastToolLines: params.pastToolLines };
+    const historyRun = {
+      runId: record.runId,
+      pastToolLines: params.pastToolLines,
+      pastRunLimit: params.pastRunLimit,
+    };
     // preferred has two kinds:
     //  - explicit: model the caller picked via `/model` → pinned to attempt 1, ignoring cooldown (#169).
     //  - config:   the defaultModel id used when the caller picked none ("default") → pinned to attempt 1,

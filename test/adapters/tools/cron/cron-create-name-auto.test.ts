@@ -15,6 +15,7 @@ async function nameAutoOf(extra: Record<string, unknown>): Promise<boolean | und
   const registrar: CronRegistrar = {
     addJob,
     updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+    holdOneShot: () => () => {},
     removeJob: () => ({ ok: true }) as const,
     listJobs: (): CronRegistrationEntry[] => [],
   };

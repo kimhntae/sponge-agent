@@ -75,6 +75,23 @@ describe("useGatewayEvents — /resume", () => {
     }
   });
 
+  it("K5 (T-2190) 첫 접속(join)은 화면을 지우지 않는다 — 지난 줄이 있을 때도 없을 때도", async () => {
+    const m = mount();
+    try {
+      await vi.waitFor(() => expect(m.emitter.listenerCount("sessionCleared")).toBe(1));
+      const entries: ChatEntry[] = [{ id: "restored-0", type: "user", text: "q" }];
+      m.emitter.emit("sessionRestored", entries, "join");
+      m.emitter.emit("sessionCleared", "join");
+      expect(m.log).toEqual(["CONVERSATION_CHANGED", "CONVERSATION_CHANGED"]);
+      expect(m.actions).toEqual([
+        { type: "CONVERSATION_CHANGED", why: "join", entries },
+        { type: "CONVERSATION_CHANGED", why: "join", entries: [] },
+      ]);
+    } finally {
+      m.app.unmount();
+    }
+  });
+
   it("sessionsReceived → SESSION_PICKER_OPEN, 화면은 건드리지 않는다", async () => {
     const m = mount();
     try {

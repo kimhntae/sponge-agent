@@ -29,6 +29,7 @@ import {
   conversationsForSeat,
   decideEnter,
   hasTurns,
+  isPreviewKnown,
   leaveConversation,
   newConversation,
   reopened,
@@ -397,14 +398,14 @@ export class FileBackedSessionStore implements SessionStore {
 
   notePreview(sessionKey: string, sessionId: string, preview: string): void {
     const item = this.listOf(sessionKey)[sessionId];
-    if (!item || item.preview !== "" || preview === "") return;
+    if (!item || isPreviewKnown(item.preview) || preview === "") return;
     if (this.refusesWrite(sessionKey)) return;
     const filled = { ...item, preview };
     this.listOf(sessionKey)[sessionId] = filled;
-    // Filled inside the queued update only while still empty, so a write queued in between is not undone.
+    // Filled inside the queued update only while still unknown, so a write queued in between is not undone.
     this.queueConversationUpdate(sessionKey, (store) => {
       const onDisk = store[sessionId];
-      if (onDisk !== undefined && onDisk.preview === "") store[sessionId] = { ...onDisk, preview };
+      if (onDisk !== undefined && !isPreviewKnown(onDisk.preview)) store[sessionId] = { ...onDisk, preview };
     });
   }
 

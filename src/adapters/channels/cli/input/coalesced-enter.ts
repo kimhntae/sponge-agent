@@ -14,7 +14,9 @@
  *
  * The only thing split off as Enter is **the single `\r` or `\n` at the very end of the chunk, and only
  * when no newline precedes it**. A chunk with a newline in the middle is a multi-line paste, so it is
- * left alone. Splitting it would send the paste mid-way. A lone `\r` is already passed as `key.return`
+ * left alone. This holds only for a whole paste: a long one arrives in chunks, and a chunk whose only newline is
+ * its last character looks like text plus Enter. `MultilineInput` therefore takes pastes through Ink's `usePaste`,
+ * which collects the chunks first. A lone `\r` is already passed as `key.return`
  * by Ink, so a one-character chunk is not a target here.
  */
 export type SplitInput = { text: string; enter: boolean };

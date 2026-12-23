@@ -12,7 +12,14 @@ import { isProcessAlive, readProcessCommand } from "../gateway/control.js";
 import { hasErrorCode } from "../../contracts/errors.js";
 import { writeFileAtomic } from "../fs/atomic.js";
 import { awakeTimeoutSignal, realTimeTimer, type AwakeTimer } from "../clock/wake-signal.js";
-import type { BrowserClock, ChromePidFiles, ChromePidRecord, ChromeProcess, ProcessCheck } from "./fleet.js";
+import {
+  ChromeNotListeningError,
+  type BrowserClock,
+  type ChromePidFiles,
+  type ChromePidRecord,
+  type ChromeProcess,
+  type ProcessCheck,
+} from "./fleet.js";
 
 const DISCOVER_TIMEOUT_MS = 15_000;
 const DISCOVER_REQUEST_TIMEOUT_MS = 2_000;
@@ -52,6 +59,9 @@ export function launchChrome(chromePath: string, args: readonly string[]): Chrom
  * freshly launched Chrome is machine work, not someone waiting, so a discovery started just before the Mac
  * slept must not fail the instant it wakes. Moving only the per-request limit would not be enough: a
  * wall-clock deadline would still have passed on wake.
+ *
+ * It knows only the port. Running out of time is a `ChromeNotListeningError`, and the fleet, which holds the process,
+ * decides whether to ask again (T-2189).
  */
 export async function discoverChrome(
   port: number,
@@ -82,7 +92,7 @@ export async function discoverChrome(
       } finally {
         request.cancel();
       }
-      if (expired) throw new Error(`Chrome did not open its control port ${String(port)}`);
+      if (expired) throw new ChromeNotListeningError(port);
       await new Promise((resolve) => setTimeout(resolve, DISCOVER_POLL_MS));
     }
   } finally {

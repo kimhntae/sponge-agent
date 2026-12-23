@@ -245,6 +245,21 @@ describe("ReplApp — 시작 배너의 표정과 움직임 (T-2097)", () => {
     expect(onConnectNoticesDrawn).toHaveBeenCalledTimes(1);
   });
 
+  it("T-2219 F9 배너가 아직 움직이는 동안 늦게 온 폴더는 배너 안에 한 번 나온다", async () => {
+    const m = (current = mount(COLOR_TERMINAL));
+    await settle();
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    await settle();
+    const folder = cliText("ko").workspaceDir("~/p");
+    expect(count(m.lastWrite(), BANNER)).toBe(1);
+    expect(m.lastWrite()).not.toContain(folder);
+    m.emitter.emit("workspaceChanged", "~/p");
+    await settle();
+    const lines = m.lastWrite().split("\n");
+    expect(count(m.lastWrite(), folder)).toBe(1);
+    expect(lines.findIndex((line) => line.includes(folder))).toBeLessThan(lines.findIndex((line) => line.includes("/help · /clear")));
+  });
+
   it("창이 낮으면 처음부터 찍는다 — 움직이지 않는다", async () => {
     const m = await started({ ...COLOR_TERMINAL, rows: 16 });
     expect(shows(m.lastWrite(), SMALL_SCREENS.idle)).toBe(true);

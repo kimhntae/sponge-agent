@@ -2,10 +2,11 @@
  * adapters/channels/cli/components/confirm-fit.ts — Cuts an approval window's body to the rows left on the
  * terminal (T-1158). Pure: what the window shows is decided here and checked without rendering.
  *
- * Why: Ink 7 rewrites the whole screen (clear, then every printed line again) on every frame whose live output is
- * taller than the terminal. An approval asked during a run sits next to timers (spinner, elapsed time), so a
- * window taller than the screen flickered on each tick. Keeping the live output under the terminal height removes
- * the rewrite at its cause; stopping the timers instead was rejected, as the window would still run off screen.
+ * Why: Ink rewrites the whole screen on every frame whose live output is taller than the terminal. An approval asked
+ * during a run sits next to timers (spinner, elapsed time), so a window taller than the screen flickered on each
+ * tick. A body cut to fit stays on the screen whole; a window that may not be cut runs past the top, and
+ * `live-overflow.ts` keeps that from being rewritten (T-2182). Stopping the timers instead was rejected, as the
+ * window would still run off screen.
  *
  * What is never cut: the first `pinned` lines of each body block (the line that says what is asked).
  * The dialog keeps its title, path, folder and command lines, options and key hint outside the blocks, so those

@@ -23,6 +23,7 @@
  * Nothing here is capped: every conversation stays reachable (the jsonl files are never deleted here).
  */
 import { isCompactionSeedRunId } from "../compaction/compaction-seed.js";
+import { isProjectKickoff } from "../projects/kickoff.js";
 import {
   emptyConversationUsage,
   type ConversationItem,
@@ -172,11 +173,20 @@ type PreviewEntry = { readonly role: string; readonly runId: string; readonly te
 /**
  * The preview of a conversation as the runtime holds it. A compacted conversation starts with a seeded
  * summary pair whose user line is fixed boilerplate, so the first line the user actually typed is
- * preferred; a conversation that is only the summary falls back to the summary itself.
+ * preferred; a conversation that is only the summary falls back to the summary itself. A new project's
+ * conversation starts with sponge's own first-run message, which is skipped the same way.
  */
 export function conversationPreview(entries: readonly PreviewEntry[]): string {
-  const typed = entries.find((entry) => entry.role === "user" && !isCompactionSeedRunId(entry.runId));
+  const typed = entries.find((entry) => entry.role === "user" && !isCompactionSeedRunId(entry.runId) && !isProjectKickoff(entry.text ?? ""));
   if (typed) return previewOf(typed.text);
   const summary = entries.find((entry) => entry.role === "assistant" && isCompactionSeedRunId(entry.runId));
   return previewOf(summary?.text);
+}
+
+/**
+ * Whether a stored preview is settled. An empty one is still to be filled, and so is a first-run message:
+ * older builds stored it as the preview, and it gives way to the first line the user typed.
+ */
+export function isPreviewKnown(preview: string): boolean {
+  return preview !== "" && !isProjectKickoff(preview);
 }

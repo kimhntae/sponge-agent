@@ -57,7 +57,7 @@ describe("buildHistoryMessages — 진행 중 run 의 도구 줄 (T-1208)", () =
       tool("read", {}, long("C"), RUN_NOW, 2),
     ];
     const refs = (history: ReadonlyArray<{ content: string }>) =>
-      history.flatMap((m) => [...m.content.matchAll(/ref ([A-Za-z0-9_-]+#\d+)\)/g)].map((match) => match[1]!));
+      history.flatMap((m) => [...m.content.matchAll(/ref ([A-Za-z0-9_-]+#\d+)(?:\)|, offset )/g)].map((match) => match[1]!));
     // The same record once the run has answered: B and C render, numbered #1 and #2 of their run.
     const answered = buildHistoryMessages([...entries, assistant("답", RUN_NOW)], null);
     expect(refs(answered)).toEqual([`${RUN_OLD.slice(0, 8)}#1`, `${RUN_NOW.slice(0, 8)}#1`, `${RUN_NOW.slice(0, 8)}#2`]);

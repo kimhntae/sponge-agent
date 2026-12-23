@@ -83,10 +83,11 @@ export type ResumeSessionResult =
   | { ok: false; reason: string };
 
 /**
- * Why this window's conversation changed (T-1228): its own `/clear` or `/resume`, a `/project` switch or the
- * first join, a reconnect, or another window's `/clear`/`/resume`. The screen gets the same value.
+ * Why this window's conversation changed (T-1228): its own `/clear` or `/resume`, a `/project` switch, the first
+ * join, a reconnect, or another window's `/clear`/`/resume`. The screen gets the same value. `join` is apart from
+ * `switch` because the window had no conversation before it, so there is nothing to clear from the screen (T-2190).
  */
-export type ConversationChange = "clear" | "resume" | "switch" | "reconnect" | "elsewhere";
+export type ConversationChange = "clear" | "resume" | "switch" | "join" | "reconnect" | "elsewhere";
 
 /** The run members (`RunViewCallbacks`, documented in `run-view.ts`) and everything else the client reports. */
 export type WsReplClientCallbacks = RunViewCallbacks & {
@@ -199,6 +200,7 @@ export class WsReplClient {
    * from the value at request time, that response belongs to the conversation that was left.
    */
   private resetGeneration = 0;
+  private lastChange: ConversationChange | undefined;
   private callbacks: WsReplClientCallbacks | undefined;
   private logger: StructuredLogger | undefined;
 
@@ -272,15 +274,21 @@ export class WsReplClient {
     return this.sessionKey;
   }
 
+  /** How this window came to the conversation it is on, or undefined before the first `session.init` answer. */
+  conversationChange(): ConversationChange | undefined {
+    return this.lastChange;
+  }
+
   /**
    * This window is now on conversation `key` (T-1228). Every way the conversation changes comes through here,
    * so the three steps always go together: the key, the generation that makes a late compaction answer of the
-   * old conversation stale, and leaving another seat's run watched on it. `why` only goes to the log; the steps
-   * do not depend on it.
+   * old conversation stale, and leaving another seat's run watched on it. The steps do not depend on `why`: it goes
+   * to the log and, through `conversationChange()`, to the screen.
    */
   private enterConversation(key: string, why: ConversationChange): void {
     this.logger?.info("cli.conversation.entered", { why });
     this.sessionKey = key;
+    this.lastChange = why;
     this.resetGeneration += 1;
     this.runs.leaveForeign();
   }
@@ -560,7 +568,9 @@ export class WsReplClient {
       // A `/project` switch to another conversation, or the first join. An answer for the conversation this
       // window is already on (a reconnect, a switch to the shown project) changes nothing: its compaction answer
       // and the run it watches stay valid.
-      if (redraw || resolved !== this.sessionKey) this.enterConversation(resolved, "switch");
+      if (redraw || resolved !== this.sessionKey) {
+        this.enterConversation(resolved, !redraw && this.sessionKey === undefined ? "join" : "switch");
+      }
       // Joined here, while the answer frame is handled, so no later frame of the run can arrive first.
       if (wantsRecent) {
         this.runs.join(parsed?.recent ?? [], parsed?.activeRunId, parsed?.activeRunChannel, redraw, parsed?.recentNewerLines ?? 0);

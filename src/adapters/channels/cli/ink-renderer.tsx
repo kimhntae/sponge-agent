@@ -53,6 +53,7 @@ export type InkRendererOptions = {
   onShellCommand: (cmd: string) => void;
   /** Esc while a `!command` runs. */
   onShellAbort?: () => void;
+  /** The screen ended or is about to: Ctrl+C, Ctrl+D, `/exit`, a screen error. Called once, never after `stop()`. */
   onExit: () => void;
   model?: string;
   version?: string;
@@ -73,8 +74,15 @@ export class InkRenderer implements CliRenderer {
   private readonly emitter: ReplEventEmitter;
   private readonly app: ReturnType<typeof render>;
   private readonly text: CliText;
+  /** `onExit` was called, or `stop()` made the call unnecessary. */
+  private exitSettled = false;
 
   constructor(opts: InkRendererOptions) {
+    const leave = (): void => {
+      if (this.exitSettled) return;
+      this.exitSettled = true;
+      opts.onExit();
+    };
     this.text = cliText(opts.locale);
     this.emitter = new EventEmitter<ReplEvents>();
     this.app = render(
@@ -102,7 +110,7 @@ export class InkRenderer implements CliRenderer {
         onSkillDraftAnswer={opts.onSkillDraftAnswer}
         onShellCommand={opts.onShellCommand}
         onShellAbort={opts.onShellAbort}
-        onExit={opts.onExit}
+        onExit={leave}
         slashHandler={new SlashCommandHandler(this.text.slash)}
         model={opts.model}
         version={opts.version}
@@ -117,6 +125,10 @@ export class InkRenderer implements CliRenderer {
       // so keys typed while it asks reach the input once (T-1952 needed its own probe on Ink 7; T-1954 removed it).
       { kittyKeyboard: { mode: "auto" } },
     );
+    // Ink takes Ctrl+C itself and only closes the screen, in every state (draft, run, open dialog); the input box never
+    // sees the key. The Gateway connection would then keep the process alive, so the end of the screen ends the window.
+    // A screen error ends it too: Ink has already drawn the error by then.
+    void this.app.waitUntilExit().then(leave, leave);
   }
 
   onRunStart(runId: string): void {
@@ -180,6 +192,7 @@ export class InkRenderer implements CliRenderer {
   }
 
   stop(): void {
+    this.exitSettled = true;
     this.app.unmount();
   }
 
@@ -224,7 +237,7 @@ export class InkRenderer implements CliRenderer {
 
   /**
    * The window moved to a conversation with lines — `/resume` (the default), a `/project` switch, the first join,
-   * or another window's `/resume` — and the screen is redrawn from them. Called only after the gateway confirmed
+   * or another window's `/resume` — and the screen is redrawn from them (the first join only adds them). Called only after the gateway confirmed
    * the change, so a refused switch never costs the current screen.
    */
   restoreSession(entries: ChatEntry[], why: ConversationChange = "resume"): void {

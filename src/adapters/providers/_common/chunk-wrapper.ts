@@ -49,8 +49,8 @@ export function buildAttemptOnChunk(
  * Everything needed for TTFT instrumentation. When this value is given, the arrival time of
  * the first delta is recorded once.
  *
- * **Why this file is the instrumentation point**: all four provider executors go through
- * `buildOnChunkWrapper`. `_common/run-loop.ts` is used only by anthropic, openai, and gemini
+ * **Why this file is the instrumentation point**: all five provider executors go through
+ * `buildOnChunkWrapper`. `_common/run-loop.ts` is used only by anthropic, openai, openai-responses, and gemini
  * (claudecode excluded), so instrumenting there would silently drop claudecode. That is the
  * worst observability failure: metrics exist, but only for some providers.
  */

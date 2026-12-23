@@ -12,7 +12,7 @@ import { executeToolCall } from "../../../src/adapters/providers/_common/tool-ex
 import { BashPermissionGate } from "../../../src/adapters/tools/bash/permission-gate.js";
 import { PersistentShellManager } from "../../../src/adapters/tools/bash/persistent-shell-manager.js";
 import { BrowserWindows } from "../../../src/adapters/tools/browser/browser-windows.js";
-import { READ_SCRIPT } from "../../../src/adapters/tools/browser/page-scripts.js";
+import { DESCRIBE_SCRIPT, FOCUS_SCRIPT, READ_SCRIPT } from "../../../src/adapters/tools/browser/page-scripts.js";
 import type { CronRegistrationEntry } from "../../../src/contracts/cron/registrar.js";
 import type { AttemptInput, AttemptOutput } from "../../../src/contracts/execution.js";
 import { MODEL_COPY } from "../../../src/contracts/model-copy/catalog.js";
@@ -40,6 +40,13 @@ beforeEach(() => {
 });
 afterEach(() => cleanupDir(base));
 
+/** 로그인한 창의 행동 승인이 읽는 요소 — 번호 1 은 버튼, 2 는 글자 칸이다. */
+const ELEMENTS = [
+  { ok: true, tag: "button", kind: "button", label: "주문", pageUrl: URL_ },
+  { ok: true, tag: "input", kind: "input:search", label: "검색", inputType: "search", pageUrl: URL_ },
+];
+const LISTED = ELEMENTS.map(({ kind, label }, i) => ({ n: i + 1, kind, label }));
+
 function answerPage(cdp: FakeCdp) {
   let world = 100;
   cdp.handlers.set("Page.getFrameTree", async () => ({ frameTree: { frame: { id: "F", url: URL_ } } }));
@@ -50,7 +57,9 @@ function answerPage(cdp: FakeCdp) {
     const expression = String(params["expression"]);
     const settle = quietSettleAnswer(expression);
     if (settle !== undefined) return settle;
-    if (expression.startsWith(READ_SCRIPT)) return { result: { value: { title: "매물", url: URL_, text: "매물 목록", elements: [], more: 0 } } };
+    if (expression.startsWith(READ_SCRIPT)) return { result: { value: { title: "매물", url: URL_, text: "매물 목록", elements: LISTED, more: 0 } } };
+    if (expression.startsWith(DESCRIBE_SCRIPT)) return { result: { value: ELEMENTS[/"n":\s*2\b|\(2\b/.test(expression.slice(DESCRIBE_SCRIPT.length)) ? 1 : 0] } };
+    if (expression.startsWith(FOCUS_SCRIPT)) return { result: { value: ELEMENTS[1] } };
     return { result: { value: { y: 0, max: 0 } } };
   });
 }
@@ -71,7 +80,9 @@ function harness(answer: ApprovalAnswer) {
   /** 창이 뜬 순간의 영구 승인 수 — 답 전에는 아무것도 저장되지 않는다. */
   const savedWhenAsked: number[] = [];
   const windows: ApprovalRequest[] = [];
+  const actions: ApprovalRequest[] = [];
   const request = vi.fn(async (asked: ApprovalRequest): Promise<ApprovalAnswer> => {
+    if (asked.kind === "browser-action") actions.push(asked);
     if (asked.kind !== "browser") return "deny";
     windows.push(asked);
     savedWhenAsked.push(manifest.browserGrants?.length ?? 0);
@@ -130,6 +141,7 @@ function harness(answer: ApprovalAnswer) {
           jobs[at] = { ...jobs[at]!, prompt: patch.message ?? jobs[at]!.prompt };
           return { ok: true, entry: jobs[at]! };
         },
+        holdOneShot: () => () => {},
         removeJob: () => ({ ok: true }),
         listJobs: () => jobs,
       },
@@ -165,9 +177,11 @@ function harness(answer: ApprovalAnswer) {
     register: () => callAs("live", "cron_create", { when: "0 9 * * *", prompt: "매물 확인" }),
     update: (id: string) => callAs("live", "cron_update", { id, prompt: "매물 다시 확인" }),
     fire: (window: "anonymous" | "logged-in" = "anonymous") => callAs("schedule", "browser_open", { url: URL_, window }),
+    live: (tool: string, input: unknown) => callAs("live", tool, input),
     grants,
     jobs,
     windows,
+    actions,
     savedWhenAsked,
     openings,
     fake,
@@ -232,5 +246,23 @@ describe("예약 등록 → 사이트 영구 승인 → 예약 실행 (PM-30, T-
     await h.register();
     expect(h.savedWhenAsked).toEqual([0]);
     expect(h.saved()).toHaveLength(1);
+  });
+
+  it("PM-26 bypass 를 켠 소유자 세션의 사이트 열기도 묻고, 거부하면 Chrome 이 뜨지 않는다", async () => {
+    const h = harness("deny");
+    h.bypassStore.set(LIVE_KEY, true);
+    expect(await h.live("browser_open", { url: URL_ })).toBe(COPY.browser.denied);
+    expect(h.windows).toHaveLength(1);
+    expect(h.fake.launched).toHaveLength(0);
+  });
+
+  it("PM-29 bypass 를 켠 소유자 세션에서도 로그인한 창의 누르기와 치기를 각각 묻고, 거부하면 일어나지 않는다", async () => {
+    const h = harness("once");
+    h.bypassStore.set(LIVE_KEY, true);
+    expect(await h.live("browser_open", { url: URL_, window: "logged-in" })).toContain("매물 목록");
+    expect(await h.live("browser_click", { element: 1 })).toBe(COPY.browser.actionDenied);
+    expect(await h.live("browser_type", { element: 2, text: "강남" })).toBe(COPY.browser.actionDenied);
+    expect(h.actions.map((asked) => asked.toolName)).toEqual(["browser_click", "browser_type"]);
+    expect(h.fake.launched.at(-1)!.cdp.methods().filter((m) => m.startsWith("Input."))).toEqual([]);
   });
 });

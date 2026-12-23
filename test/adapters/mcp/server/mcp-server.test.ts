@@ -12,6 +12,7 @@ import {
   startMcpToolServer,
   type McpSessionContext,
 } from "../../../../src/adapters/mcp/server/index.js";
+import { TOOL_RESULT_TEXT_MAX_CHARS } from "../../../../src/adapters/providers/_common/tool-result-truncator.js";
 import { MODEL_COPY } from "../../../../src/contracts/model-copy/catalog.js";
 import { fillTemplate } from "../../../../src/core/text/template.js";
 import { makeLogger } from "../../../helpers/logger.js";
@@ -625,6 +626,13 @@ describe("CallTool 응답 — ToolOutcome·호출 상한 (T-1217)", () => {
     expect(logger.warn).toHaveBeenCalledWith("tool_result_truncated", expect.objectContaining({ toolName: "bash" }));
   });
 
+  it("C2 T-2193 30만 자 web_fetch 결과는 선언 값 안에서 50,000자 넘게 나간다", async () => {
+    const { answer } = setup(returning("w".repeat(300_000)));
+    const res = await answer(undefined, undefined, "mcp__sponge__web_fetch", { url: "https://example.com" });
+    expect(res.content[0].text.length).toBeLessThanOrEqual(TOOL_RESULT_TEXT_MAX_CHARS);
+    expect(res.content[0].text.length).toBeGreaterThan(50_000);
+  });
+
   it("M5 정책 거부 → isError false · 거부 문장", async () => {
     const sandbox = { writePaths: ["/work"], denyWritePaths: [], denyReadPaths: ["/secret"], allowReadPaths: [] };
     const registry = returning("ok");
@@ -674,5 +682,38 @@ describe("CallTool 응답 — ToolOutcome·호출 상한 (T-1217)", () => {
     const { answer } = setup(returning("ok"));
     const degraded: McpSessionContext = { registry: makeRegistry(), degraded: true };
     await expect(answer("unknown-token", degraded)).rejects.toThrow(/degraded/);
+  });
+});
+
+/** T-2193 — 선언이 없으면 claude CLI 가 50,000자를 넘는 결과를 파일로 빼고 모델에는 앞 2KB 만 준다. */
+describe("tools/list 의 결과 크기 선언 (T-2193)", () => {
+  it("C3 모든 도구가 선언하고, 나머지 광고 항목은 그대로다", async () => {
+    const tokens = new InMemorySessionTokenRegistry();
+    const token = tokens.issue("project:p:cli");
+    const server = await startMcpToolServer({
+      tokens,
+      resolveSession: () => makeSession(makeRegistry()),
+      deps: allowAllDeps(),
+      bashLanes: new CommandLaneRegistry(),
+    });
+    try {
+      const res = await fetch(`http://127.0.0.1:${String(server.port)}/mcp`, {
+        method: "POST",
+        headers: { "x-sponge-token": token, "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      });
+      const raw = await res.text();
+      const line = raw.split("\n").find((l) => l.startsWith("data: "))?.slice("data: ".length) ?? raw;
+      const { tools } = (JSON.parse(line) as { result: { tools: Array<Record<string, unknown>> } }).result;
+      const known = await listKnownTools();
+      expect(known.length).toBeGreaterThan(0);
+      expect(tools.map((t) => t["name"])).toEqual(known.map((t) => t.name));
+      for (const tool of tools) {
+        expect(Object.keys(tool).sort()).toEqual(["_meta", "description", "inputSchema", "name"]);
+        expect(tool["_meta"]).toEqual({ "anthropic/maxResultSizeChars": TOOL_RESULT_TEXT_MAX_CHARS });
+      }
+    } finally {
+      await server.close();
+    }
   });
 });

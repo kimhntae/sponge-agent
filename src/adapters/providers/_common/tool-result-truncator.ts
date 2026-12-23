@@ -1,9 +1,6 @@
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
-import { MODEL_COPY } from "../../../contracts/model-copy/catalog.js";
 import { TOOL_OUTPUT_TOOL_NAME } from "../../../contracts/sessions/tool-output.js";
-import { sliceChars } from "../../../core/sessions/tool-output-ref.js";
-import { fillTemplate } from "../../../core/text/template.js";
-import { renderToolNames, type ToolNaming } from "../../../core/tools/tool-name-placeholder.js";
+import { cutToolResult, HEAD_RATIO, type ResultReader } from "../../../core/sessions/cut-tool-result.js";
 
 const TOOL_RESULT_LIMITS: Readonly<Record<string, number>> = {
   bash: 100_000,
@@ -12,7 +9,16 @@ const TOOL_RESULT_LIMITS: Readonly<Record<string, number>> = {
 };
 
 const DEFAULT_TOOL_RESULT_LIMIT = 200_000;
-const HEAD_RATIO = 0.6;
+
+/** Room for the line that marks the gap in a cut result (its numbers, the reference and the tool's name). */
+const GAP_LINE_ROOM = 1_000;
+
+/**
+ * The longest text `truncateToolResult` returns for any tool. The MCP server declares it to the claude CLI, which
+ * otherwise measures the result again with a smaller limit of its own (T-2193, `adapters/mcp/server/index.ts`).
+ */
+export const TOOL_RESULT_TEXT_MAX_CHARS =
+  Math.max(DEFAULT_TOOL_RESULT_LIMIT, ...Object.values(TOOL_RESULT_LIMITS)) + GAP_LINE_ROOM;
 
 /**
  * How much of this run's tool result the model reads when the result's tool line has a `tool_output` reference
@@ -23,7 +29,7 @@ const HEAD_RATIO = 0.6;
 export const TOOL_RESULT_REF_LIMIT = 8_000;
 
 /** The reference of the tool line a result was recorded as, and the attempt's naming for the gap's tool name. */
-export type RecordedResultRef = { readonly ref: string; readonly naming: ToolNaming };
+export type RecordedResultRef = ResultReader;
 
 /**
  * The tool result as the model reads it in this run.
@@ -31,7 +37,7 @@ export type RecordedResultRef = { readonly ref: string; readonly naming: ToolNam
  * With the reference of its recorded tool line, a result over its limit keeps its start (`HEAD_RATIO` of the limit)
  * and its end (the rest), the same split as the path without a reference, and the gap between them says how many
  * characters are missing, the full length, the reference and the offset the missing part starts at
- * (`toolHistory.gap`, T-1956) — so the model sees what a tool prints last (an exit code, stderr, a page's element
+ * (`cutToolResult`, T-1956) — so the model sees what a tool prints last (an exit code, stderr, a page's element
  * list) and can read exactly the missing part with `tool_output`. The tools do not know about the cut. `tool_output`'s
  * own result is never cut this way: its gap would point back at itself, and the tool already returns its text in
  * pieces.
@@ -54,22 +60,7 @@ export function truncateToolResult(
   if (recorded !== undefined && toolName !== TOOL_OUTPUT_TOOL_NAME) {
     const refLimit = sizedByArgument ? toolLimit : TOOL_RESULT_REF_LIMIT;
     if (content.length <= refLimit) return content;
-    const headPart = sliceChars(content, 0, Math.floor(refLimit * HEAD_RATIO));
-    const tailStart = content.length - (refLimit - headPart.end);
-    // `sliceChars` moves an edge inside a surrogate pair back; for the end part that would keep one character over the
-    // limit, so start after the pair instead.
-    const tailAt = sliceChars(content, tailStart, content.length);
-    const tailPart = tailAt.start < tailStart ? sliceChars(content, tailStart + 1, content.length) : tailAt;
-    const gap = renderToolNames(
-      fillTemplate(MODEL_COPY.messages.toolHistory.gap, {
-        omitted: tailPart.start - headPart.end,
-        total: content.length,
-        ref: recorded.ref,
-        offset: headPart.end,
-      }),
-      recorded.naming,
-    );
-    const truncated = `${headPart.text}\n${gap}\n${tailPart.text}`;
+    const truncated = cutToolResult(content, refLimit, recorded);
     logger?.info("tool_result_truncated", {
       toolName,
       originalSize: content.length,

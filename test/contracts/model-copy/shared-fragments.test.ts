@@ -69,15 +69,19 @@ describe("expandSharedCopy", () => {
   });
 });
 
+/** 한 문장 규칙의 예외 — `replyShape` 는 실측한 두 문장을 글자 그대로 쓴다. 나누면 함께 잰 덩어리가 갈라진다 (T-2191). */
+const TWO_SENTENCES: readonly string[] = ["replyShape"];
+
 describe("조각과 그 자리", () => {
-  it("C13 조각은 열한 키, 값마다 줄바꿈 없는 한 문장", () => {
+  it("C13 조각은 열한 키, 값마다 줄바꿈 없는 한 문장 — replyShape 만 정확히 두 문장", () => {
     expect(Object.keys(SHARED).sort()).toEqual([...KEYS]);
     for (const key of KEYS) {
       const text = SHARED[key];
       expect(text, key).not.toContain("\n");
       expect(text.endsWith("."), key).toBe(true);
-      // One sentence: no full stop followed by a space before the end (the `1:1` and backticks are not stops).
-      expect(text.slice(0, -1), key).not.toMatch(/\.\s/);
+      // A sentence break is a full stop followed by a space before the end (the `1:1` and backticks are not stops).
+      const breaks = text.slice(0, -1).match(/\.\s/g) ?? [];
+      expect(breaks, key).toHaveLength(TWO_SENTENCES.includes(key) ? 1 : 0);
     }
   });
 
@@ -161,11 +165,19 @@ describe("조각과 그 자리", () => {
     expect(prompts.projectHealth.body.split(SHARED.reportAsIs).length - 1).toBe(1);
   });
 
-  it("T-2011 S12 답의 모양 조각은 소유자·제3자 대화 줄에 한 번씩 있고 예약 실행 줄에는 없다", () => {
+  it("T-2191 A1 답의 모양 조각은 실측한 문장 그대로다", () => {
+    expect(SHARED.replyShape).toBe(
+      "Write for someone glancing at a chat on their phone: the answer first, in about 10 lines. Keep what matters to them, not everything you found, and use bullets, small tables and emoji to make it quick to read.",
+    );
+  });
+
+  it("T-2011 S12 답의 모양 조각은 소유자·제3자 대화 줄에 한 번씩 있고, 예약 실행 줄은 같은 문장을 소문자로 이어 한 번 적는다", () => {
     const { conversation } = loadPromptTemplates(PROMPTS_DIR).base;
     expect(conversation.owner.split(SHARED.replyShape).length - 1).toBe(1);
     expect(conversation.thirdParty.split(SHARED.replyShape).length - 1).toBe(1);
-    expect(conversation.scheduled).not.toContain(SHARED.replyShape);
+    // The scheduled line continues a clause, so it writes the sentence out in lower case; this keeps the two from drifting.
+    const continued = `: ${SHARED.replyShape.charAt(0).toLowerCase()}${SHARED.replyShape.slice(1)}`;
+    expect(conversation.scheduled.split(continued).length - 1).toBe(1);
   });
 
   it("C11 프롬프트 파일 — 읽은 글·파일 자리 줄이 조각을 한 번씩 싣고 자리 고유 사실을 남긴다 (K2~K4·K14)", () => {

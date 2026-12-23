@@ -98,7 +98,7 @@ export interface SessionStore {
   getSession(sessionKey: string): SessionSnapshot | null;
   /** Whether the conversation still exists in the seat's project. */
   hasConversation(sessionKey: string, sessionId: string): boolean;
-  /** Fills the conversation's picker line once, when it is still empty. */
+  /** Fills the conversation's picker line once, while it is still unknown (`isPreviewKnown`). */
   notePreview(sessionKey: string, sessionId: string, preview: string): void;
   getDiagnostics(): { sessionCount: number; sessions: SessionSnapshot[] };
   /** Adds one run's usage to that conversation. An unknown conversation is not created (it is logged). */

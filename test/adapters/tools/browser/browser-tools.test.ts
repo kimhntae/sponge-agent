@@ -781,7 +781,7 @@ describe("BrowserToolRegistry — 로그인한 창 승인 (PM-26, R-8)", () => {
     expect(asked[0]).toMatchObject({ kind: "browser", browser: { site: "a.com", window: "logged-in" } });
   });
 
-  it("PM-26 bypass 세션에서도 로그인한 창 승인을 묻는다", async () => {
+  it("PM-26 익명 창 승인만 있으면 로그인한 창 승인을 묻는다 (도구는 bypass 를 받지 않는다)", async () => {
     // 도구는 bypass 를 입력으로 받지 않는다 — 어느 세션이든 창 종류 승인이 없으면 승인 창이 뜬다.
     const { registry, asked, open } = loggedInSetup({ grants: [GRANT_ANONYMOUS], answer: () => "once" });
     await open(registry, "logged-in");
@@ -906,6 +906,15 @@ describe("BrowserToolRegistry — 로그인한 창의 행동 승인 (PM-29, R-4�
     expect(typed().map((c) => c.method)).toEqual(["Input.insertText"]);
   });
 
+  it("PM-29 한 번 허용한 치기도 다시 시키면 다시 묻고, 거부하면 더 치지 않는다", async () => {
+    const { registry, asked, typed, open } = loggedInSetup({ describes: [SEARCH_BOX], answer: (_request, n) => (n === 1 ? "once" : "deny") });
+    await open(registry, "logged-in");
+    await registry.executeTool("browser_type", { element: 2, text: "강남" });
+    expect(await registry.executeTool("browser_type", { element: 2, text: "강남" })).toBe(COPY.actionDenied);
+    expect(asked).toHaveLength(2);
+    expect(typed().map((c) => c.method)).toEqual(["Input.insertText"]);
+  });
+
   it("R-10 승인하는 사이 요소의 이름표가 바뀌면 누르지 않고 다시 읽으라고 답한다", async () => {
     const { registry, mouse, describedCalls, open } = loggedInSetup({ describes: [BUTTON, { ...BUTTON, label: "삭제" }] });
     await open(registry, "logged-in");
@@ -948,7 +957,7 @@ describe("BrowserToolRegistry — 로그인한 창의 행동 승인 (PM-29, R-4�
     expect(mouse().map((c) => c.params["type"])).toEqual(["mouseMoved", "mousePressed", "mouseReleased"]);
   });
 
-  it("PM-29 bypass 세션에서도 묻는다", async () => {
+  it("PM-29 로그인한 창의 누르기는 once 범위 하나로 묻는다 (도구는 bypass 를 보지 않는다)", async () => {
     // 도구는 bypass 를 보지 않는다 — 어느 세션이든 요청 한 건, 범위는 once 하나.
     const { registry, asked, open } = loggedInSetup();
     await open(registry, "logged-in");
@@ -1251,6 +1260,7 @@ describe("BrowserToolRegistry — 로그인한 창의 응답 읽기 (PM-27, T-14
     expect(list).toContain("1. POST 200 Fetch application/json 64B https://a.com/oauth/refresh");
     const saved = String(await registry.executeTool("browser_responses", { response: 1 }));
     expect(saved).toContain("TOKEN-SECRET");
+    expect(fs.readdirSync(responsesDir())).toHaveLength(1);
   });
 
   it("T-1494 도구 설명이 로그인한 창에서는 내주지 않는다고 말한다", () => {

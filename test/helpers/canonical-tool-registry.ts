@@ -85,7 +85,7 @@ export function createCanonicalToolRegistry(): ToolRegistry {
       // cron 도구는 owner가 직접 대화하는 세션에 등록된다 — gateway가 registrar를 주입하고
       // session-executor가 신뢰 좌표로 clamp한다. 정규 조립에는 항상 있다.
       cron: {
-        registrar: { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob: () => ({ ok: true }) as const },
+        registrar: { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, holdOneShot: () => () => {}, removeJob: () => ({ ok: true }) as const },
         // 사전 점검은 registrar 와 한 묶음(T-119) — 정규 조립에는 항상 있다.
         dryRun: passingDryRun(),
       },

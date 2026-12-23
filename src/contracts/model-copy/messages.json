@@ -60,6 +60,7 @@
     "trace": "({{total}} chars, returned when the tool ran; left out here to save space — read it with {{tool:tool_output}}, ref {{ref}})",
     "traceNoRef": "({{total}} chars, returned when the tool ran; left out here to save space)",
     "gap": "… [{{omitted}} of {{total}} chars omitted here — read them with {{tool:tool_output}}, ref {{ref}}, offset {{offset}}] …",
+    "gapNoRef": "… [{{omitted}} of {{total}} chars omitted here] …",
     "cutOff": "no result — cut off before it finished ({{why}}); it may have partly run, so check its effect before relying on or repeating it"
   },
   "turnLimit": {

@@ -30,7 +30,7 @@ type Props = {
  * Start banner. It does not show the folder the CLI was launched from, because that is not
  * the agent's workspace (project-fs-boundary D-A6). Instead, it shows the session's working
  * folder (`workspaceDir`) inside the box. The value arrives in the session.init response,
- * so ReplApp delays printing the banner until that value arrives.
+ * so ReplApp delays printing the banner until that value arrives, up to a limit (`BANNER_WAIT_MS`).
  *
  * With `character` the box gives way to the logo character and four lines beside it, as tall as the character.
  * Once printed (`<Static>`) its face never changes; until the conversation begins `LiveBanner` redraws it with

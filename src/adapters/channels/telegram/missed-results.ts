@@ -1,8 +1,10 @@
 /**
  * adapters/channels/telegram/missed-results.ts
  *
- * Turns the results a project's inbox kept (while the chat was on another project) into the text sent
- * after `/project use` brings the chat back. It reads like the CLI start screen
+ * Turns the results a project's inbox kept into the text sent to the chat. It is sent (by
+ * `owner-command-handler.ts`) after the chat moves to that project (`/project use`, the picker, a topic
+ * bound to it), before the run of a message the owner sends in their 1:1, and — without waiting for a message —
+ * after receiving recovers and on a retry after a failed send. It reads like the CLI start screen
  * (`adapters/channels/cli/missed-notifications.ts`): a count line, then one `[MM-DD HH:mm · <kind>] <text>`
  * entry per result, oldest first. The kind label keeps a notice from reading as a cron result (T-235). The two stay separate on purpose: the CLI lays each entry out as its own
  * system message with a warning color, Telegram sends one message that the sender splits. Findings about the

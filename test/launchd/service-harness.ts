@@ -13,7 +13,7 @@ import { dataLayout } from "../../src/core/config/data-layout.js";
 import { LAUNCHD_LABEL } from "../../src/core/daemon/service-definition.js";
 import { launchdPlistPath } from "../../src/platform/daemon/service-manager.js";
 import { gatewayOneShotRequest } from "../../src/adapters/channels/cli/gateway-rpc.js";
-import { CLEARED_ENV } from "../helpers/gateway-boot.js";
+import { CLEARED_ENV } from "../helpers/cleared-env.js";
 import { BIN } from "../helpers/git-env.js";
 import { assertDisposableRunner } from "./disposable-runner.js";
 import { openTerminal, type Terminal } from "./terminal.js";

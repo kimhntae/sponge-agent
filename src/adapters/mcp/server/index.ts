@@ -10,7 +10,7 @@
  * comes back here, execution takes the existing `executeToolCall` path and all those axes are
  * restored at once.
  *
- * Three design decisions:
+ * Four design decisions:
  * - **Low-level `Server` API**. The high-level `McpServer` requires zod, but sponge uses TypeBox
  *   and zod is not a direct dependency. The low-level API takes JSON Schema as-is (verified 2026-08-09).
  * - **Prefix normalization happens at this single point.** Claude Code calls tools as `mcp__sponge__bash`,
@@ -18,6 +18,13 @@
  *   and the call **silently passes through**. Its inverse lives here too: the `{{tool:x}}` placeholders in
  *   tool descriptions, schemas, results and refusals are filled with `spongeMcpToolName`, the only name this
  *   model can call (T-1181).
+ * - **Results are cut by sponge only** (T-2193). The CLI measures every MCP text result again: over 50,000 characters it
+ *   saves the result under `~/.claude/projects/…/tool-results/` and gives the model the path and the first 2 KB
+ *   (measured 2026-12-23, claude 2.1.357; over 100,000 an error with the path). That file is outside what a session may
+ *   read, so the model was refused and told the user about it instead of answering — a 50,000-character `web_fetch`
+ *   did this in 4 of 4 runs. So every advertised tool declares the longest text sponge sends
+ *   (`TOOL_RESULT_TEXT_MAX_CHARS`) in the `_meta` field the CLI documents for it; `MAX_MCP_OUTPUT_TOKENS` does not move
+ *   the 50,000. A result with a picture is not covered: the CLI's token limit still holds (`core/browser/screen-walk.ts`).
  * - **Fixed 127.0.0.1 binding.** This endpoint is a surface that can execute every sponge tool.
  */
 import http from "node:http";
@@ -38,6 +45,7 @@ import {
   type ExecutorDeps,
   type ToolOutcome,
 } from "../../providers/_common/tool-executor.js";
+import { TOOL_RESULT_TEXT_MAX_CHARS } from "../../providers/_common/tool-result-truncator.js";
 import { MODEL_COPY } from "../../../contracts/model-copy/catalog.js";
 import { fillTemplate } from "../../../core/text/template.js";
 import type { SessionTokenRegistry } from "./session-tokens.js";
@@ -46,6 +54,8 @@ import type { CommandLaneRegistry } from "../../../core/concurrency/command-lane
 /** Never expose externally: this endpoint can execute every sponge tool. */
 const BIND_HOST = "127.0.0.1";
 const TOKEN_HEADER = "x-sponge-token";
+/** The CLI's documented per-tool limit for a text result, in characters; it accepts at most 500,000. */
+const MAX_RESULT_SIZE_META = "anthropic/maxResultSizeChars";
 
 /**
  * The most tool calls one claudecode run may make — the counterpart of the API loop's turn limit, kept here
@@ -304,6 +314,7 @@ function buildServer(
         name: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema as { type: "object" },
+        _meta: { [MAX_RESULT_SIZE_META]: TOOL_RESULT_TEXT_MAX_CHARS },
       })),
     };
   });

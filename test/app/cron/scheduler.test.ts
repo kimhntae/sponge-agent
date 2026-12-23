@@ -738,6 +738,8 @@ describe("CronScheduler — 바쁜 세션 skip (큐에 쌓지 않는다)", () =>
     expect(submit.mock.calls[0]![0]).toMatchObject({ skipIfBusy: true });
     // C7·TR-16 (T-1920·T-2020): a scheduled run sends the tool lines of its earlier runs as traces.
     expect(submit.mock.calls[0]![0]).toMatchObject({ pastToolLines: "trace" });
+    // PL-11 (T-2153): and only the last five of those runs.
+    expect(submit.mock.calls[0]![0]).toMatchObject({ pastRunLimit: 5 });
     const state = scheduler.getState("s1");
     expect(state?.lastStatus).toBe("skipped");
     expect(state?.consecutiveErrors).toBe(0); // 실패가 아니므로 백오프 없음

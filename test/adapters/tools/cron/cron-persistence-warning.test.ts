@@ -31,7 +31,7 @@ function countOf(haystack: string, needle: string): number {
 
 async function register(locale: "ko" | "en", report: CronDryRunReport) {
   const addJob = vi.fn<CronRegistrar["addJob"]>(() => ({ ok: true }));
-  const registrar: CronRegistrar = { addJob, updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob: () => ({ ok: true }) as const, listJobs: () => [] };
+  const registrar: CronRegistrar = { addJob, updateJob: () => ({ ok: false, reason: "not-found" }) as const, holdOneShot: () => () => {}, removeJob: () => ({ ok: true }) as const, listJobs: () => [] };
   const notice = vi.fn();
   const registry = createCronToolRegistry({
     locale,

@@ -483,8 +483,8 @@ function PermissionDialog({
   const labels = options.map((o, i) => (preCheck ? `${i + 1}. ${o.label}` : o.label));
   // Path lines are never cut (T-1405): this window can grant a session, persistent or folder approval, so every
   // path it covers stays on screen, wrapped, like the command (T-1389). Only the once-only bodies below give up
-  // rows; when paths and command alone exceed the terminal, the window overflows and the T-1158 flicker returns
-  // for that case only, accepted by the user (2026-11-19).
+  // rows; when paths and command alone exceed the terminal, the window runs past its top and the user scrolls up to
+  // read the rest (accepted by the user, 2026-11-19; `live-overflow.ts` prints those rows once).
   const pathLines = paths.map((p) => `[${text.mode[p.mode]}] ${p.path}`);
   // Each block keeps its first line, which says what is being asked.
   const body = fitBody(

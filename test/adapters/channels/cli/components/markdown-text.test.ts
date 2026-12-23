@@ -5,7 +5,9 @@
 import { describe, it, expect } from "vitest";
 import React from "react";
 import { Text, renderToString } from "ink";
-import { AssistantText, assistantTextRows } from "../../../../../src/adapters/channels/cli/components/MarkdownText.js";
+import { AssistantRows, AssistantText, answerLayout, assistantTextRows, linesInRows } from "../../../../../src/adapters/channels/cli/components/MarkdownText.js";
+import { finalMarkdownPrefix } from "../../../../../src/core/text/markdown.js";
+import { markdownLines } from "../../../../../src/adapters/channels/cli/markdown-lines.js";
 import { ChatEntryRow } from "../../../../../src/adapters/channels/cli/components/ChatLog.js";
 
 const draw = (text: string, columns: number, mark = "🧽"): string =>
@@ -53,11 +55,82 @@ describe("AssistantText", () => {
   });
 });
 
+describe("AssistantRows — 보일 행에 걸친 줄만 그린다 (T-2218)", () => {
+  const LAID_OUT: Record<string, string> = {
+    ...ANSWERS,
+    blankEnds: "\n\n앞뒤가 빈 답\n\n",
+    foldedMiddle: `첫 줄\n${"가운데 접히는 줄 ".repeat(12)}\n\n끝 줄`,
+  };
+
+  for (const [name, text] of Object.entries(LAID_OUT)) {
+    for (const columns of [40, 80]) {
+      it(`L1·L2 어느 행 범위든 전체를 그려 자른 것과 같다 — ${name} · ${columns}칸`, () => {
+        const layout = answerLayout(text, columns);
+        const whole = draw(text, columns).split("\n");
+        expect(layout.lineRows.reduce((sum, rows) => sum + rows, 0)).toBe(layout.rows);
+        expect(layout.rows).toBe(assistantTextRows(text, columns));
+        expect(layout.rows).toBe(whole.length);
+        const wrong: string[] = [];
+        for (let from = 0; from < layout.rows; from++) {
+          for (let to = from + 1; to <= layout.rows; to++) {
+            const mark = React.createElement(Text, null, "🧽");
+            const rows = renderToString(React.createElement(AssistantRows, { layout, from, to, mark }), { columns }).split("\n");
+            if (rows.join("\n") !== whole.slice(from, to).join("\n")) wrong.push(`${from}-${to}`);
+          }
+        }
+        expect(wrong).toEqual([]);
+      });
+    }
+  }
+
+  it("L3 걸친 줄만 고른다", () => {
+    const lineRows = [1, 3, 1, 2, 1];
+    expect(linesInRows(lineRows, 0, 8)).toEqual({ first: 0, end: 5, offset: 0 });
+    expect(linesInRows(lineRows, 2, 5)).toEqual({ first: 1, end: 3, offset: 1 });
+    expect(linesInRows(lineRows, 4, 6)).toEqual({ first: 2, end: 4, offset: 0 });
+    const long = answerLayout(ANSWERS["longKorean"]! + "\n짧은 줄".repeat(200), 40);
+    const middle = linesInRows(long.lineRows, 100, 120);
+    expect(middle.end - middle.first).toBeLessThanOrEqual(20);
+  });
+});
+
 describe("ChatEntryRow — 답", () => {
   it("평문 답은 지금처럼 🧽 뒤에 그대로", () => {
     const out = renderToString(
       React.createElement(ChatEntryRow, { entry: { id: "a", type: "assistant", text: "history-assistant-line" }, earlierAttemptLabel: "" }),
     );
     expect(out).toContain("🧽 history-assistant-line");
+  });
+});
+
+describe("확정 앞부분의 그림 (T-2187)", () => {
+  // Pieces that change shape with what follows, in many orders (a fixed generator, so a failure repeats).
+  const PIECES = ["문단 **굵게** 와 `code`", "", "# 제목", "| a | b |", "|---|---|", "| 긴 칸 내용 | 2 |", "```js", "```", "x | y", "- 목록",
+    "> 인용 | 줄", "1. 번호", "---", "   ", "긴 줄 ".repeat(30), "**안 닫힘", "a|b", "const a = b || c;"];
+  let seed = 7;
+  const pick = (n: number): number => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  const documents = [
+    ["# 제목", "", "문단", "", "- 하나", "- 둘", "> 인용", "", "| 이름 | 설명 |", "|---|---|", "| 가 | 짧음 |", "| 나 | 훨씬 긴 설명 줄 |", "",
+      "```ts", "const a = 1;", "", "const b = a || 2;", "", "```", "끝 줄"].join("\n"),
+    ...Array.from({ length: 150 }, () => Array.from({ length: 3 + pick(12) }, () => PIECES[pick(PIECES.length)]!).join("\n")),
+  ];
+
+  it.each([40, 80])("어느 글자에서 잘라도 그 앞부분은 전체 그림의 앞부분이다 — %i칸", (width) => {
+    let compared = 0;
+    const wrong: string[] = [];
+    for (const markdown of documents) {
+      const whole = markdownLines(markdown, width).map((line) => JSON.stringify(line));
+      let before = "";
+      for (let i = 1; i <= markdown.length; i++) {
+        const prefix = finalMarkdownPrefix(markdown.slice(0, i));
+        if (prefix === "" || prefix === before) continue;
+        before = prefix;
+        compared++;
+        const drawn = markdownLines(prefix, width).map((line) => JSON.stringify(line));
+        if (drawn.some((line, row) => line !== whole[row])) wrong.push(markdown.slice(0, i));
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(compared).toBeGreaterThan(500);
   });
 });

@@ -18,10 +18,14 @@ sponge's base instructions — placed first in the system prompt of every sessio
   section was not followed: models declined from their tool list without reading (measured 2026-12-06, T-1901).
   It names the no-tool case first: with the condition first, models read before declining; without it, or with
   a reason added, more declined from their tool list (measured 2026-12-07, T-1906).
-- The reply shape of a conversation (answer first, a shared caveat once) is one shared sentence on the owner's and the
-  third-party line. "conversationNoTables" follows either line only in a channel that cannot show a table, before
-  the guide sentence. The scheduled line has a shape of its own. Both wordings were picked by measurement
-  (2026-12-13, T-2011): "use a list instead" left some tables, "never tables" left none.
+- The reply shape (a chat glanced at on a phone, about 10 lines) is one shared fragment on the owner's and the
+  third-party line. The scheduled line writes the same words out, after the clause that lets the instruction or
+  PROJECT.md choose another shape, and adds the line for the sources. The wording is kept exactly as measured
+  (2026-12-23, T-2191): longer rules were no shorter overall, and "Leave out what they did not ask about" dropped an
+  air-quality warning in 4 of 4 runs where "Keep what matters to them" kept it in 4 of 4.
+- "conversationNoTables" follows the owner's or the third-party line only in a channel that cannot show a table,
+  before the guide sentence. Its wording was measured too (2026-12-13, T-2011): "use a list instead" left some
+  tables, "never tables" left none.
 - The "today" line goes right before the language line, in conversations and in scheduled runs that start on time (a
   late one is told its dates in its message, T-2027), never into the body: the date
   changes every day and the body is cached. Measured 2026-12-14 (T-2019): without it, API haiku wrote yesterday's
@@ -128,7 +132,7 @@ Conversation: {{channel}} — a 1:1 conversation with the owner. Commands the ow
 Even when no tool covers a request, read the sponge guide before declining it.
 
 <!-- section: conversationScheduled -->
-Conversation: scheduled run — an instruction the owner registered in advance. The result goes to the owner only. Your reply in this run is itself the message delivered to the owner, so write it as that message. Unless the instruction or PROJECT.md asks for another shape, use this shape: first, the conclusion in one line; then sections, each opened by a bold heading that starts with an emoji and followed by short `-` bullets; last, a single line holding both the sources and the lookup time (no separate sources section). No tables unless the instruction asks for one; caveats (such as notes on the looked-up values) go after the conclusion, not before it. Personal memory (memory.md, todo.md, the daily log) and the user profile are not available in this run; if the instruction needs them, say in the result that that part could not be done.
+Conversation: scheduled run — an instruction the owner registered in advance. The result goes to the owner only. Your reply in this run is itself the message delivered to the owner, so write it as that message. Unless the instruction or PROJECT.md asks for another shape: write for someone glancing at a chat on their phone: the answer first, in about 10 lines. Keep what matters to them, not everything you found, and use bullets, small tables and emoji to make it quick to read. End with a single line holding both the sources and the lookup time. Personal memory (memory.md, todo.md, the daily log) and the user profile are not available in this run; if the instruction needs them, say in the result that that part could not be done.
 
 <!-- section: conversationThirdParty -->
 Conversation: {{channel}} — a conversation that includes people other than the owner. {{shared:replyShape}}

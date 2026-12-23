@@ -15,6 +15,7 @@ import { InMemoryStructuredLogger } from "../../../../src/platform/observability
 import { skeletonPointFolderName } from "../../../../src/platform/projects/skeleton-restore-point.js";
 import { ProjectStore } from "../../../../src/platform/projects/store.js";
 import { SystemJobRunHistoryStore } from "../../../../src/platform/system-jobs/run-history-store.js";
+import { SystemJobStateStore } from "../../../../src/platform/system-jobs/state-store.js";
 import { cleanupDir, makeTempDir } from "../../../helpers/temp-dir.js";
 
 const ADVANCED: DistillOutcome = { status: "advanced", distilledUntil: "2026-07-05", logFiles: 1 };
@@ -164,6 +165,30 @@ describe("등록과 시작 순서 (R12)", () => {
     const lines = fs.readFileSync(historyFile, "utf-8").trim().split("\n").map((line) => JSON.parse(line) as { job: string; llmCalls: number });
     expect(lines.map((line) => line.job).sort()).toEqual(["daily-summary", "distill", "structure-review"]);
     expect(lines.filter((line) => line.job !== "daily-summary").every((line) => line.llmCalls === 1)).toBe(true);
+  });
+
+  it("WM-04 (옛 TC-SJOB-01) 꺼져 있던 동안 놓친 회차는 기동 직후 missed 로 한 번 돌고, 증류가 구조 점검보다 먼저이며, 이력과 마지막 실행이 남는다", async () => {
+    makeProjects("alpha");
+    const states = new SystemJobStateStore({ dataDir });
+    const lastRan = (daysAgo: number) => ({ lastRunAt: new Date(Date.now() - daysAgo * DAY).toISOString(), consecutiveFailures: 0 });
+    states.write("alpha", { distill: lastRan(3), "structure-review": lastRan(30) });
+    execute = vi.fn(async () => ({ assistantText: "", usage: { inputTokens: 10, outputTokens: 5, model: "m-1" } }));
+    const before = Date.now();
+    register(build(), fakeModelDeps().model);
+    await vi.waitFor(() => expect(completed("structure-review", "alpha")).toHaveLength(1));
+
+    const runs = logger.snapshot().filter((e) => String(e.event).startsWith("system_jobs.run.") && (e["job"] === "distill" || e["job"] === "structure-review"));
+    expect(runs.map((e) => [e.event, e["job"], e["trigger"]])).toEqual([
+      ["system_jobs.run.start", "distill", "missed"],
+      ["system_jobs.run.completed", "distill", "missed"],
+      ["system_jobs.run.start", "structure-review", "missed"],
+      ["system_jobs.run.completed", "structure-review", "missed"],
+    ]);
+    const lines = fs.readFileSync(dataLayout(dataDir).projectState("alpha").systemJobRunsFile, "utf-8").trim().split("\n").map((raw) => JSON.parse(raw) as { job: string });
+    expect(lines.filter((line) => line.job === "distill")).toEqual([
+      expect.objectContaining({ trigger: "missed", outcome: "done", llmCalls: 1, tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }, model: "m-1" }),
+    ]);
+    expect(Date.parse(states.read("alpha")["distill"]?.lastRunAt ?? "")).toBeGreaterThanOrEqual(before);
   });
 
   it("R12 start() 는 등록 전에 불리지 않고 두 작업이 등록된 뒤 한 번 불린다", () => {

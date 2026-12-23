@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import "./test/helpers/vitest-path-env.js";
 import "./test/helpers/vitest-secret-env.js";
 
 /**

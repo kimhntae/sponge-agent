@@ -307,12 +307,15 @@ export class DistillationService {
     if (result.kind === "failed") {
       this.deps.logger.warn("project.distill.llm_error", {
         projectId,
+        provider: this.deps.provider,
+        model: this.deps.model,
         reason: result.reason,
         ...(result.reason === "error" ? { error: result.errorName, errorKind: result.errorKind } : {}),
       });
     }
     if (result.kind === "cut") {
-      this.deps.logger.warn("project.distill.llm_error", { projectId, reason: "cut", why: result.why });
+      const { provider, model } = this.deps;
+      this.deps.logger.warn("project.distill.llm_error", { projectId, provider, model, reason: "cut", why: result.why });
     }
     return result;
   }

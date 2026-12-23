@@ -7,6 +7,9 @@ import { FileBackedSessionStore } from "../../../src/app/agent/file-session-stor
 import { InMemorySessionStore } from "../../helpers/in-memory-session-store.js";
 import { dataLayout } from "../../../src/core/config/data-layout.js";
 import { normalizeStoreSessionKey, projectIdOfSessionKey } from "../../../src/core/routing/session-key.js";
+import { previewOf } from "../../../src/core/sessions/conversation-list.js";
+import { renderProjectKickoff } from "../../../src/core/projects/kickoff.js";
+import { realPrompts } from "../../helpers/prompt-templates.js";
 
 describe("FileBackedSessionStore", () => {
   let tempDir: string;
@@ -664,6 +667,9 @@ function addTurn(store: ResumeStore, key: string, preview: string): string {
   return sessionId;
 }
 
+/** What an older build stored as the picker line of a new project's conversation (T-2176). */
+const KICKOFF_PREVIEW = previewOf(renderProjectKickoff(realPrompts().projectKickoff, "crawl"));
+
 /** The rows other than the conversation the seat shows. */
 function closedRows(store: ResumeStore, key: string) {
   return store.listClosedSessions(key).filter((item) => item.current !== true);
@@ -764,6 +770,16 @@ describe.each([
     expect(listed).toHaveLength(21);
     expect([...listed].sort()).toEqual([...seen].sort());
   });
+
+  it("S-1·S-2 저장된 시작 지시문은 사용자가 친 첫 글로 한 번만 바뀐다 (T-2176)", () => {
+    const store = make(tempDir);
+    const id = addTurn(store, KEY, KICKOFF_PREVIEW);
+    const shown = () => store.listClosedSessions(KEY).find((item) => item.sessionId === id)?.preview;
+    store.notePreview(KEY, id, "첫 글");
+    expect(shown()).toBe("첫 글");
+    store.notePreview(KEY, id, "둘째 글");
+    expect(shown()).toBe("첫 글");
+  });
 });
 
 describe("FileBackedSessionStore — 대화 목록의 영속 (/resume)", () => {
@@ -831,6 +847,48 @@ describe("FileBackedSessionStore — 대화 목록의 영속 (/resume)", () => {
     const reread = new FileBackedSessionStore({ dataDir: tempDir, files: new SessionStoreFiles(), conversationFiles: new ConversationListFiles() });
     expect(reread.getSession(KEY)!.sessionId).toBe(a);
     expect(reread.listClosedSessions(KEY)).toEqual(expectedList);
+  });
+
+  /** Two conversations on disk, the current one holding the start instruction as its picker line. */
+  async function seedKickoffPreview(): Promise<{ file: string; id: string; open: () => ResumeStore }> {
+    const open = (): ResumeStore =>
+      new FileBackedSessionStore({ dataDir: tempDir, files: new SessionStoreFiles(), conversationFiles: new ConversationListFiles() });
+    const store = open();
+    addTurn(store, KEY, "다른 대화");
+    await store.resetSession(KEY);
+    const id = addTurn(store, KEY, "나중에 바꿀 값");
+    await store.settleProject("main");
+    const file = dataLayout(tempDir).projectState("main").conversationListFile;
+    const doc = JSON.parse(fs.readFileSync(file, "utf-8"));
+    doc.conversations[id].preview = KICKOFF_PREVIEW;
+    fs.writeFileSync(file, JSON.stringify(doc));
+    return { file, id, open };
+  }
+
+  it("S-3 디스크에 남은 시작 지시문만 바뀌고 다른 대화와 나머지 칸은 그대로다 (T-2176)", async () => {
+    const { file, id, open } = await seedKickoffPreview();
+    const expected = JSON.parse(fs.readFileSync(file, "utf-8"));
+    expected.conversations[id].preview = "첫 글";
+    const store = open();
+    store.notePreview(KEY, id, "첫 글");
+    await store.settleProject("main");
+    expect(JSON.parse(fs.readFileSync(file, "utf-8"))).toEqual(expected);
+    expect(open().listClosedSessions(KEY).find((item) => item.sessionId === id)?.preview).toBe("첫 글");
+  });
+
+  it("S-4 두 스토어가 같은 시작 지시문을 읽어 두었어도 먼저 적은 글이 남는다 (T-2176)", async () => {
+    const { file, id } = await seedKickoffPreview();
+    // One file object for both, as assembly wires it: the read cache and the write queue are shared.
+    const conversationFiles = new ConversationListFiles();
+    const [a, b] = [0, 1].map(() => new FileBackedSessionStore({ dataDir: tempDir, files: new SessionStoreFiles(), conversationFiles })) as [ResumeStore, ResumeStore];
+    for (const store of [a, b]) {
+      expect(store.listClosedSessions(KEY).find((item) => item.sessionId === id)?.preview).toBe(KICKOFF_PREVIEW);
+    }
+    a.notePreview(KEY, id, "첫 글");
+    await a.settleProject("main");
+    b.notePreview(KEY, id, "둘째 글");
+    await b.settleProject("main");
+    expect(JSON.parse(fs.readFileSync(file, "utf-8")).conversations[id].preview).toBe("첫 글");
   });
 });
 

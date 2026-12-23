@@ -186,5 +186,6 @@ export function createCronRegistrar(scheduler: CronScheduler): CronRegistrar {
     listJobs: (sessionKey?: string) => scheduler.listJobs(sessionKey),
     removeJob: (id: string) => scheduler.removeJob(id),
     updateJob: (id, patch) => scheduler.updateJob(id, patch),
+    holdOneShot: (id) => scheduler.holdOneShot(id),
   };
 }

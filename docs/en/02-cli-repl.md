@@ -408,6 +408,8 @@ so that there is no path at all for contaminated content to induce removal of a 
 
 If you paste a single line that ends with a newline, it is sent right away as if you had pressed Enter. A multi-line paste (a newline in the middle) goes into the input box as it is.
 
+If what you typed does not fit in the terminal's height, the input box shows only a part of it that follows the cursor. The first line stays, and under it `… N above · M below` tells how many lines are left out (counted as folded on screen; on a very low terminal only the lines around the cursor are shown). Move the cursor with `←` / `→` to see the hidden part; sending it sends the whole text.
+
 When you start input with `/`, command candidates are shown as autocomplete suggestions (navigate with ↑↓, accept with `Tab`). For a **skill** candidate, `Enter` only fills in `/name ` (so you can continue writing the request), and for a built-in command (such as `/clear`) it runs immediately. A valid `/name` at the very start of the input box, and a skill name in the middle of a sentence, are shown in a different color.
 
 Built-in commands with subcommands show their form where you type. In the suggestion list the selected row carries the form before the description, as in `/project [list|use <name>|…]`, and after you type a space following the name (`/project `) one line with the form and the description stays under the input box. On a narrow terminal the end is cut to fit — the full forms are in `/help`.

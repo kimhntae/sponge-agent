@@ -1,6 +1,6 @@
 {
   "name": "sponge-agent",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "A personal AI agent that works on your own computer — from Telegram or the terminal, in the same conversation",
   "license": "MIT",
   "repository": {
@@ -51,7 +51,7 @@
     "grammy": "1.48.0",
     "ink": "^8.0.0",
     "js-yaml": "^4.3.2",
-    "linkedom": "^0.18.12",
+    "linkedom": "^0.18.15",
     "minimatch": "^11.0.9",
     "openai": "^6.37.0",
     "react": "^19.3.1",

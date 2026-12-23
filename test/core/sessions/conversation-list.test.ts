@@ -4,6 +4,7 @@ import {
   conversationPreview,
   conversationsForSeat,
   decideEnter,
+  isPreviewKnown,
   latestAttachable,
   leaveConversation,
   newConversation,
@@ -12,6 +13,8 @@ import {
   type ConversationList,
 } from "../../../src/core/sessions/conversation-list.js";
 import type { ConversationItem, ConversationKind } from "../../../src/contracts/sessions/conversation-list-file.js";
+import { renderProjectKickoff } from "../../../src/core/projects/kickoff.js";
+import { realPrompts } from "../../helpers/prompt-templates.js";
 
 const CLI = "project:main:cli:main";
 const TG = "project:main:tg:42";
@@ -238,5 +241,47 @@ describe("conversation-list — preview (옛 closed-sessions 에서 옮김)", ()
     expect(conversationPreview(entries)).toBe("그다음 질문");
     expect(conversationPreview(entries.slice(0, 2))).toBe("요약 내용");
     expect(conversationPreview([])).toBe("");
+  });
+});
+
+describe("conversation-list — 새 프로젝트의 시작 지시문은 미리보기가 아니다 (T-2176)", () => {
+  const kickoffOf = (name: string): string => renderProjectKickoff(realPrompts().projectKickoff, name);
+  const kickoff = { role: "user", text: kickoffOf("crawl"), runId: "run-1" };
+  const draft = { role: "assistant", text: "초안입니다", runId: "run-1" };
+  const typed = { role: "user", text: "크롤러 만들어 줘", runId: "run-2" };
+  const seed = [
+    { role: "user", text: "Continuing from the compact summary", runId: "compact-1" },
+    { role: "assistant", text: "요약 내용", runId: "compact-1" },
+  ];
+
+  it("L-1 시작 지시문 뒤에 사용자가 친 첫 글을 보인다", () => {
+    expect(conversationPreview([kickoff, draft, typed])).toBe("크롤러 만들어 줘");
+  });
+
+  it("L-2 시작 지시문과 초안 답뿐이면 빈 값이다 — 초안을 요약으로 보이지 않는다", () => {
+    expect(conversationPreview([kickoff, draft])).toBe("");
+  });
+
+  it("L-3 압축 요약과 시작 지시문뿐이면 요약을 보인다", () => {
+    expect(conversationPreview([...seed, kickoff, draft])).toBe("요약 내용");
+  });
+
+  it("L-4 압축 요약과 시작 지시문 뒤의 사용자 글이 요약보다 먼저다", () => {
+    expect(conversationPreview([...seed, kickoff, draft, { role: "user", text: "그다음 질문", runId: "run-2" }])).toBe("그다음 질문");
+  });
+
+  it("L-5 `[sponge]` 로 시작해도 사용자가 친 글은 그대로 보인다", () => {
+    expect(conversationPreview([{ role: "user", text: "[sponge] 이게 뭐야?", runId: "run-1" }])).toBe("[sponge] 이게 뭐야?");
+  });
+
+  it("L-6 시작 지시문보다 먼저 친 글이 있으면 그 글이다", () => {
+    expect(conversationPreview([{ ...typed, runId: "run-0" }, kickoff, draft])).toBe("크롤러 만들어 줘");
+  });
+
+  it("L-7 isPreviewKnown — 빈 값과 (잘린) 시작 지시문은 아직 모르는 값이다", () => {
+    expect(isPreviewKnown("")).toBe(false);
+    expect(isPreviewKnown(previewOf(kickoffOf("crawl")))).toBe(false);
+    expect(isPreviewKnown(previewOf(kickoffOf("긴".repeat(100))))).toBe(false);
+    expect(isPreviewKnown("크롤러 만들어 줘")).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { truncateToolResult } from "../../../../src/adapters/providers/_common/tool-result-truncator.js";
+import { TOOL_RESULT_TEXT_MAX_CHARS, truncateToolResult } from "../../../../src/adapters/providers/_common/tool-result-truncator.js";
 import type { StructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import { MODEL_COPY } from "../../../../src/contracts/model-copy/catalog.js";
 import { fillTemplate } from "../../../../src/core/text/template.js";
@@ -250,5 +250,32 @@ describe("truncateToolResult — 참조 있으면 앞 60%·뒤 40% + 가운데 �
     const cut = truncateToolResult("n".repeat(20_000), "bash", undefined, { ref: REF, naming });
     expect(cut).toContain(gapLine(12_000, 20_000, 4_800, naming));
     expect(cut).toContain("mcp__sponge__tool_output");
+  });
+});
+
+/** T-2193 — MCP 서버가 claude CLI 에 선언하는 값. 잘린 글이 이보다 길면 CLI 가 다시 파일로 뺀다. */
+describe("TOOL_RESULT_TEXT_MAX_CHARS (T-2193)", () => {
+  const huge = "h".repeat(10_000_000);
+  const recorded = { ref: "abcd1234#99999", naming: (name: string): string => `mcp__sponge__${name}` };
+
+  it.each([
+    ["bash", false],
+    ["web_fetch", true],
+    ["unknown_tool", false],
+  ])("C1 %s 의 잘린 글은 참조가 있든 없든 선언 값을 넘지 않는다", (tool, sized) => {
+    for (const ref of [undefined, recorded]) {
+      expect(truncateToolResult(huge, tool, undefined, ref, sized).length).toBeLessThanOrEqual(TOOL_RESULT_TEXT_MAX_CHARS);
+    }
+  });
+
+  it("C1 선언 값을 지키려고 도구 한도보다 더 자르지 않는다", () => {
+    expect(truncateToolResult(huge, "web_fetch", undefined, recorded, true).length).toBeGreaterThan(200_000);
+    expect(truncateToolResult(huge, "web_fetch", undefined, undefined, true).length).toBeGreaterThan(200_000);
+    expect(truncateToolResult(huge, "unknown_tool").length).toBeGreaterThan(200_000);
+  });
+
+  it("C4 값은 201,000 — CLI 기본 50,000 보다 크고 CLI 가 받는 최대 500,000 이하", () => {
+    expect(TOOL_RESULT_TEXT_MAX_CHARS).toBe(201_000);
+    expect(TOOL_RESULT_TEXT_MAX_CHARS).toBeLessThanOrEqual(500_000);
   });
 });

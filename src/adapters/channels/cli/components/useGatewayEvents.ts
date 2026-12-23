@@ -42,7 +42,7 @@ export function useGatewayEvents(params: {
   runStartRef: MutableRefObject<number | null>;
   setRunStartTime: (value: number | null) => void;
   compactPendingRef: MutableRefObject<boolean>;
-  /** Clears the terminal and remounts `<Static>`; a restored conversation is printed from the top. */
+  /** Clears the terminal and remounts `<Static>`; not called for the first join. */
   resetScreen: () => void;
   text: CliText["repl"];
   /** Live output of a running `!command`; `null` when it ended (T-1067). */
@@ -123,10 +123,17 @@ export function useGatewayEvents(params: {
       dispatch({ type: "PERMISSION_CHALLENGE", requestId, challenge });
     const onPermissionSettled = (requestId: string, reason: string | undefined) =>
       dispatch({ type: "PERMISSION_SETTLED", requestId, reason });
+    // The old conversation leaves the screen as a whole, so the clear and the remount go before the new lines. The
+    // first join has no old conversation: the clear would only take the shell history from before `sponge chat`
+    // (T-2190), so its lines are printed below what is there (`changeConversation` in the reducer adds them).
+    const clearOldConversation = (why: ConversationChange): void => {
+      if (why !== "join") resetScreen();
+    };
     // The screen moves to an empty conversation: another window's `/clear` (the same clear and remount as this
-    // window's own, `slash-actions.ts`) or a `/project` switch to a conversation with no lines yet.
+    // window's own, `slash-actions.ts`), a `/project` switch to a conversation with no lines yet, or a first join
+    // that has none to show.
     const onSessionCleared = (why: ConversationChange = "elsewhere", indicators?: ConversationIndicators) => {
-      resetScreen();
+      clearOldConversation(why);
       dispatch({ type: "CONVERSATION_CHANGED", why, entries: [], ...(indicators !== undefined ? { indicators } : {}) });
     };
     const onSystemMessage = (text: string, severity?: "info" | "warning", toolResultText?: string) =>
@@ -141,9 +148,9 @@ export function useGatewayEvents(params: {
     const onSessionsReceived = (sessions: SessionPickerEntry[]) => dispatch({ type: "SESSION_PICKER_OPEN", sessions });
     const onProjectPrompt = (prompt: ProjectPrompt) => dispatch({ type: "PROJECT_PROMPT_OPEN", prompt });
     // The screen moves to a conversation with lines (`/resume`, a switch, the first join, another window's
-    // `/resume`): the old screen is replaced as a whole, so the clear and the remount go first.
+    // `/resume`).
     const onSessionRestored = (entries: ChatEntry[], why: ConversationChange = "resume") => {
-      resetScreen();
+      clearOldConversation(why);
       dispatch({ type: "CONVERSATION_CHANGED", why, entries });
     };
     const onUsageOverlay = (model: UsageScreenModel) => dispatch({ type: "USAGE_OVERLAY_OPEN", model });

@@ -180,6 +180,23 @@ describe("ReplApp — 창은 하나만 그려지고 그 창만 키를 받는다 
     expect(m.onSetModel).not.toHaveBeenCalled();
   });
 
+  it("(옛 TC-CHAT-46) 피커가 열린 채 다른 창이 대화를 비우면 피커가 닫히고, 이어 친 글자가 입력 줄에 보인다", async () => {
+    const m = mountApp();
+    mounted.push(m.app);
+    m.emitter.emit("skillsReceived", [{ name: "picker-skill", tier: "active" }]);
+    await vi.waitFor(() => expect(m.written()).toContain("picker-skill"));
+    // 피커가 키를 쥔 동안에는 글자가 입력 줄로 가지 않는다(대조).
+    m.press("zq");
+    await sleep(100);
+    expect(m.written()).not.toContain("zq");
+    m.emitter.emit("sessionCleared", "elsewhere", { bypassOn: false });
+    await sleep(100);
+    const at = m.written().length;
+    m.press("typed-after");
+    await vi.waitFor(() => expect(m.since(at)).toContain("typed-after"));
+    expect(m.since(at)).not.toContain("picker-skill");
+  });
+
   it("C19 승인 창이 열린 동안 스킬 피커 목록이 와도 그려지지 않는다", async () => {
     const m = mountApp();
     mounted.push(m.app);

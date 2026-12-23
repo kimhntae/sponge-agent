@@ -131,6 +131,20 @@ describe("AutoReplyPipeline — skipIfBusy (cron)", () => {
     run.mockRestore();
   });
 
+  it.each([[5], [undefined]])("PL-12 pastRunLimit 는 runtime.run 에 그대로 넘어간다 — %s (T-2153)", (pastRunLimit) => {
+    const runtime = makeRuntime();
+    const run = vi.spyOn(runtime, "run");
+    new AutoReplyPipeline(runtime).submit({
+      sessionKey: "project:main:cron:pl12",
+      message: "cron",
+      skipIfBusy: true,
+      ...(pastRunLimit !== undefined ? { pastRunLimit } : {}),
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]![0].pastRunLimit).toBe(pastRunLimit);
+    run.mockRestore();
+  });
+
   it.each([[{ atMs: 1_797_000_000_000 }], ["in-message" as const], [undefined]])(
     "CD-10 runDate 는 runtime.run 에 그대로 넘어간다 — %j (T-2027)",
     (runDate) => {

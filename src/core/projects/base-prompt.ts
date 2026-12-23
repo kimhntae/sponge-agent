@@ -447,7 +447,7 @@ function formatOwnerCommand(command: ChannelOwnerCommand): string {
  * (`ownerCommandsByChannel`). Only the owner 1:1 line names the commands.
  *
  * Lines ① and ③ take the no-tables sentence in a channel that cannot show a table. It depends on the channel, so it
- * belongs here and not in the body. The scheduled line has its own shape and names no channel.
+ * belongs here and not in the body. The scheduled line never takes it: it names no channel.
  */
 export function renderConversationLine(
   template: BasePromptTemplate,

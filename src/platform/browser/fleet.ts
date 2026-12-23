@@ -24,6 +24,12 @@
  *
  * - **Start**: the first action of a project takes a control-port slot (`BrowserPortPool`), checks the port is
  *   free, launches Chrome on it, records the pid file (pid and profile path) and connects over CDP.
+ * - **Waiting for a start** (T-2189): macOS sometimes checks Chrome's whole signature again before running its first
+ *   instruction. Measured on Chrome 159 that took 12.7 to 15 seconds, against 0.3 usually, and one 15-second question
+ *   gave up on a healthy Chrome and killed it. So the fleet, which holds the process, asks for the port again while
+ *   Chrome is alive (`PORT_QUESTIONS`, a minute of awake time in all) and stops at once when it exits. A Chrome that
+ *   lives without opening the port (another program took it: Chrome then listens on `::1` only) still ends there.
+ *   `startMs` in `browser.started` and `browser.launch_failed` shows how long a start took.
  * - **Queue**: a project's actions run one at a time, at least `spacingMs` (2 s) apart, measured from the end of
  *   one to the start of the next — the spacing is the site's, so two conversations of one project share it.
  * - **Idle**: `idleMs` (10 min) after the last action ends, Chrome is closed. Every action re-arms the timer.
@@ -91,6 +97,8 @@ import {
 export const BROWSER_IDLE_MS = 10 * 60 * 1000;
 export const BROWSER_SPACING_MS = 2_000;
 const CLOSE_WAIT_MS = 5_000;
+/** How many times a living Chrome is asked for its control port; each `discover` waits 15 s (T-2189). */
+const PORT_QUESTIONS = 4;
 /** How long a conversation window's new tab may stay without asking for a page before it is closed (T-1492). */
 export const NEW_TAB_WAIT_MS = 3_000;
 
@@ -118,13 +126,32 @@ export type ProcessCheck = {
   kill(pid: number): void;
 };
 
+/** Nothing answered on the control port in time. Chrome may still be starting: only its process can tell. */
+export class ChromeNotListeningError extends Error {
+  constructor(port: number) {
+    super(`Chrome did not open its control port ${String(port)}`);
+    this.name = "ChromeNotListeningError";
+  }
+}
+
+/** The launched Chrome ended before its control port answered. */
+class ChromeExitedError extends Error {
+  constructor(port: number) {
+    super(`Chrome exited before opening its control port ${String(port)}`);
+    this.name = "ChromeExitedError";
+  }
+}
+
 export type BrowserFleetDeps = {
   readonly availability: BrowserAvailability;
   readonly pool: BrowserPortPool;
   readonly paths: (projectId: string) => { readonly profileDir: string; readonly pidFile: string };
   readonly launch: (chromePath: string, args: readonly string[]) => ChromeProcess;
   readonly isPortFree: (port: number) => Promise<boolean>;
-  /** Resolves the browser WebSocket address Chrome prints on `port`; rejects when it never comes up. */
+  /**
+   * Resolves the browser WebSocket address Chrome prints on `port`. Rejects with `ChromeNotListeningError` when nothing
+   * answered within its own limit — the only failure asked again — and with any other error when the answer is wrong.
+   */
   readonly discover: (port: number) => Promise<string>;
   readonly connect: (url: string) => Promise<CdpConnection>;
   readonly pidFiles: ChromePidFiles;
@@ -581,18 +608,22 @@ export class BrowserFleet {
       return { ok: false, reason: "disposed" };
     }
     const { profileDir, pidFile } = this.deps.paths(project.id);
+    const launchedAt = this.deps.clock.now();
     const child = this.deps.launch(chromePath, chromeArgs(port, profileDir));
     project.process = child;
     this.deps.pidFiles.write(pidFile, { pid: child.pid, profileDir });
     let cdp: CdpConnection;
     try {
-      cdp = await this.deps.connect(await this.deps.discover(port));
+      cdp = await this.deps.connect(await this.waitForControlPort(port, child));
     } catch (error) {
       child.kill();
       this.forgetProcess(project);
       this.deps.pool.release(project.id);
+      // Ended by the shutdown (`killRemaining`), not a failed start.
+      if (this.disposed && error instanceof ChromeExitedError) return { ok: false, reason: "disposed" };
       const detail = error instanceof Error ? error.message : String(error);
-      this.deps.logger?.warn("browser.launch_failed", { projectId: project.id, port, detail });
+      const startMs = this.deps.clock.now() - launchedAt;
+      this.deps.logger?.warn("browser.launch_failed", { projectId: project.id, port, detail, startMs });
       return { ok: false, reason: "launch-failed", detail };
     }
     const chrome: RunningChrome = {
@@ -655,8 +686,27 @@ export class BrowserFleet {
       chrome.exited = true;
       if (project.chrome === chrome) void this.closeChrome(project, "exited");
     });
-    this.deps.logger?.info("browser.started", { projectId: project.id, port, pid: child.pid });
+    const startMs = this.deps.clock.now() - launchedAt;
+    this.deps.logger?.info("browser.started", { projectId: project.id, port, pid: child.pid, startMs });
     return { ok: true, value: chrome };
+  }
+
+  /** The control address of a Chrome just launched: asked again while the process lives, given up when it ends (T-2189). */
+  private async waitForControlPort(port: number, child: ChromeProcess): Promise<string> {
+    const exited = child.exited.then(() => ({ kind: "exited" }) as const);
+    for (let question = 1; ; question += 1) {
+      // Settled into a value, so a question that loses to the exit never rejects unhandled.
+      const answer = this.deps.discover(port).then(
+        (url) => ({ kind: "open", url }) as const,
+        (error: unknown) => ({ kind: "failed", error }) as const,
+      );
+      const outcome = await Promise.race([answer, exited]);
+      if (outcome.kind === "open") return outcome.url;
+      if (outcome.kind === "exited") throw new ChromeExitedError(port);
+      const stillStarting = outcome.error instanceof ChromeNotListeningError;
+      // A shutdown waits for this start (T-1491): ask nothing new once it began.
+      if (!stillStarting || question >= PORT_QUESTIONS || this.disposed) throw outcome.error;
+    }
   }
 
   private async closeDisposedStart(project: ProjectEntry): Promise<FleetResult<RunningChrome>> {
