@@ -101,6 +101,7 @@ function harness(opts: { answer?: ApprovalAnswer; noSurface?: true } = {}) {
         addJob: (job) => (jobs.push(job), { ok: true } as const),
         listJobs: () => [],
         updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+        holdOneShot: () => () => {},
         removeJob: () => ({ ok: true }) as const,
       },
       dryRun: { checkRobots: noRobots, inspect },

@@ -20,6 +20,7 @@ function setup(over: { locale?: Locale; timeZone?: string } = {}) {
   const registrar: CronRegistrar = {
     addJob: vi.fn<CronRegistrar["addJob"]>(() => ({ ok: true })),
     updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+    holdOneShot: () => () => {},
     removeJob: vi.fn(() => ({ ok: true }) as const),
     listJobs: vi.fn<(sessionKey?: string) => CronRegistrationEntry[]>(() => []),
   };

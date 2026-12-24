@@ -6,6 +6,21 @@ While the version is `0.x`, breaking changes and major features bump the minor v
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-23
+
+### Added
+- Shorter chat answers and scheduled results that start with the answer.
+
+### Fixed
+- `sponge chat` no longer repeats long content in the scrollback or erases your earlier shell output.
+- Pasting long or multi-line text into `sponge chat` works, and one Ctrl+C exits.
+- One-time schedules wait for your site approval instead of being refused.
+- Long tool results are no longer lost: Claude Code models read them in full, and command errors are remembered in later turns.
+- Slow Chrome starts no longer fail, and a Gateway stopped during startup stays stopped.
+
+### Changed
+- Scheduled runs send only their last 5 runs to the model, which uses fewer tokens.
+
 ## [0.1.2] - 2026-12-22
 
 ### Added

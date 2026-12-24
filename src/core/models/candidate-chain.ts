@@ -15,7 +15,8 @@
  *
  * Each candidate adds one more LLM call. Without a cap, a deterministic failure (such as a malformed
  * request) would repeat against every registered provider. With 3, it is one primary plus two fallbacks,
- * which still covers a setup that uses anthropic, openai, and google, and the cost cap stays clear.
+ * and the cost cap stays clear. The cut does not look at providers: it takes the first three in list order, so
+ * all three can belong to the same one.
  */
 export const MAX_CANDIDATES = 3;
 

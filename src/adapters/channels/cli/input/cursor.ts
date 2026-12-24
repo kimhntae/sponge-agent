@@ -8,9 +8,14 @@
  *
  * Word boundaries use whitespace (`\s`) as the delimiter, matching readline
  * semantics for Ctrl+W / word-wise motion.
+ *
+ * A line ends with `\n` and nothing else, here and in `draft-rows.ts`. Terminals send the line breaks of a
+ * paste as `\r` (some as `\r\n`), so `insert`, the way outside text gets in, turns them into `\n` (T-2185).
+ * Otherwise a multi-line paste shows as one line and is sent with `\r` in it.
  */
 
 const WHITESPACE = /\s/;
+const TERMINAL_LINE_BREAK = /\r\n?/g;
 
 export class Cursor {
   readonly text: string;
@@ -101,9 +106,10 @@ export class Cursor {
 
   // --- editing ---
 
-  /** Insert a string at the cursor; cursor advances past it. */
+  /** Insert a string at the cursor, its line breaks as `\n`; cursor advances past it. */
   insert(s: string): Cursor {
-    return new Cursor(this.before + s + this.after, this.pos + s.length);
+    const text = s.replace(TERMINAL_LINE_BREAK, "\n");
+    return new Cursor(this.before + text + this.after, this.pos + text.length);
   }
 
   /** Backspace: delete the character before the cursor. */

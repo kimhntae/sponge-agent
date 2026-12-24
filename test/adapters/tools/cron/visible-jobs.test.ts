@@ -20,6 +20,7 @@ function fakeRegistrar(jobs: CronRegistrationEntry[] = JOBS) {
   const registrar: CronRegistrar = {
     addJob: () => ({ ok: true }) as const,
     updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+    holdOneShot: () => () => {},
     removeJob,
     listJobs: (sessionKey?: string) =>
       sessionKey === undefined ? [...jobs] : jobs.filter((j) => j.sessionKey === sessionKey),

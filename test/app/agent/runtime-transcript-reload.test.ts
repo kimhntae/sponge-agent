@@ -22,6 +22,9 @@ import type { AttemptInput, AttemptOutput } from "../../../src/contracts/executi
 import { cleanupDir, makeTempDir } from "../../helpers/temp-dir.js";
 import { normalizeStoreSessionKey } from "../../../src/core/routing/session-key.js";
 import { toolLinesOf } from "../../helpers/tool-record.js";
+import { previewOf } from "../../../src/core/sessions/conversation-list.js";
+import { renderProjectKickoff } from "../../../src/core/projects/kickoff.js";
+import { realPrompts } from "../../helpers/prompt-templates.js";
 
 const KEY = "project:main:cli";
 type History = ReadonlyArray<{ role: "user" | "assistant"; content: string }>;
@@ -603,6 +606,34 @@ describe("SpongeAgentRuntime — 거절된 run 은 재시작 뒤에도 모델 �
   });
 });
 
+describe("중단한 도구의 기록 줄 (옛 TC-CHAT-47 의 기대 3)", () => {
+  it("TL6 실행 중에 중단한 도구는 jsonl 에 빈 결과와 cutOff aborted 로 남는다", async () => {
+    const dataDir = newDataDir();
+    const a = boot(dataDir);
+    let started!: () => void;
+    const toolStarted = new Promise<void>((resolve) => (started = resolve));
+    const { runId } = a.runtime.run({
+      sessionKey: KEY,
+      message: "오래 걸리는 것",
+      models: ["model-a"],
+      async runAttempt({ onToolCall, abortSignal }): Promise<AttemptOutput> {
+        onToolCall?.("b1", "bash", { command: "sleep 60" });
+        started();
+        return await new Promise<never>((_resolve, reject) => {
+          abortSignal?.addEventListener("abort", () => reject(abortSignal.reason ?? new Error("aborted")));
+        });
+      },
+    });
+    await toolStarted;
+    a.runtime.abort(runId);
+    await a.runtime.wait(runId, { timeoutMs: 5_000 });
+    const sessionId = a.runtime.getSession(normalizeStoreSessionKey(KEY))!.sessionId;
+    await a.shutdown();
+    const tools = jsonlLines(dataDir, sessionId).filter((line) => (line as { role?: string }).role === "tool");
+    expect(tools).toEqual([expect.objectContaining({ role: "tool", toolName: "bash", result: "", cutOff: "aborted" })]);
+  });
+});
+
 describe("재시작 뒤 더 새 빌드가 쓴 줄의 수 (T-1752)", () => {
   const OTHER = "project:main:telegram:dm:1";
   const newerLine = (text: string): string =>
@@ -656,5 +687,58 @@ describe("재시작 뒤 더 새 빌드가 쓴 줄의 수 (T-1752)", () => {
     const service = new AgentService({ runtime: b.runtime, logger: b.logger });
     expect(service.getChatHistory(KEY, { limit: 1 })).toMatchObject({ newerLines: 3 });
     expect(service.getChatHistory(KEY, { turns: 1, includeTools: true })).toMatchObject({ newerLines: 3 });
+  });
+});
+
+describe("SpongeAgentRuntime — 새 프로젝트의 시작 지시문은 `/resume` 미리보기에 보이지 않는다 (T-2176)", () => {
+  const KICKOFF = renderProjectKickoff(realPrompts().projectKickoff, "crawl");
+  type ListDoc = { conversations: Record<string, { preview?: string }> };
+
+  const readDoc = (dataDir: string): ListDoc => JSON.parse(fs.readFileSync(findNamed(dataDir, "conversations.json")!, "utf8")) as ListDoc;
+  const storedPreviews = (dataDir: string): string[] => Object.values(readDoc(dataDir).conversations).map((item) => item.preview ?? "");
+  const listedPreviews = (runtime: SpongeAgentRuntime): string[] =>
+    runtime.listConversations(normalizeStoreSessionKey(KEY)).map((item) => item.preview);
+  /** What a build before T-2176 left on disk. */
+  const storeKickoffPreview = (dataDir: string): void => {
+    const doc = readDoc(dataDir);
+    for (const item of Object.values(doc.conversations)) item.preview = previewOf(KICKOFF);
+    fs.writeFileSync(findNamed(dataDir, "conversations.json")!, JSON.stringify(doc));
+  };
+
+  it("R-1·R-2 시작 지시문만 있으면 비어 있고, 사용자가 친 첫 글로 채워진 뒤 바뀌지 않는다", async () => {
+    const dataDir = newDataDir();
+    const a = boot(dataDir);
+    await a.ask(KICKOFF);
+    expect(listedPreviews(a.runtime)).toEqual([""]);
+    await a.ask("크롤러 만들어 줘");
+    await a.ask("두 번째 말");
+    expect(listedPreviews(a.runtime)).toEqual(["크롤러 만들어 줘"]);
+    await a.shutdown();
+    expect(storedPreviews(dataDir)).toEqual(["크롤러 만들어 줘"]);
+  });
+
+  it("R-3 시작 지시문이 저장된 옛 대화도 목록을 읽으면 사용자가 친 첫 글로 보인다", async () => {
+    const dataDir = newDataDir();
+    const a = boot(dataDir);
+    await a.ask(KICKOFF);
+    await a.ask("크롤러 만들어 줘");
+    await a.shutdown();
+    storeKickoffPreview(dataDir);
+    const b = boot(dataDir);
+    expect(listedPreviews(b.runtime)).toEqual(["크롤러 만들어 줘"]);
+    await b.shutdown();
+    expect(storedPreviews(dataDir)).toEqual(["크롤러 만들어 줘"]);
+  });
+
+  it("R-4 시작 지시문뿐인 옛 대화는 목록에 빈 값으로 나오고 저장된 값은 건드리지 않는다", async () => {
+    const dataDir = newDataDir();
+    const a = boot(dataDir);
+    await a.ask(KICKOFF);
+    await a.shutdown();
+    storeKickoffPreview(dataDir);
+    const b = boot(dataDir);
+    expect(listedPreviews(b.runtime)).toEqual([""]);
+    await b.shutdown();
+    expect(storedPreviews(dataDir)).toEqual([previewOf(KICKOFF)]);
   });
 });

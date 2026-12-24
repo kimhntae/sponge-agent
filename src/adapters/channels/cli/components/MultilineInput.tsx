@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Box, Text, useInput } from "ink";
+import { Box, Text, useInput, usePaste } from "ink";
 import { Cursor } from "../input/cursor.js";
 import { useInputHistory } from "../input/useInputHistory.js";
+import { cursorRowOf, draftRows, DRAFT_PREFIX_CELLS, fitDraft, type DraftRow } from "../input/draft-rows.js";
 import { findHighlightTokens, toRuns } from "../input/slash-highlight.js";
 import { argsHintFor, commandHintText, resolveEnterAt, useSlashTypeahead } from "../input/useSlashTypeahead.js";
 import { splitTrailingEnter } from "../input/coalesced-enter.js";
 import type { CommandDescriptor } from "../slash-handler.js";
 import { COLOR } from "../theme.js";
+import type { CliText } from "../cli-text.js";
+import { wrappedRows } from "./confirm-fit.js";
 import { MIN_VISIBLE_WIDTH } from "../truncate-to-width.js";
 
 type Props = {
@@ -19,6 +22,9 @@ type Props = {
   prefill?: { text: string; id: number } | null;
   /** Current terminal width for divider length. A prop so resizes re-render past React.memo. */
   columns: number;
+  /** Rows the whole box may take, its rules and hint lines included. Without it nothing is cut (no terminal). */
+  maxRows?: number;
+  text: CliText["input"];
   /** True while a run is active (including awaiting a reply); ESC then cancels instead of clearing. */
   isRunning: boolean;
   /** Called on ESC cancel, via the same path as `/abort`. */
@@ -29,6 +35,8 @@ const NO_COMMANDS: CommandDescriptor[] = [];
 const ESCAPE_DOUBLE_MS = 2000;
 /** Cells around the text of a line under the input box: the padding on both sides and the selection mark. */
 const HINT_PADDING = 2;
+/** The rules above and below the draft. */
+const RULE_ROWS = 2;
 const HINT_FRAME_WIDTH = HINT_PADDING * 2 + 2;
 
 export const MultilineInput = React.memo(function MultilineInput({
@@ -38,10 +46,20 @@ export const MultilineInput = React.memo(function MultilineInput({
   commands = NO_COMMANDS,
   prefill = null,
   columns,
+  maxRows,
+  text,
   isRunning,
   onCancelRun,
 }: Props): React.ReactElement {
-  const [cursor, setCursor] = useState<Cursor>(Cursor.empty());
+  const [cursor, setCursorState] = useState<Cursor>(Cursor.empty());
+  // The newest draft, ahead of the render. Ink hands over every event of one stdin chunk without rendering in
+  // between, so an Enter right behind a paste must see the pasted text here. Every edit goes through `setCursor`.
+  const cursorRef = useRef(cursor);
+  cursorRef.current = cursor;
+  const setCursor = (next: Cursor | ((current: Cursor) => Cursor)) => {
+    cursorRef.current = typeof next === "function" ? next(cursorRef.current) : next;
+    setCursorState(cursorRef.current);
+  };
 
   // Never apply the same id twice, so input the user cleared does not return on re-render or remount.
   const appliedPrefillId = useRef(0);
@@ -61,8 +79,6 @@ export const MultilineInput = React.memo(function MultilineInput({
   // React.memo component — so anything the handler reads straight from render
   // scope is frozen at the first render and never updates. Every such value must
   // be read through a ref that is reassigned on each render instead.
-  const cursorRef = useRef(cursor);
-  cursorRef.current = cursor;
   const typeaheadRef = useRef(typeahead);
   typeaheadRef.current = typeahead;
   const historyRef = useRef(history);
@@ -107,6 +123,23 @@ export const MultilineInput = React.memo(function MultilineInput({
     }
     submitText(outcome.text);
   };
+
+  // Typed text or a whole paste. When it ends with Enter, insert the text, then apply Enter to the result.
+  // The buffer just changed, so the first candidate is selected (editing resets the selection).
+  const insertText = (input: string) => {
+    const { text, enter } = splitTrailingEnter(input);
+    if (enter) {
+      applyEnter(cursorRef.current.insert(text), 0);
+      return;
+    }
+    setCursor((c) => c.insert(input));
+    stopNavigating();
+  };
+
+  // A long paste reaches stdin in chunks of about 1 KB. While this hook is active the terminal marks where a paste
+  // starts and ends, and Ink hands it over once, whole. Judging Enter per chunk sent the first part of a paste.
+  // A terminal that does not mark pastes still delivers them through `useInput`, chunk by chunk.
+  usePaste(insertText, { isActive });
 
   useInput(
     (input, key) => {
@@ -222,15 +255,7 @@ export const MultilineInput = React.memo(function MultilineInput({
       }
 
       if (input && !key.ctrl && !key.meta) {
-        // Text and Enter arrived as one chunk: insert the text, then apply Enter to the result.
-        // The buffer just changed, so the first candidate is selected (editing resets the selection).
-        const { text, enter } = splitTrailingEnter(input);
-        if (enter) {
-          applyEnter(cursorRef.current.insert(text), 0);
-          return;
-        }
-        setCursor((c) => c.insert(input));
-        stopNavigating();
+        insertText(input);
       }
     },
     { isActive },
@@ -243,10 +268,11 @@ export const MultilineInput = React.memo(function MultilineInput({
 
   const rule = "─".repeat(Math.max(0, columns));
   const promptColor = isShell ? COLOR.shell : COLOR.brand;
-  // prompt is always 2 display columns ("❯ " / "! ") — continuation rows indent to match.
-  const continuationIndent = "  ";
+  // The prompt always takes DRAFT_PREFIX_CELLS ("❯ " / "! ") — continuation rows indent to match.
+  const continuationIndent = " ".repeat(DRAFT_PREFIX_CELLS);
 
-  // Rows are rendered one per line instead of a single <Text> carrying an embedded "\n" —
+  // Rows are rendered one per screen row (`draft-rows.ts` folds long lines itself)
+  // instead of a single <Text> carrying an embedded "\n" —
   // Ink does not track row position across sibling <Text> nodes when an earlier sibling
   // contains a newline, so a cursor marker placed after such a sibling sticks to the wrong
   // row (confirmed: shift+enter inserted the newline correctly, but the inverse cursor block
@@ -254,12 +280,17 @@ export const MultilineInput = React.memo(function MultilineInput({
   const { lines, lineIndex, column } = new Cursor(display, displayPos).lines;
   const commandNames = useMemo(() => commands.map((c) => c.name), [commands]);
   const skillNames = useMemo(() => commands.filter((c) => c.kind === "skill").map((c) => c.name), [commands]);
+  const rows = useMemo(() => draftRows(display, columns - DRAFT_PREFIX_CELLS), [display, columns]);
+  const cursorRow = cursorRowOf(rows, lineIndex, column);
   // In shell mode, `/…` is not a command, so it is not highlighted. Besides the leading token, a skill
   // name in the middle is colored (the agent reads it); a built-in in the middle is not.
-  const renderLine = (line: string, i: number, cursorColumn?: number) =>
+  // Names are looked for in the whole line, then cut to the row: a fold must not hide or make one.
+  const renderRow = ({ line, start, end }: DraftRow, cursorColumn?: number) =>
     toRuns(
-      line,
-      isShell ? null : findHighlightTokens(line, i, commandNames, skillNames),
+      (lines[line] ?? "").slice(start, end),
+      isShell ? null : findHighlightTokens(lines[line] ?? "", line, commandNames, skillNames)
+        .filter((token) => token.start < end && token.end > start)
+        .map((token) => ({ start: Math.max(token.start, start) - start, end: Math.min(token.end, end) - start })),
       cursorColumn,
     ).map((run, k) => {
       const color = run.token ? COLOR.info : undefined;
@@ -272,6 +303,26 @@ export const MultilineInput = React.memo(function MultilineInput({
 
   const hintWidth = Math.max(MIN_VISIBLE_WIDTH, columns - HINT_FRAME_WIDTH);
   const argsHint = argsHintFor(cursor.text, commands);
+  const suggestions = typeahead.active ? typeahead.suggestions : [];
+  // Only the selected row carries the argument form: the long ones would bury the list.
+  const suggestionNotes = suggestions.map((cmd, i) =>
+    i === typeahead.selectedIndex && cmd.args !== undefined ? commandHintText(cmd, hintWidth) : `  ${cmd.description}`);
+
+  const hintRows = (argsHint === undefined ? 0 : 1) + suggestions.reduce(
+    (sum, cmd, i) => sum + wrappedRows(`  /${cmd.name}${suggestionNotes[i] ?? ""}`, columns - HINT_PADDING * 2),
+    0,
+  );
+  // Where the window over a long draft last started. Updated while drawing, as in `PickerList`: `fitDraft` returns
+  // the same window when given its own start back, so a repeated render cannot move it.
+  const windowStartRef = useRef(0);
+  const shown = fitDraft(windowStartRef.current, rows.length, cursorRow, maxRows === undefined ? rows.length : maxRows - RULE_ROWS - hintRows);
+  windowStartRef.current = shown.start;
+  const drawRow = (row: DraftRow, i: number) => (
+    <Box key={i}>
+      <Text color={i === 0 ? promptColor : undefined}>{i === 0 ? prompt : continuationIndent}</Text>
+      {renderRow(row, i === cursorRow ? column - row.start : undefined)}
+    </Box>
+  );
 
   return (
     <Box flexDirection="column">
@@ -281,34 +332,25 @@ export const MultilineInput = React.memo(function MultilineInput({
         such changes, so drawing at the current width here is enough.
       */}
       <Text dimColor>{rule}</Text>
-      {lines.map((line, i) => {
-        const linePrefix = i === 0 ? prompt : continuationIndent;
-        return (
-          <Box key={i}>
-            <Text color={i === 0 ? promptColor : undefined}>{linePrefix}</Text>
-            {renderLine(line, i, i === lineIndex ? column : undefined)}
-          </Box>
-        );
-      })}
+      {shown.pinned && rows.slice(0, 1).map(drawRow)}
+      {shown.pinned && <Text dimColor wrap="truncate-end">{continuationIndent}{text.more(shown.above, shown.below)}</Text>}
+      {rows.slice(shown.start, shown.end).map((row, i) => drawRow(row, shown.start + i))}
       <Text dimColor>{rule}</Text>
       {argsHint !== undefined && (
         <Box paddingX={HINT_PADDING}>
           <Text dimColor>{`  /${argsHint.name}${commandHintText(argsHint, hintWidth)}`}</Text>
         </Box>
       )}
-      {typeahead.active && typeahead.suggestions.length > 0 && (
+      {suggestions.length > 0 && (
         <Box flexDirection="column" paddingX={HINT_PADDING}>
-          {typeahead.suggestions.map((cmd, i) => (
+          {suggestions.map((cmd, i) => (
             // The outer Text carries no color: a color on it would be inherited by the dimmed description of the selected row.
             <Text key={cmd.name}>
               <Text color={i === typeahead.selectedIndex ? COLOR.brand : undefined} dimColor={i !== typeahead.selectedIndex}>
                 {i === typeahead.selectedIndex ? "❯ " : "  "}
                 /{cmd.name}
               </Text>
-              {/* Only the selected row carries the argument form: the long ones would bury the list. */}
-              <Text dimColor>
-                {i === typeahead.selectedIndex && cmd.args !== undefined ? commandHintText(cmd, hintWidth) : `  ${cmd.description}`}
-              </Text>
+              <Text dimColor>{suggestionNotes[i]}</Text>
             </Text>
           ))}
         </Box>

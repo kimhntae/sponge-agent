@@ -23,6 +23,8 @@
  * | 3 | Pre-check warning (`dryRunNotice`) | **after** registering | warns only, never blocks: blocked tools, unavailable tools, and "outside text could persist" |
  * | 3a | "Always allow this site?" windows, inside check 3 (`registration-checks.ts` header, spec PM-30) | after registering | a yes records a lasting browser approval; no answer undoes the registration |
  *
+ * A one-shot job does not fire until check 3 is over (`registration-checks.ts` header, T-2180).
+ *
  * Check 3 comes last so a slow or failed pre-check cannot lose a registration. It sees the instruction as
  * registered; an instruction hidden in text the job reads while it runs is outside what any of these guarantee
  * (that path is guarded at the write by `InjectionWritePolicy` and by the after-the-fact restore).
@@ -146,7 +148,7 @@ async function run(deps: CronToolDeps, parsed: ToolInput<typeof CRON_CREATE_TOOL
   const base = `✅ Scheduled (id: ${id}) — next run: ${nextStr}${result.schedule.kind === "cron" ? " (recurring)" : ""}`;
   const warning = skipDryRun
     ? skippedNotice(deps)
-    : await dryRunNotice(deps, message, sessionKey, { toolName: "cron_create", signal });
+    : await dryRunNotice(deps, message, sessionKey, { toolName: "cron_create", jobId: id, signal });
   // Same fact, two strings, because the receivers differ: the tool result is what the model acts on
   // (English for every user); the notice is the warning the user sees directly (the display language).
   // With only one path, the other side misses it.

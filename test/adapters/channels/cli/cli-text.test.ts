@@ -21,6 +21,11 @@ describe("CLI 대화 화면 문구 — ko·en 두 벌", () => {
     expect(cliText("ko")).not.toBe(cliText("en"));
   });
 
+  it("CT1 긴 초안의 안내는 가린 줄 수를 위·아래로 말한다 (T-2183)", () => {
+    expect(cliText("ko").input.more(5, 12)).toBe("… 위 5줄 · 아래 12줄");
+    expect(cliText("en").input.more(5, 12)).toBe("… 5 above · 12 below");
+  });
+
   it("값이 들어가는 문구는 두 언어 모두 그 값을 담는다", () => {
     for (const locale of ["ko", "en"] as const) {
       const text = cliText(locale);

@@ -127,6 +127,9 @@
   "picker": {
     "more": "… 위 {{above}}개 · 아래 {{below}}개"
   },
+  "input": {
+    "more": "… 위 {{above}}줄 · 아래 {{below}}줄"
+  },
   "status": {
     "memory": "기억",
     "write": "쓰기",

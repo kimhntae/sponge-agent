@@ -2,8 +2,9 @@
  * adapters/channels/cli/components/picker-window.ts — Which rows of a picker list are on screen (T-1163). Pure:
  * the window is decided here and checked without rendering, the way `picker-keys.ts` decides the keys.
  *
- * Why: Ink 7 rewrites the whole screen on every frame whose live output is taller than the terminal. A picker
- * longer than the screen flickered on each arrow key and timer tick, and its title ran off the top. Cutting the
+ * Why: Ink redraws a live area taller than the terminal by writing the whole frame again, on each arrow key and timer
+ * tick. `ReplApp` keeps the live area shorter than that and cuts what does not fit at the top (`live-overflow.ts`), so
+ * a picker longer than the screen would lose its title and the rows above the edge. Cutting the
  * list like the approval window (`confirm-fit.ts`) is not enough here: the selection moves, so the visible part
  * has to follow it.
  *

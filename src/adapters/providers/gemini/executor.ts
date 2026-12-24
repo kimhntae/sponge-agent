@@ -80,7 +80,7 @@ export class GeminiAttemptExecutor {
     });
     // Where the request goes rides on each call, beside the abort signal: the SDK merges these per-request options
     // over the model's (`SingleRequestOptions`), and keeping the model's construction unchanged keeps its options
-    // to what the model is (name, system instruction, output cap).
+    // to what the model is (name, system instruction).
     const requestOptions = {
       ...requestSignal(input),
       apiVersion: GEMINI_API_VERSION,

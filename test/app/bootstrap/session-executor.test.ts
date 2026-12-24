@@ -167,7 +167,7 @@ describe("createSessionAwareExecutor — per-session registry + 컨텍스트 반
   });
 
   it("★ cron 도구는 owner가 직접 대화하는 세션에만 등록된다", async () => {
-    const cronRegistrar = { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob: () => ({ ok: true }) as const };
+    const cronRegistrar = { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, holdOneShot: () => () => {}, removeJob: () => ({ ok: true }) as const };
     const { bundle, received } = makeBundle(undefined, { cron: { registrar: cronRegistrar, dryRun: passingDryRun() } });
     await bundle.execute(input({ sessionKey: normalizeStoreSessionKey("project:main:cli"), isOwner: true, sessionTrust: { reach: "owner-only", trust: "live-owner" } }));
     const names = (await received[0]!.toolRegistry!.listTools()).map((t) => t.name);
@@ -184,6 +184,7 @@ describe("createSessionAwareExecutor — per-session registry + 컨텍스트 반
     const cronRegistrar = {
       addJob: () => ({ ok: true }) as const,
       updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+      holdOneShot: () => () => {},
       removeJob: () => ({ ok: true }) as const,
       listJobs: (key?: string) => (key === undefined ? jobs : jobs.filter((j) => j.sessionKey === key)),
     };
@@ -235,7 +236,7 @@ describe("createSessionAwareExecutor — per-session registry + 컨텍스트 반
   });
 
   it("P-6 cron_create 가 알림에 실은 색·대응 줄이 조립을 지나 run 의 onNotice 까지 그대로 온다", async () => {
-    const cronRegistrar = { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob: () => ({ ok: true }) as const };
+    const cronRegistrar = { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, holdOneShot: () => () => {}, removeJob: () => ({ ok: true }) as const };
     const { bundle, received } = makeBundle(undefined, {
       cron: {
         registrar: cronRegistrar,
@@ -262,7 +263,7 @@ describe("createSessionAwareExecutor — per-session registry + 컨텍스트 반
   });
 
   it("★ 신뢰가 낮은 세션에는 cron 도구가 등록되지 않는다 (fail-closed clamp)", async () => {
-    const cronRegistrar = { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob: () => ({ ok: true }) as const };
+    const cronRegistrar = { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, holdOneShot: () => () => {}, removeJob: () => ({ ok: true }) as const };
     const { bundle, received } = makeBundle(undefined, { cron: { registrar: cronRegistrar, dryRun: passingDryRun() } });
     await bundle.execute(input({ sessionKey: normalizeStoreSessionKey("project:main:group"), sessionTrust: { reach: "third-party", trust: "third-party" } }));
     const names = (await received[0]!.toolRegistry!.listTools()).map((t) => t.name);
@@ -300,7 +301,7 @@ describe("createSessionAwareExecutor — per-session registry + 컨텍스트 반
     });
 
     it("PD-44 cron 도구 노출 조건은 그대로다 (회귀)", async () => {
-      const cronRegistrar = { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob: () => ({ ok: true }) as const };
+      const cronRegistrar = { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, holdOneShot: () => () => {}, removeJob: () => ({ ok: true }) as const };
       const { bundle, received } = makeBundle(undefined, { cron: { registrar: cronRegistrar, dryRun: passingDryRun() }, projectDistill });
       await bundle.execute(input({ sessionKey: normalizeStoreSessionKey("project:main:group"), sessionTrust: { reach: "third-party", trust: "third-party" } }));
       const names = await namesOf(received[0]!);
@@ -399,7 +400,7 @@ describe("createSessionAwareExecutor — per-session registry + 컨텍스트 반
     // 재시작 직후 아무도 attach하지 않은 상태에서 cron 잡이 먼저 도는 상황:
     // 그 run은 좁게 판정되는데, 캐시가 좌표를 무시하면 이후 사용자가 붙어도
     // 그 세션에는 cron 도구가 영영 붙지 않았다.
-    const cronRegistrar = { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob: () => ({ ok: true }) as const };
+    const cronRegistrar = { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, holdOneShot: () => () => {}, removeJob: () => ({ ok: true }) as const };
     const { bundle, received } = makeBundle(undefined, { cron: { registrar: cronRegistrar, dryRun: passingDryRun() } });
     await bundle.execute(input({ sessionKey: normalizeStoreSessionKey("project:main:cli"), sessionTrust: { reach: "third-party", trust: "third-party" } }));
     const before = (await received[0]!.toolRegistry!.listTools()).map((t) => t.name);
@@ -421,6 +422,7 @@ describe("createSessionAwareExecutor — per-session registry + 컨텍스트 반
       },
       listJobs: () => [],
       updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+      holdOneShot: () => () => {},
       removeJob: () => ({ ok: true }) as const,
     };
     const { bundle, received } = makeBundle(undefined, { cron: { registrar: cronRegistrar, dryRun: passingDryRun() } });
@@ -1428,7 +1430,7 @@ describe("createSessionAwareExecutor — 신뢰 판정 단일 출처 (감사 #5)
   });
 
   it("cron 도구 부착도 같은 판정을 따른다 — 도구와 정책이 갈리지 않는다", async () => {
-    const cronRegistrar = { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob: () => ({ ok: true }) as const };
+    const cronRegistrar = { addJob: () => ({ ok: true }) as const, listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, holdOneShot: () => () => {}, removeJob: () => ({ ok: true }) as const };
     const { bundle, received } = makeBundle(undefined, { cron: { registrar: cronRegistrar, dryRun: passingDryRun() } });
     const key = normalizeStoreSessionKey("project:main:cli");
 
@@ -2363,7 +2365,7 @@ describe("createSessionAwareExecutor — 노출은 정책 표에서 파생된다
   const sorted = (tools: Array<{ name: string }>) => tools.map((t) => t.name).sort();
 
   function allPorts(skillsDir: string) {
-    const cron = { addJob: vi.fn(() => ({ ok: true }) as const), listJobs: vi.fn(() => []), updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob: vi.fn(() => ({ ok: true }) as const) };
+    const cron = { addJob: vi.fn(() => ({ ok: true }) as const), listJobs: vi.fn(() => []), updateJob: () => ({ ok: false, reason: "not-found" }) as const, holdOneShot: () => () => {}, removeJob: vi.fn(() => ({ ok: true }) as const) };
     const extra: Partial<ExecutorOpts> = {
       enabledProviders: claudecode(true),
       cron: { registrar: cron, dryRun: passingDryRun() },

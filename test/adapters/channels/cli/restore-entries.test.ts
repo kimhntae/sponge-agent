@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { marked, restoreEntries } from "../../../../src/adapters/channels/cli/restore-entries.js";
 import { cliText } from "../../../../src/adapters/channels/cli/cli-text.js";
 import type { TranscriptEntryShape } from "../../../../src/contracts/runtime.js";
+import { renderProjectKickoff } from "../../../../src/core/projects/kickoff.js";
+import { realPrompts } from "../../../helpers/prompt-templates.js";
 
 const toolCutOff = cliText("ko").restoredToolCutOff;
 
@@ -173,5 +175,59 @@ describe("restoreEntries — 앞 시도의 도구 줄 (T-1350)", () => {
     ]);
     expect(first).toMatchObject({ toolName: "bash", earlierAttempt: true });
     expect(second).not.toHaveProperty("earlierAttempt");
+  });
+});
+
+describe("restoreEntries — 새 프로젝트의 시작 지시문 (T-2181)", () => {
+  const kickoff = renderProjectKickoff(realPrompts().projectKickoff, "p2");
+
+  it("K1 지시문 줄만 빠지고 나머지 entry 의 순서·id·본문은 그대로다", () => {
+    const withFirst = (text: string): TranscriptEntryShape[] => [
+      { role: "user", text, runId: "r1" },
+      { role: "tool", toolName: "read_file", input: { path: "PROJECT.md" }, runId: "r1" },
+      { role: "assistant", text: "초안이에요", runId: "r1" },
+      { role: "user", text: "다음 질문", runId: "r2" },
+      { role: "assistant", text: "답", runId: "r2" },
+    ];
+    const entries = restoreEntries(withFirst(kickoff), toolCutOff);
+    expect(entries.map((e) => e.type)).toEqual(["tool", "assistant", "user", "assistant"]);
+    expect(entries).toEqual(restoreEntries(withFirst("보통 글"), toolCutOff).slice(1));
+  });
+
+  it.each([
+    { channel: "telegram", answer: "[telegram] 초안이에요" },
+    { channel: "cli", answer: "초안이에요" },
+    { channel: undefined, answer: "초안이에요" },
+  ])("K2 어느 채널에서 만든 대화든 지시문은 빠지고 답만 남는다 ($channel)", ({ channel, answer }) => {
+    const from = channel === undefined ? {} : { channel };
+    const entries = restoreEntries([
+      { role: "user", text: kickoff, runId: "r1", ...from },
+      { role: "assistant", text: "초안이에요", runId: "r1", ...from },
+    ], toolCutOff);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ type: "assistant", text: answer });
+  });
+
+  it("K3 지시문의 첫머리로 시작하지 않는 사용자 글은 남는다", () => {
+    const quoted = `이 문장이 뭐야?\n${kickoff}`;
+    const entries = restoreEntries([
+      { role: "user", text: "[sponge] 이게 뭐야?", runId: "r1" },
+      { role: "user", text: quoted, runId: "r2" },
+      { role: "user", text: quoted, runId: "r3", channel: "telegram" },
+    ], toolCutOff);
+    expect(entries).toMatchObject([
+      { type: "user", text: "[sponge] 이게 뭐야?" },
+      { type: "user", text: quoted },
+      { type: "user", text: `[telegram] ${quoted}` },
+    ]);
+  });
+
+  it("K4 지시문과 같은 본문이어도 assistant 줄은 남는다", () => {
+    const entries = restoreEntries([{ role: "assistant", text: kickoff, runId: "r1" }], toolCutOff);
+    expect(entries).toMatchObject([{ type: "assistant", text: kickoff }]);
+  });
+
+  it("K5 지시문뿐인 대화는 빈 화면이다", () => {
+    expect(restoreEntries([{ role: "user", text: kickoff, runId: "r1" }], toolCutOff)).toEqual([]);
   });
 });

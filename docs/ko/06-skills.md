@@ -153,7 +153,7 @@ metadata: {"sponge": {"requires": {"env": ["NOTION_API_KEY"]}}}
 | `obsidian` | `grep`, `find`, `cat` + `OBSIDIAN_VAULT_PATH` 환경변수 | 로컬 Obsidian vault 노트 검색·읽기 |
 | `notion` | `curl`, `python3` + `NOTION_API_KEY` 환경변수 | Notion 워크스페이스 페이지 검색·읽기 |
 | `calendar` | `curl`, `python3` + `GOOGLE_CALENDAR_CLIENT_ID`·`GOOGLE_CALENDAR_CLIENT_SECRET`·`GOOGLE_CALENDAR_REFRESH_TOKEN` 환경변수 | Google Calendar 일정 조회·생성 (primary 캘린더). 수정·삭제는 미지원이다 |
-| `web-access` | 항상 활성 | 웹 정보를 가져올 때 검색(`web_search`) → 페이지 받기(`web_fetch`) → 공식 API·공개 데이터 → 브라우저(`browser_open`, 사이트마다 승인) 순으로 올라가고, 답에 어느 단계까지 갔는지 밝히는 규칙. 페이지 받기가 막히면 바로 브라우저로 한 번 열고, 거기서도 막히면 멈추고 알린다. 요청 값 꾸미기·CAPTCHA 풀기·로그인 빌리기·막힌 요청 되풀이·사이트 내부 API 직접 호출은 하지 않고, 응답은 200 인데 본문이 껍데기뿐인 페이지는 차단이 아니라 "브라우저가 있어야 보이는 페이지"로 보고 다음 단계로 간다. 페이지가 받은 응답의 주소로 쪽 번호를 바꿔 직접 부르지 않는다 |
+| `web-access` | 항상 활성 | 웹 정보를 가져올 때 검색(`web_search`) → 페이지 받기(`web_fetch`) → 공식 API·공개 데이터 → 브라우저(`browser_open`, 사이트마다 승인) 순으로 올라가는 규칙. 지도처럼 브라우저가 있어야 보이는 페이지는 바로 브라우저로 열기도 한다. 막혔거나 다른 자료로 대신했으면 어느 단계까지 갔는지 답에 밝힌다. 페이지 받기가 막히면 바로 브라우저로 한 번 열고, 거기서도 막히면 멈추고 알린다. 요청 값 꾸미기·CAPTCHA 풀기·로그인 빌리기·막힌 요청 되풀이·사이트 내부 API 직접 호출은 하지 않고, 응답은 200 인데 본문이 껍데기뿐인 페이지는 차단이 아니라 "브라우저가 있어야 보이는 페이지"로 보고 다음 단계로 간다. 페이지가 받은 응답의 주소로 쪽 번호를 바꿔 직접 부르지 않는다 |
 | `document-to-action-items` | 항상 활성 | 문서·회의 노트에서 출처를 단 할 일·마감을 뽑아 "내 할 일"과 "남이 기다리는 일"로 나눈다. 담당·마감은 원문에 있을 때만 적고(없으면 미정), `todo.md` 에 더할 항목은 제안만 한다(예약 실행에서는 `todo.md` 와 대조하지 못한다) |
 | `weekly-review-planning` | 항상 활성 | 지난 7일의 일일 로그·요약과 `todo.md` 로 주간 리뷰(한 일·밀린 것·기다리는 것·다음 주 계획)를 답하고, `todo.md` 변경은 제안만 한다. 대화 전용이라 예약 실행에서는 동작하지 않는다 |
 | `weather` | 항상 활성 | 도시·좌표의 현재 날씨와 짧은 예보를 `web_fetch` 로 wttr.in 에서 가져와 답한다(예약 실행의 아침 브리핑에서도). 경보·항공·해양 판단은 기상청 같은 공식 출처로 안내 |

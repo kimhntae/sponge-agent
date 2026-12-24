@@ -149,7 +149,7 @@ function ranTools(input: AttemptInput, tools: Array<{ name: string; input?: unkn
 
 /** The references the history's cut lines carry, in order. */
 function refsIn(history: History): string[] {
-  return history.flatMap((message) => [...message.content.matchAll(/ref ([A-Za-z0-9_-]+#\d+)\)/g)].map((m) => m[1]!));
+  return history.flatMap((message) => [...message.content.matchAll(/ref ([A-Za-z0-9_-]+#\d+)(?:\)|, offset )/g)].map((m) => m[1]!));
 }
 
 async function resolve(registry: CompositeToolRegistry, ref: string): Promise<string> {
@@ -560,7 +560,7 @@ describe("tool_output 참조 — 기록할 때 박은 번호 (T-1225)", () => {
     const history = await nextHistory(b);
     await b.shutdown();
     const rendered = history.map((message) => message.content).join("\n");
-    expect(rendered).toContain(fillTemplate(MODEL_COPY.messages.toolHistory.cutNoRef, { total: long("OLD1").length }));
+    expect(rendered).toContain(fillTemplate(MODEL_COPY.messages.toolHistory.gapNoRef, { omitted: long("OLD1").length - 1500, total: long("OLD1").length }));
     expect(refsIn(history)).toEqual([`${runId.slice(0, 8)}#1`]);
     expect(await resolve(b.toolOutput, `${runId.slice(0, 8)}#1`)).toContain("NEW:x");
     for (const oldRef of ["0ld0ru00#1", "0ld0ru00#2"]) {

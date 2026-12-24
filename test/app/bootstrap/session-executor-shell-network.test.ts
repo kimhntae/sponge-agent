@@ -119,6 +119,7 @@ describe("조립 — 셸 백엔드가 예약 실행 셸의 네트워크를 정�
       addJob: () => ({ ok: true }) as const,
       listJobs: () => [],
       updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+      holdOneShot: () => () => {},
       removeJob: () => ({ ok: true }) as const,
     };
     const create = async (availability: SandboxAvailability): Promise<string> => {

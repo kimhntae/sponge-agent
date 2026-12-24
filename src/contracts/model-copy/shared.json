@@ -9,5 +9,5 @@
   "noApprovalPrompt": "This session has no way to ask the user for approval.",
   "structureCap": "STRUCTURE.md holds at most {{maxRows}} folders per table, one row per folder.",
   "filesInFolders": "Put files inside a folder listed in STRUCTURE.md, never directly under the project folder.",
-  "replyShape": "Open with the answer, and say a caveat that covers several items once, after them."
+  "replyShape": "Write for someone glancing at a chat on their phone: the answer first, in about 10 lines. Keep what matters to them, not everything you found, and use bullets, small tables and emoji to make it quick to read."
 }

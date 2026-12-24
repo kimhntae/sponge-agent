@@ -229,7 +229,8 @@ export type ReplAction =
   /**
    * This window is now on another conversation (T-1228): its own `/clear` or `/resume`, a `/project` switch or
    * the first join, or another window's `/clear`/`/resume`. One transition for every cause, so none of them can
-   * forget a field: the screen becomes `entries`, and what belonged to the old conversation is dropped.
+   * forget a field: the screen becomes `entries`, and what belonged to the old conversation is dropped. On the first
+   * join (`why: "join"`) there is no old conversation, so `entries` go below the lines already there.
    * `indicators` carries the per-conversation status values known at the change; one not carried stays, since
    * the server's own answer sets it (T-1213).
    */
@@ -763,7 +764,14 @@ function reduce(text: CliText["repl"], state: ReplState, action: ReplAction): Re
         ],
       };
     case "CONVERSATION_CHANGED":
-      return changeConversation(state, action.entries, action.indicators);
+      // The first join does not clear the screen (T-2190). `<Static>` prints only what is added to the end of its
+      // list, so a line printed before the join (a notice, when the answer was slow) must keep its place: replaced,
+      // it would swallow the first restored line.
+      return changeConversation(
+        state,
+        action.why === "join" ? [...state.entries, ...action.entries] : action.entries,
+        action.indicators,
+      );
     case "MODELS_RECEIVED": {
       const def = action.models.find((m) => m.isDefault) ?? action.models[0];
       const received = {

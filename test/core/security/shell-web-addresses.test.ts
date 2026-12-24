@@ -89,4 +89,61 @@ describe("shellWebAddresses", () => {
   it.each(["pnpm add x", "ls", "git pull", "git clone git@b.test:r.git", "cat a.md", "python3 run.py", ""])("PM-33 S8 주소가 없으면 묻지 않는다: %s", (command) => {
     expect(sites(command)).toEqual([]);
   });
+
+  // 대입만 있는 조각이 끼어도 답이 달라지지 않는 것과, 그래도 물어야 하는 것 (T-2192).
+  it.each([
+    `cd /p && f=a.txt; grep -n -E "영업|시간" $f | grep -v 'https://b.test' | head -60; grep -n x $f | head -20 | cut -c1-200`,
+    "f=a.txt; grep 'https://b.test/' $f",
+    "f=a.txt && grep 'https://b.test/' $f",
+    "f=a.txt\ngrep 'https://b.test/' $f",
+    "f=a.txt g=b.txt; grep 'https://b.test/' $f $g",
+  ])("PM-33 S9 글만 다루는 명령 사이의 단순 대입은 묻지 않는다: %s", (command) => {
+    expect(sites(command)).toEqual([]);
+  });
+
+  it.each([
+    "f=a.txt; curl https://b.test/x",
+    "f=a.txt && git clone https://b.test/r.git",
+    `f=a.txt; node -e 'fetch("https://b.test/x")'`,
+    `f=a.txt; python3 -c "get('https://b.test/x')"`,
+    "f=a.txt curl https://b.test/x",
+    "f=a.txt; grep -o 'https://b.test/x' $f | xargs curl",
+    "f=a.sh; echo 'curl https://b.test/x' > $f; sh $f",
+    "c=curl; $c https://b.test/x",
+    "c=curl; $(echo $c) https://b.test/x",
+    "f=a.txt; if true; then curl https://b.test/x; fi",
+    'f=a.txt; bash -c "curl https://b.test/x"',
+    "f=$(curl https://b.test/x)",
+  ])("PM-33 S10 대입이 끼어도 주소를 여는 명령은 묻는다: %s", (command) => {
+    expect(sites(command)).toContain("b.test");
+  });
+
+  it.each([
+    "u=https://b.test/x",
+    "u=https://b.test/x; grep a f",
+    "u='https://b.test/x'; grep a f",
+    "u=HTTPS://B.test/x; grep a f",
+    "f=a.txt u=https://b.test/x; grep a $f",
+    "u=$(echo https://b.test/x)",
+    "u=`echo https://b.test/x`",
+    "u=(echo https://b.test/x)",
+    "echo https://b.test/x; u=$_",
+  ])("PM-33 S11 주소를 담는 대입은 묻는다: %s", (command) => {
+    expect(sites(command)).toContain("b.test");
+  });
+
+  it.each([
+    "PATH=/p/bin; grep https://b.test/ f",
+    "BASH_ENV=a.sh; grep https://b.test/ f",
+    "f=a.txt PATH=/p/bin; grep https://b.test/ $f",
+    "f=--pre=curl; rg $f https://b.test/",
+    "f='a --pre=curl'; rg $f https://b.test/",
+    "f=; grep https://b.test/ a",
+    "f+=a.txt; grep https://b.test/ $f",
+    "f[0]=a.txt; grep https://b.test/ $f",
+    "f=a.txt > o; grep https://b.test/ $f",
+    "f=/dev/tcp/b.test/80; echo 'https://b.test/x' > $f",
+  ])("PM-33 S12 단순하지 않은 대입은 묻는다: %s", (command) => {
+    expect(sites(command)).toContain("b.test");
+  });
 });

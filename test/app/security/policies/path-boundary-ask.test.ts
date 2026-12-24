@@ -13,6 +13,7 @@ import { DeleteGuardPolicy } from "../../../../src/app/security/policies/delete-
 import { LayeredToolPolicyEngine } from "../../../../src/app/security/tool-policy-engine.js";
 import { InjectionWritePolicy } from "../../../../src/app/security/injection-write-policy.js";
 import type { PolicyContext } from "../../../../src/contracts/security/tool-policy.js";
+import { MODEL_COPY } from "../../../../src/contracts/model-copy/catalog.js";
 import { APPROVAL_DENY_REASON } from "../../../../src/contracts/security/approval.js";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import { declarePathsFor } from "../../../../src/adapters/tools/path-declarations.js";
@@ -580,6 +581,31 @@ describe("사용자 프로필 파일 — 파일 도구는 묻지 않고 거부�
     // 2026-10-18 T-084 D4: 같은 hard 거부에 자기 규칙이 붙는다 — 이전 기대값은 read-denied(사유가 "sponge 내부 데이터").
     expect(read(f.boundary({ trust: "deferred-owner" }))).toEqual({ tier: "hard", rule: "read-personal" });
     expect(read(f.boundary({ trust: "third-party" }))).toEqual({ tier: "hard", rule: "read-personal" });
+  });
+
+  it("PM-25 예약 실행의 USER.md 읽기와 todo.md 쓰기는 묻지 않고 거부되고, 사유가 개인 기억이라고 말한다", () => {
+    const boundary = f.boundary({ trust: "deferred-owner" });
+    const decide = (toolName: "read_file" | "write_file", input: { path: string; content?: string }) => {
+      const paths = declarePathsFor(toolName, input, { workingDir: f.projectDir });
+      expect(paths?.length ?? 0).toBeGreaterThan(0);
+      return engineWith().decide(
+        ctx({
+          toolName, channelId: f.sessionKey, sessionTrust: { reach: "owner-only", trust: "deferred-owner" },
+          ...(paths ? { paths } : {}), sandbox: boundary.spec, pathGrants: boundary.grants,
+        }),
+      );
+    };
+    expect(decide("read_file", { path: profileFile })).toMatchObject({
+      verdict: "deny",
+      reason: APPROVAL_DENY_REASON.personalRead + refusedPath(profileFile),
+    });
+    expect(APPROVAL_DENY_REASON.personalRead).toContain("only to the owner's own live conversation");
+    const todo = path.join(f.projectDir, "todo.md");
+    expect(decide("write_file", { path: todo, content: "x" })).toMatchObject({
+      verdict: "deny",
+      layer: "personal-write",
+      reason: MODEL_COPY.deny.engine.personalWriteNotLive,
+    });
   });
 
   it("PM-18 PM-25 예약 실행은 공용 구역의 다른 파일은 그대로 묻지 않고 읽는다", () => {

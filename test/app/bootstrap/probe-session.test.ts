@@ -336,6 +336,7 @@ describe("전수 스윕 (D4) — 새 도구가 생기면 자동으로 대상이 
             },
             listJobs: () => [],
             updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+            holdOneShot: () => () => {},
             removeJob: () => ({ ok: true }) as const,
           },
           dryRun: passingDryRun(),

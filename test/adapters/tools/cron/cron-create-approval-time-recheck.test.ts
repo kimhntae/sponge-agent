@@ -44,6 +44,7 @@ function setup(over: Setup = {}) {
   const registrar: CronRegistrar = {
     addJob,
     updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+    holdOneShot: () => () => {},
     removeJob: vi.fn(() => ({ ok: true }) as const),
     listJobs: vi.fn<(sessionKey?: string) => CronRegistrationEntry[]>(() => []),
   };

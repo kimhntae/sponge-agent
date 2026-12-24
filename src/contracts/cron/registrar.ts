@@ -121,4 +121,11 @@ export interface CronRegistrar {
    * when that write succeeds, so there is never a moment with the old job gone and the new one missing.
    */
   updateJob(id: string, patch: CronJobPatch): CronUpdateResult;
+  /**
+   * Keeps a one-shot job from firing until the returned function is called (T-2180): the checks after a registration
+   * may still be asking for the approval the run needs. A time that passes meanwhile is run once, right after the last
+   * hold on the job is released. Recurring jobs are not held back. The release may be called more than once, and does
+   * nothing for a job that is unknown or gone. The scheduler gives up a hold that is never released.
+   */
+  holdOneShot(id: string): () => void;
 }

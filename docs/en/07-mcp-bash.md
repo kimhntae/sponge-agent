@@ -23,7 +23,7 @@ The table above is a representative list showing how the tool set is composed. T
 
 | Tool | What it does |
 |------|---------|
-| `tool_output` | Reads the full original of a tool input or result that was cut, by the reference written on the cut line — one cut in the previous turns' history (tool lines of older turns go out as a trace of the name, input, result length and reference, and that result is read with this tool too), or a result over 8,000 characters from a tool called in this turn (for a tool without a size argument such as `maxChars` or `limit` the model gets 8,000 characters, the first 60% and the last 40%, and reads the omitted middle with `offset`; tools with one, like `web_fetch` and `read_file`, are not cut at 8,000). This conversation only |
+| `tool_output` | Reads the full original of a tool input or result that was cut, by the reference written on the cut line — one cut in the previous turns' history (a long result keeps its start and its end and loses the middle; tool lines of older turns go out as a trace of the name, input, result length and reference, and that result is read with this tool too), or a result over 8,000 characters from a tool called in this turn (for a tool without a size argument such as `maxChars` or `limit` the model gets 8,000 characters, the first 60% and the last 40%, and reads the omitted middle with `offset`; tools with one, like `web_fetch` and `read_file`, are not cut at 8,000). This conversation only |
 | `cron_create` · `cron_list` · `cron_update` · `cron_delete` | Create, list, edit, and delete schedules that send a message to itself later (once or on a cron cycle) — only in the owner's 1:1 conversation |
 | `project_list` · `project_create` · `project_delete` | Lists, creates, and deletes projects — creating and deleting run only after you approve in the confirmation window, and the current conversation does not move to a new project (Telegram topic mode opens a new topic) — only in owner 1:1 conversations |
 | `project_distill` | Distills the project's not-yet-organized daily logs into `memory.md` — only in owner conversations |
@@ -209,7 +209,7 @@ Unknown keys in these sections are ignored. A `provider` value it does not know 
 
 ## Browser tools (browser_open and 7 more)
 
-For sites that look empty to `web_fetch` — pages a script has to draw — or that block it, the agent opens them in an **anonymous window** of a Chrome started for the project, and reads and clicks like a person. This is step 4 of the `web-access` skill, used when search, fetching the page and an official API did not work; when fetching the page is blocked, the agent goes straight to this step.
+For sites that look empty to `web_fetch` — pages a script has to draw — or that block it, the agent opens them in an **anonymous window** of a Chrome started for the project, and reads and clicks like a person. This is step 4 of the `web-access` skill, used when search, fetching the page and an official API did not work; when fetching the page is blocked, the agent goes straight to this step. A page that needs a browser to show it, such as a map, may be opened here right away without the earlier steps.
 
 | Tool | What it does |
 |------|--------------|

@@ -2,7 +2,7 @@
  * adapters/tools/sessions/tool-output-tool.ts
  *
  * `tool_output` — the full text of a tool input or result that the conversation history cut (T-1152). The
- * history the model gets keeps only the start of a long tool line and writes a reference after it
+ * history the model gets keeps only part of a long tool line and writes a reference where it cut
  * (`core/sessions/tool-output-ref.ts`); this tool resolves the reference against the session record, which
  * holds every line whole. The record sits in the sealed data folder that file tools and the shell cannot
  * open (PM-06), so sponge hands the line over itself instead of opening a path.

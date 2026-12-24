@@ -25,7 +25,7 @@
  *
  * A streaming answer is read again on every delta. An unclosed inline mark matches no expression and stays text;
  * an unclosed fence runs as code to the end (trailing blank lines dropped). A table appears once its header and
- * delimiter rows have both arrived.
+ * delimiter rows have both arrived. `finalMarkdownPrefix` tells which part no longer depends on what follows.
  */
 
 /** Placeholder delimiter inside `parseInline`; removed from any input first. */
@@ -129,6 +129,32 @@ export function parseMarkdownBlocks(markdown: string, options: { tables?: boolea
     i += 1;
   }
   return out;
+}
+
+/**
+ * The start of an answer still being written that reads the same whatever comes after it, for a channel that cannot
+ * take back what it printed. It ends before a line break. Left out: the unfinished last line, blank lines at the end
+ * (an unclosed fence drops them), a table that may get another row (its column widths change), a line that may turn
+ * out to be a table's header, and a fence with no body yet.
+ */
+export function finalMarkdownPrefix(markdown: string): string {
+  const lines = markdown.split("\n").slice(0, -1);
+  const dropBlankEnd = (): boolean => {
+    const before = lines.length;
+    while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") lines.pop();
+    return lines.length < before;
+  };
+  const endsWithBlank = dropBlankEnd();
+  const last = parseMarkdownBlocks(lines.join("\n")).at(-1);
+  if (lines.length === 0 || last === undefined) return "";
+  if (last.kind === "code") {
+    if (!last.closed && last.text === "") lines.pop();
+  } else if (!endsWithBlank) {
+    if (last.kind === "table") lines.length -= last.rows.length + 2;
+    else if (lines[lines.length - 1]!.includes("|")) lines.pop();
+  }
+  dropBlankEnd();
+  return lines.join("\n");
 }
 
 /** Reads a numbered list line (`3. text`, `3) text`), or `undefined` for any other line. */

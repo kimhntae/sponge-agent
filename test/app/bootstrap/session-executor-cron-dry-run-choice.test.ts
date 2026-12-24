@@ -60,7 +60,7 @@ describe("조립 — cron_create 의 사전 점검 질문", () => {
       channelDrawsTables: () => false,
       ownerCommands: [],
       cron: {
-        registrar: { addJob: (job) => (jobs.push(job), { ok: true } as const), listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob: () => ({ ok: true }) as const },
+        registrar: { addJob: (job) => (jobs.push(job), { ok: true } as const), listJobs: () => [], updateJob: () => ({ ok: false, reason: "not-found" }) as const, holdOneShot: () => () => {}, removeJob: () => ({ ok: true }) as const },
         dryRun: { checkRobots: noRobots, inspect },
       },
       approval: noSurfaceApproval({ request }),

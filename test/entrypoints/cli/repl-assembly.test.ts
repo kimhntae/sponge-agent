@@ -172,6 +172,17 @@ describe("assembleCliRepl — 새 버전 sponge 에서 쓴 줄 (T-1752)", () => 
   });
 });
 
+describe("assembleCliRepl — 지난 대화를 화면에 넘기는 까닭 (T-2190)", () => {
+  it.each(["join", "switch"] as const)("K3 클라이언트가 말한 까닭(%s)이 화면에 그대로 간다 — 지난 줄이 있을 때도 없을 때도", (why) => {
+    const t = setup();
+    vi.spyOn(t.client, "conversationChange").mockReturnValue(why);
+    t.repl.callbacks.onRecentConversation?.([{ role: "user", text: "지난 말", runId: "r0" }], 0);
+    t.repl.callbacks.onRecentConversation?.([], 2);
+    expect(t.fns["restoreSession"]!.mock.calls.map((call) => call[1])).toEqual([why]);
+    expect(t.fns["clearSession"]!.mock.calls.map((call) => call[0])).toEqual([why]);
+  });
+});
+
 describe("assembleCliRepl — 렌더러 입력과 종료", () => {
   it("입력 콜백은 클라이언트와 명령 핸들러로 닿는다", () => {
     const t = setup();

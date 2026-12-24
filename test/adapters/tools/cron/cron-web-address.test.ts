@@ -20,7 +20,7 @@ function setup(outcome: WebAddressOutcome) {
   };
   const addJob = vi.fn<CronRegistrar["addJob"]>(() => ({ ok: true }));
   const updateJob = vi.fn((_id: string, _patch: CronJobPatch) => ({ ok: true, entry: job }) as const);
-  const registrar: CronRegistrar = { addJob, updateJob, removeJob: () => ({ ok: true }), listJobs: () => [job] };
+  const registrar: CronRegistrar = { addJob, updateJob, holdOneShot: () => () => {}, removeJob: () => ({ ok: true }), listJobs: () => [job] };
   const window = vi.fn(async (_request: ApprovalRequest): Promise<ApprovalResult> => "once");
   const inspect = vi.fn<CronDryRunPort["inspect"]>(async () => ({
     ok: true, blockedTools: [], unavailableTools: [], readsExternalContent: false, writesPersistentLayers: false, robotsDisallowed: [], robotsUnchecked: [], approvableSites: [], otherSiteBlocked: false,

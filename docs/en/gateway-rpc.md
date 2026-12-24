@@ -642,7 +642,7 @@ Anything allowed for **this session** in the folder-approval prompt, and a `/byp
 
 ### `sessions.history`
 
-Returns every conversation the `sessionKey` seat can pick (the list `/resume` shows) — there is no cap on the count. Besides the conversations closed with `sessions.reset`, it includes the conversation currently shown and your own conversations started on other channels; a conversation with no turns is left out except the current one. An empty array when there is nothing to pick. An item's `preview` is a shortened first user line of that conversation, and the optional fields `channel` (the channel of the seat that started it), `current` (the conversation shown now), and `closed` (a closed conversation) come with it. Ignore fields you do not know.
+Returns every conversation the `sessionKey` seat can pick (the list `/resume` shows) — there is no cap on the count. Besides the conversations closed with `sessions.reset`, it includes the conversation currently shown and your own conversations started on other channels; a conversation with no turns is left out except the current one. An empty array when there is nothing to pick. An item's `preview` is a shortened first user line of that conversation (the kickoff instruction sponge sends right after `/project new` is skipped, so it can be an empty string when nothing was typed after it), and the optional fields `channel` (the channel of the seat that started it), `current` (the conversation shown now), and `closed` (a closed conversation) come with it. Ignore fields you do not know.
 
 ```json
 { "type": "req", "id": "14", "method": "sessions.history",

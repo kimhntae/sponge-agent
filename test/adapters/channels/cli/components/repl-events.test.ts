@@ -67,7 +67,7 @@ const noop = (): void => {};
 
 /** A real renderer whose screen is not drawn, with the emitter it handed to `ReplApp`. */
 function undrawnRenderer(): { renderer: InkRenderer; emitter: EventEmitter } {
-  vi.mocked(render).mockImplementationOnce(() => ({ unmount: noop }) as unknown as ReturnType<typeof render>);
+  vi.mocked(render).mockImplementationOnce(() => ({ unmount: noop, waitUntilExit: () => new Promise(noop) }) as unknown as ReturnType<typeof render>);
   const renderer = new InkRenderer({
     onInput: () => true, onPermissionRespond: noop, onFetchModels: noop, onSetModel: noop, onAbort: noop,
     onShellCommand: noop, onExit: noop, locale: "ko",

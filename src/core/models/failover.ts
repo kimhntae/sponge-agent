@@ -123,7 +123,11 @@ function classifyByConnection(error: Error): FailoverReason | null {
   return null;
 }
 
-/** Classify by a structured JSON error payload (e.g. Anthropic `{ error: { type } }`). */
+/**
+ * Classify by the `type` of a structured error object on `.error`. The OpenAI SDK puts the response's inner `error`
+ * object there. The Anthropic SDK puts the whole body (`{ type: "error", error: { type } }`), so its `.error.type`
+ * reads "error" and matches nothing here; the other stages decide those.
+ */
 function classifyByPayload(error: Error): FailoverReason | null {
   const type = (error as { error?: { type?: string } }).error?.type;
   if (!type) return null;

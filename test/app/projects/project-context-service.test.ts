@@ -1795,7 +1795,7 @@ describe("ProjectContextService — 다른 프로젝트가 지시에 나오는 �
     expect(prompt).not.toContain("news");
   });
 
-  it("PM-18 TC-PM-18-1⑥ 공유 폴더를 내놓은 다른 프로젝트는 이름과 위치가 블록에 실리고, 자기 자신은 실리지 않는다", async () => {
+  it("PM-18 (옛 TC-PM-18-1 ⑥) 공유 폴더를 내놓은 다른 프로젝트는 이름과 위치가 블록에 실리고, 자기 자신은 실리지 않는다", async () => {
     const prompt = await livePrompt();
     const block = sharedBlock(prompt);
     expect(block).toContain("<name>pub</name>");

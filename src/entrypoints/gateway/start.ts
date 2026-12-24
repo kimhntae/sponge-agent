@@ -18,9 +18,9 @@
  * a specific path. After reordering, verify with the boot test and the real entrypoint.
  *
  * Process-wide items (exit and stderr) are received through `host`. `index.ts` attaches the signal handlers
- * and the last-resort error handler. The foundation locates the data folder once (`dataLayoutPaths`, from
- * `SPONGE_DATA_DIR` or the home folder) and every later piece receives its paths from there, never recomputing
- * them (T-1757). Tests control the folder through env vars.
+ * (before it calls this) and the last-resort error handlers (after). The foundation locates the data folder once
+ * (`dataLayoutPaths`, from `SPONGE_DATA_DIR` or the home folder) and every later piece receives its paths from
+ * there, never recomputing them (T-1757). Tests control the folder through env vars.
  */
 import { normalizeStoreSessionKey } from "../../core/routing/session-key.js";
 import type { Locale } from "../../contracts/config/locale.js";

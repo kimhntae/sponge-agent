@@ -75,6 +75,43 @@ describe("기록 창 묶음 조립 (T-1862)", () => {
     expect(turn22).toHaveLength(turn21.length + 2);
   });
 
+  it("PL-13 조립된 runtime 은 pastRunLimit 5 로 낸 run 에 지난 실행을 늘 5건 싣는다 (T-2153)", async () => {
+    const foundation = await assembleFoundationRecorded({ exit: () => undefined, stderr: () => undefined, osLocale: { env: {}, platform: "linux" } });
+    foundation.wakeSignal.stop();
+    const state = await assembleState({
+      dataLayoutPaths: foundation.dataLayoutPaths,
+      logger: foundation.logger,
+      spongeConfig: foundation.spongeConfig,
+      injectionScan: foundation.injectionScan,
+      hookRegistry: foundation.hookRegistry,
+      credentialMonitor: foundation.credentialMonitor,
+      globalToolRules: foundation.globalToolRules,
+      locale: foundation.locale,
+      profilesAccessor: {} as never,
+      wakeSignal: foundation.wakeSignal,
+      installRoot: undefined,
+    });
+    writers.push(state.transcriptWriter);
+    expect(state.projectStore.createProject({ name: "past", tone: "concise and natural." }).ok).toBe(true);
+    const pastRuns: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      const { runId } = state.runtime.run({
+        sessionKey: "project:past:cli:main",
+        message: `q${i}`,
+        models: ["model-a"],
+        maxAttempts: 1,
+        pastToolLines: "trace",
+        pastRunLimit: 5,
+        async runAttempt({ history }) {
+          pastRuns.push(history.filter((m) => m.role === "user").length);
+          return { assistantText: `a${i}` };
+        },
+      });
+      await state.runtime.wait(runId, { timeoutMs: 5_000 });
+    }
+    expect(pastRuns).toEqual([0, 1, 2, 3, 4, 5, 5, 5]);
+  });
+
   it("A1 조립된 runtime 은 sponge 기록 줄을 최근 것만 보낸다 — 10줄 그대로, 11줄·16줄은 6줄 (T-1934)", async () => {
     const foundation = await assembleFoundationRecorded({ exit: () => undefined, stderr: () => undefined, osLocale: { env: {}, platform: "linux" } });
     foundation.wakeSignal.stop();

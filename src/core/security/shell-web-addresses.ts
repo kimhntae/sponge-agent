@@ -10,7 +10,10 @@
  * - For `curl` and `wget` an operand without a scheme counts too (`curl example.com/x`) — they add `http://`. When
  *   `xargs` hands them their operands, the words of every piece are read that way.
  * - A command whose pieces only handle text (`echo`, `grep`, …) opens nothing, so it has none. One other piece is
- *   enough to count them all: `echo https://b/ | xargs curl`.
+ *   enough to count them all: `echo https://b/ | xargs curl`. That holds for a search pattern too: what `grep -o`
+ *   prints can be the address, and where the output goes is not always written (T-2192).
+ * - A plain assignment between such pieces (`f=a.txt; grep 'https://b/' $f`, seen in real use — T-2192) runs nothing
+ *   and does not change that. Which assignments are plain is kept narrow (`isPlainAssignment`).
  *
  * ## The whole address or not
  *
@@ -38,6 +41,18 @@ const TEXT_COMMANDS: ReadonlySet<string> = new Set([
 ]);
 /** A command that writes its operands to files copies its input on: the words it gets are text too. */
 const worksOnText = (name: string): boolean => TEXT_COMMANDS.has(name) || writesOperands(name);
+/**
+ * `name=value` that neither opens anything nor helps a later command to. Refused, so that the command is read as before:
+ * - a name with a capital: `PATH` and `BASH_ENV` change what `grep` runs;
+ * - a value with `:` or `$`: the shell lives on, so `u=https://b/x` or `u=$_` is what the next command's `curl $u` opens;
+ * - a value under `/dev`: bash itself connects when it redirects to `/dev/tcp/host/port`;
+ * - a value that starts with `-` or holds a space: unquoted, it becomes options (`rg $f` with `--pre=curl`);
+ * - an empty value or one with brackets: the lexer cuts an array there (`u=(…)`).
+ */
+const PLAIN_ASSIGNMENT = /^[a-z_][a-z0-9_]*=(?!-|\/dev(?:\/|$))[^\s:$`(){}]+$/;
+const isPlainAssignment = (words: readonly ShellArgumentWord[]): boolean =>
+  words.length > 0 &&
+  words.every((word) => word.redirectOperand !== true && word.substitutions.length === 0 && PLAIN_ASSIGNMENT.test(word.text));
 const DOWNLOADERS: ReadonlySet<string> = new Set(["curl", "wget"]);
 
 /** Stands where a substitution stood: the lexer leaves no text there. */
@@ -96,7 +111,11 @@ export function shellWebAddresses(command: string): WebAddressUse[] {
   }));
   // Quoted text read again and heredoc lines are what a command is given, so the command that gets them decides.
   const commands = pieces.filter(({ programText }) => !programText);
-  if (commands.every(({ position }) => position.certain && position.name !== undefined && worksOnText(position.name))) return [];
+  const opensNothing = commands.every(
+    ({ words, position }) =>
+      isPlainAssignment(words) || (position.certain && position.name !== undefined && worksOnText(position.name)),
+  );
+  if (opensNothing) return [];
 
   const found = new Map<string, WebAddressUse>();
   const add = (use: WebAddressUse | undefined): void => {

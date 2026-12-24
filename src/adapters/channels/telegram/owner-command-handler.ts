@@ -2,10 +2,10 @@
  * adapters/channels/telegram/owner-command-handler.ts
  *
  * The owner commands on Telegram: `/grants`, `/bypass`, `/structure`, `/project` (with the project picker, the
- * delete buttons, and the first run of a new project) and `/skills`. The service (`OwnerCommandAdmin`, shared
- * with the gateway RPC handlers) decides who may run them, which method a parsed command runs, what a text that
- * did not parse gets, and words every answer; this object parses the text and shows the result in the chat, in
- * the forum topic the command came from. Two flows live in their own files and are reached through this one:
+ * delete buttons, and the first run of a new project), `/skills` and `/browser`. The service
+ * (`OwnerCommandAdmin`, shared with the gateway RPC handlers) decides who may run them, which method a parsed
+ * command runs, what a text that did not parse gets, and words every answer; this object parses the text and
+ * shows the result in the chat, in the forum topic the command came from. Two flows live in their own files and are reached through this one:
  * topic mode's project flow (`topic-project-flow.ts`) and the skill draft buttons (`skill-draft-buttons.ts`).
  * What `/project delete` does next is `core/commands/project-delete-plan.ts`; the missed-results inbox is
  * delivered by the injected `deliverMissed` (`app/projects/missed-delivery.ts`), so this only shows it.

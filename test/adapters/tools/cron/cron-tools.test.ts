@@ -47,7 +47,7 @@ function makeRegistrar(overrides: Partial<CronRegistrar> = {}) {
   const addJob = vi.fn<CronRegistrar["addJob"]>(() => ({ ok: true }));
   const removeJob = vi.fn<CronRegistrar["removeJob"]>(() => ({ ok: true }));
   const listJobs = vi.fn<(sessionKey?: string) => CronRegistrationEntry[]>(() => []);
-  const registrar: CronRegistrar = { addJob, updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob, listJobs, ...overrides };
+  const registrar: CronRegistrar = { addJob, updateJob: () => ({ ok: false, reason: "not-found" }) as const, holdOneShot: () => () => {}, removeJob, listJobs, ...overrides };
   return { registrar, addJob, removeJob, listJobs };
 }
 
@@ -357,6 +357,7 @@ describe("T-146 소유자 cron_list 의 프로젝트 범위", () => {
     const registrar: CronRegistrar = {
       addJob: () => ({ ok: true }) as const,
       updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+      holdOneShot: () => () => {},
       removeJob,
       listJobs: (key?: string) => (key === undefined ? [...live] : live.filter((j) => j.sessionKey === key)),
     };
@@ -1193,6 +1194,7 @@ describe("T-1821 같은 대화를 보는 다른 키의 잡은 이 세션이다",
     const registrar: CronRegistrar = {
       addJob: () => ({ ok: true }) as const,
       updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+      holdOneShot: () => () => {},
       removeJob: (id) => {
         const i = live.findIndex((j) => j.id === id);
         if (i < 0) return { ok: false, reason: "not-found" } as const;

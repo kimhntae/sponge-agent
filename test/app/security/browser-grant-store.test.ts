@@ -198,6 +198,12 @@ describe("누르기 세션 범위 (spec PM-29, T-1859 C22–C27)", () => {
     expect(browser.view(DAILY).session).toHaveLength(1);
   });
 
+  it("PM-29 한국어 누르기 행은 세션·누르기·로그인한 창과 사이트를 말한다", () => {
+    const { browser, admin } = setup();
+    browser.addPress(DAILY, "a.com");
+    expect(formatGrantList(admin.list(DAILY), "ko").split("\n")[1]).toBe("1. [세션·누르기·로그인한 창] a.com");
+  });
+
   it("PM-08 세션 끝 정리는 그 세션의 누르기 범위만 지운다 (C27)", () => {
     const { browser, admin } = setup();
     browser.addPress(DAILY, "a.com");

@@ -94,6 +94,8 @@ export function createLlmCompactionStrategy(deps: LlmCompactionStrategyDeps): Co
       });
       if (result.kind === "failed") {
         deps.logger?.warn("compaction.summarise_failed", {
+          provider: deps.provider,
+          model: deps.model,
           reason: result.reason,
           ...(result.reason === "error" ? { error: result.errorName, errorKind: result.errorKind } : {}),
         });
@@ -101,7 +103,12 @@ export function createLlmCompactionStrategy(deps: LlmCompactionStrategyDeps): Co
       }
       if (result.kind === "cut") {
         // A summary that stopped early would replace the history it summarises: keep the history, try later.
-        deps.logger?.warn("compaction.summarise_failed", { reason: "cut", why: result.why });
+        deps.logger?.warn("compaction.summarise_failed", {
+          provider: deps.provider,
+          model: deps.model,
+          reason: "cut",
+          why: result.why,
+        });
         return { failed: result.why };
       }
       const text = result.text.trim();

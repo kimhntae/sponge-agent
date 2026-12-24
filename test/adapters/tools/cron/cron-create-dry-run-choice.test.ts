@@ -34,6 +34,7 @@ function setup(over: Setup = {}) {
   const registrar: CronRegistrar = {
     addJob,
     updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+    holdOneShot: () => () => {},
     removeJob: vi.fn(() => ({ ok: true }) as const),
     listJobs: vi.fn<(sessionKey?: string) => CronRegistrationEntry[]>(() => []),
   };
@@ -162,6 +163,7 @@ describe("cron_create — 예약 셸 네트워크 안내 없음 (T-1178)", () =>
       registrar: {
         addJob: vi.fn(() => ({ ok: true }) as const),
         updateJob: () => ({ ok: false, reason: "not-found" }) as const,
+        holdOneShot: () => () => {},
         removeJob: vi.fn(() => ({ ok: true }) as const),
         listJobs: vi.fn<(sessionKey?: string) => CronRegistrationEntry[]>(() => []),
       },

@@ -53,6 +53,13 @@ describe("parse*Params — 읽은 값을 돌려준다 (T-033)", () => {
     });
   });
 
+  it("PL-2 agent 가 바깥에서 받은 pastRunLimit 은 버린다 — 지난 실행 수는 제출한 프로세스만 정한다 (T-2153)", () => {
+    expect(parseAgentParams({ message: "m", sessionKey: "s", pastRunLimit: 1 })).toEqual({
+      ok: true,
+      value: { message: "m", sessionKey: "s" },
+    });
+  });
+
   it("C8 필드 없는 agents.list · config.patch · sessions.patch 의 값 모양", () => {
     expect(parseAgentsListParams({ anything: 1 })).toEqual({ ok: true, value: undefined });
     expect(parseConfigPatchParams({ a: 1 })).toEqual({ ok: true, value: { patch: { a: 1 } } });

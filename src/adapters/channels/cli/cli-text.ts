@@ -153,6 +153,11 @@ function build(locale: Locale) {
 
     sessionPicker: { ...c.sessionPicker, more: pickerMore },
 
+    input: {
+      /** The row under the first row of a draft too long for the screen (T-2183): how many screen rows are left out. */
+      more: (above: number, below: number): string => fillTemplate(c.input.more, { above, below }),
+    },
+
     status: {
       ...c.status,
       cronIn: (minutes: number): string => fillTemplate(c.status.cronIn, { minutes }),

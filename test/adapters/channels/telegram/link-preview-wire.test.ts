@@ -2,7 +2,7 @@
  * 모델이 쓴 글의 링크 미리보기 (T-2018) — 진짜 grammy 가 가짜 Bot API 로 보낸 요청을 본다.
  *
  * Telegram 은 글 속 주소를 누르지 않아도 열어 카드를 만든다. 그래서 글이 나가는 자리마다 새 글과 편집이 모두 끄기를 싣는지 본다.
- * 실제로 카드가 붙지 않는 것은 TC-TG-23 이 본다.
+ * 실제로 카드가 붙지 않는 것은 TC-TG-62 가 본다.
  */
 import { describe, expect, it } from "vitest";
 import { chatIdToSessionKey, telegramBindingKey } from "../../../../src/adapters/channels/telegram/session-key.js";

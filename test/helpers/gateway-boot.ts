@@ -1,8 +1,6 @@
 /**
  * Gateway 기동 테스트 보조 — **실제 조립**(`entrypoints/gateway/start.ts`)을 임시 데이터 폴더·빈 포트로 띄우고
  * WS 클라이언트로 붙는다. `gateway-boot*.e2e.test.ts`가 함께 쓴다.
- *
- * 환경 지우기(`CLEARED_ENV`)가 한 벌이어야 하는 이유: 남은 키·토큰이 기계마다 provider·Telegram·연결 인증을 달라지게 한다.
  */
 import fs from "node:fs";
 import net from "node:net";
@@ -10,24 +8,12 @@ import path from "node:path";
 import { vi } from "vitest";
 import WebSocket from "ws";
 import { DEFAULT_PROTOCOL_VERSION } from "../../src/contracts/gateway/frames.js";
-import { GATEWAY_SERVICE_ENV } from "../../src/core/daemon/service-definition.js";
 import { startGateway, type GatewayHost, type RunningGateway } from "../../src/entrypoints/gateway/start.js";
 import type { FirstClientTimer } from "../../src/entrypoints/gateway/keep-alive.js";
 import type { LogEntry } from "../../src/platform/observability/structured-logger.js";
+import { CLEARED_ENV } from "./cleared-env.js";
 import { RecordingLogSink } from "./log-sink.js";
 import { cleanupDir, makeTempDir } from "./temp-dir.js";
-
-/** 이 값이 남아 있으면 provider·Telegram이 붙거나 연결 인증이 달라져 기계마다 결과가 갈린다. */
-export const CLEARED_ENV = [
-  "ANTHROPIC_API_KEY",
-  "OPENAI_API_KEY",
-  "GOOGLE_API_KEY",
-  "TELEGRAM_BOT_TOKEN",
-  "CLAUDE_CODE_PROVIDER",
-  "SPONGE_HOST",
-  "SPONGE_GATEWAY_TOKEN",
-  GATEWAY_SERVICE_ENV,
-];
 
 export type Frame = Record<string, unknown>;
 

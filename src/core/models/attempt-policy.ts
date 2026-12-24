@@ -34,7 +34,7 @@ export function decideNextAttempt(params: {
   failoverReason: FailoverReason;
   attempt: number;
   maxAttempts: number;
-  /** Number of fallback candidate models */
+  /** Number of candidate models in this run, the selected one included */
   candidateCount: number;
   /** Provider of the candidate that just failed */
   failedProvider: string;

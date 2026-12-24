@@ -94,7 +94,11 @@ export function applyConversationCacheControl(
   return result;
 }
 
-/** A text block with no non-whitespace text cannot carry cache_control; every other block type can. */
+/**
+ * A text block with no non-whitespace text cannot carry cache_control. Thinking blocks cannot either, and they are
+ * not filtered here: a marker only goes on the history (plain strings) or on a user message, neither of which
+ * holds them.
+ */
 function isMarkable(block: Anthropic.Messages.ContentBlockParam): boolean {
   return block.type !== "text" || block.text.trim() !== "";
 }

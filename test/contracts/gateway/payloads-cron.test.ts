@@ -1,6 +1,6 @@
 /**
  * 예약 사전 점검 질문(T-079, `kind: "cron"`·`purpose: "skip-dry-run"`)의 승인 요청 — wire 왕복, 모르는 purpose 의 처리,
- * Telegram·CLI 창 본문. 화면에 실제로 읽히는지는 통합 TC-CRON-14·15 가 본다 — 여기는 문자열을 만드는 순수 함수까지다.
+ * Telegram·CLI 창 본문. 화면에 실제로 읽히는지는 통합 TC-CRON-14 가 본다 — 여기는 문자열을 만드는 순수 함수까지다.
  */
 import React from "react";
 import { render } from "ink";

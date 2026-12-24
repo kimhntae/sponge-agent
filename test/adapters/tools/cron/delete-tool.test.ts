@@ -31,6 +31,7 @@ function setup(entries: CronRegistrationEntry[], removeResult: ReturnType<CronRe
   const registrar: CronRegistrar = {
     addJob: vi.fn(() => ({ ok: true }) as const),
     updateJob,
+    holdOneShot: () => () => {},
     removeJob,
     listJobs: (key?: string) => (key === undefined ? [...entries] : entries.filter((j) => j.sessionKey === key)),
   };

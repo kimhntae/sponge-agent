@@ -23,7 +23,7 @@ async function register(
 ) {
   const addJob = vi.fn<CronRegistrar["addJob"]>(() => ({ ok: true }));
   const removeJob = vi.fn<CronRegistrar["removeJob"]>(() => ({ ok: true }) as const);
-  const registrar: CronRegistrar = { addJob, updateJob: () => ({ ok: false, reason: "not-found" }) as const, removeJob, listJobs: () => [] };
+  const registrar: CronRegistrar = { addJob, updateJob: () => ({ ok: false, reason: "not-found" }) as const, holdOneShot: () => () => {}, removeJob, listJobs: () => [] };
   const inspect = vi.fn(async () => report);
   const notice = vi.fn();
   const registry = createCronToolRegistry({

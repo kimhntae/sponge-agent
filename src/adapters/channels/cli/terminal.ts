@@ -6,7 +6,8 @@
  * the screen and scrollback must be erased directly with ANSI, then `<Static>` remounted.
  *
  * This sequence is needed wherever the whole screen is redrawn: `/clear` in this window or another,
- * restoring a conversation with `/resume`, and terminal width changes (all go through ReplApp's `resetScreen`).
+ * restoring a conversation with `/resume`, a `/project` switch, and terminal width changes (all go through ReplApp's
+ * `resetScreen`). The first join of a new window is not one of them: it prints below the shell history (T-2190).
  * If each site held its own string literal, fixing one would leave the others stale, so it is collected here.
  *
  * **Two kinds are distinguished** — `clearScreen()` erases the scrollback too, while

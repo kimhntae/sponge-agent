@@ -231,6 +231,30 @@ describe("ReplApp — 피커가 터미널 높이에 맞는다 (T-1163)", () => {
     expect(m.written().slice(settled)).not.toContain(CLEAR);
   });
 
+  it("R3b (옛 TC-CHAT-43 의 5) 줄인 높이에서 ↑ 로 맨 위까지 돌아오고, Esc 뒤에는 입력 줄이 글자를 받는다", async () => {
+    const m = (current = mount({ rows: 20, columns: 80 }));
+    m.emitter.emit("skillsReceived", SKILLS40);
+    await vi.waitFor(() => expect(m.written()).toMatch(/아래 \d+개/));
+    await pressDown(m, 40);
+    await vi.waitFor(() => expect(m.written()).toMatch(/아래 0개/));
+    m.resize({ rows: 12 });
+    await sleep(200);
+    const up = m.written().length;
+    for (let i = 0; i < 40; i += 1) {
+      m.press("\u001B[A");
+      await sleep(15);
+    }
+    await vi.waitFor(() => expect(m.written().slice(up)).toMatch(/위 0개/));
+    const last = m.written().slice(m.written().lastIndexOf("위 0개") - 1500);
+    expect(last).toContain("skill-0");
+    m.press("\u001B");
+    await sleep(200);
+    const closed = m.written().length;
+    m.press("typed-after");
+    await vi.waitFor(() => expect(m.written().slice(closed)).toContain("typed-after"));
+    expect(m.written().slice(closed)).not.toMatch(/위 \d+개/);
+  });
+
   it("R4 시작 시 모델 불일치로 뜬 강제 모델 피커도 화면 전체 지우기가 없다", async () => {
     const m = (current = mount({ rows: 20, columns: 80 }));
     await sleep(100);

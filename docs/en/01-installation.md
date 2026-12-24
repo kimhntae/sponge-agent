@@ -289,7 +289,7 @@ The setup wizard creates it, but you can also edit it by hand. Top-level keys:
 | `modelAliases` | — | `{"<alias>": "provider:model"}` — pins an alias to a specific model or adds a new one → [Choosing the model](#choosing-the-model) |
 | `channels` | ✅ | `cli: {enabled: true}` required, `telegram: {enabled, botToken, ownerId?, inlineButtons?}` optional (`botToken` may be omitted when `enabled` is `false` · other keys → [05-telegram.md](05-telegram.md)) |
 | `language` | — | Display language — `"ko"` or `"en"`. Chosen in the wizard's first step; if absent, the operating system language is used |
-| `historyLimit` | — | Number of user turns kept before each LLM call (default **20**). An upper bound that prevents token accumulation. Only a positive integer is accepted; otherwise a warning is logged and the default is used |
+| `historyLimit` | — | Number of user turns kept before each LLM call (default **20**). An upper bound that prevents token accumulation. Only a positive integer is accepted; otherwise a warning is logged and the default is used. A scheduled run sends at most the last 5 runs of its schedule, or fewer when this value is smaller |
 | `tools` | — | `web.fetch.*`, `web.search.*` — web tool settings such as the Brave search key ([07-mcp-bash.md](07-mcp-bash.md#web-tools-web_fetch--web_search)) |
 | `projects` | — | `maintenanceModel` — the model that distillation, the daily summary, and the structure review share (`defaultModel` if unset). The provider is always the default model's; this value changes only the model name |
 | `security` | — | `injectionScan.{enabled}` — **enabled** if unset (fail-secure) |

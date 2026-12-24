@@ -4,14 +4,15 @@
  * The Telegram channel: the one `ChannelAdapter` of this folder. It owns the bot connection, registers
  * the inbound handlers, and keeps the **order of steps** an inbound message goes through in one function
  * (`message:text` in `start`) — that order is a security contract (admission, then the injection scan,
- * then `/stop`, then answers to open waits, then commands, then the run), so it is read top to bottom
- * here rather than assembled from registrations. What each step does lives with its collaborator:
+ * then `/stop`, then `/resume`, then answers to open waits, then commands, then the run), so it is read
+ * top to bottom here rather than assembled from registrations. What each step does lives with its collaborator:
  *
  * - `admission.ts` — who may reach the bot from which chat, and the one-time blocked-chat notice
  * - `approvals.ts` — the outside-path approval window, its buttons and the typed yes/no
  * - `owner-command-handler.ts` — `/grants`, `/bypass`, `/structure`, `/project` and the project picker,
- *   `/skills`; it forwards topic mode's project flow (`topic-project-flow.ts`) and the buttons under a saved
- *   skill draft's notice (`skill-draft-buttons.ts`)
+ *   `/skills`, `/browser`; it forwards topic mode's project flow (`topic-project-flow.ts`) and the buttons
+ *   under a saved skill draft's notice (`skill-draft-buttons.ts`)
+ * - `resume-picker.ts` — `/resume`: the list of earlier conversations and its buttons (owner 1:1 only)
  * - `default-model-gate.ts` — holding back a first message when the saved default model is gone, asking
  *   for a model, and running the held message once one is picked
  * - `held-turns.ts` — the one message per conversation held while the bot asks something first (shared by

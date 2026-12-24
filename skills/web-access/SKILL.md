@@ -1,11 +1,11 @@
 ---
 name: web-access
-description: Use before fetching a website or its data (maps, shopping, portals, listings). Go up the steps in order — {{tool:web_search}} to find out how, {{tool:web_fetch}} to read the page, then an official API or public data, then {{tool:browser_open}} in an anonymous window (the user approves each site), and a logged-in window only for the user's own account pages — and say in the answer which step worked or stopped. Never fake request values (headers, User-Agent), solve a CAPTCHA, borrow a login, repeat a blocked request, or call a site's internal API directly.
+description: Use before fetching a website or its data (maps, shopping, portals, listings). Go up the steps in order — {{tool:web_search}} to find out how, {{tool:web_fetch}} to read the page, then an official API or public data, then {{tool:browser_open}} in an anonymous window (the user approves each site), and a logged-in window only for the user's own account pages. A page a script draws (a map, for example) may be opened with {{tool:browser_open}} right away. If a site stopped you or another source stood in, say so in the answer. Never fake request values (headers, User-Agent), solve a CAPTCHA, borrow a login, repeat a blocked request, or call a site's internal API directly.
 ---
 
 # Web Access — climb the steps, stay behind the lines
 
-A site that blocks scripts does not open up because the script is written better. Go up the steps below one at a time.
+A site that blocks scripts does not open up because the script is written better. Go up the steps below one at a time. A page a script draws (a map, for example) may be opened at step 4 right away; going through the earlier steps first is fine too.
 
 ## Steps
 
@@ -34,6 +34,6 @@ If the user told you exactly how to do it, do it that way inside the lines below
 
 ## What to say in the answer
 
-- Which site stopped you and by which signal, which step you reached, and what worked at each step.
+- If a site stopped you or you used another source instead: which site and by which signal, which step you reached, and what worked. If the browser opened the page right away, naming the source is enough.
 - If you used search results instead of the site, say so, and do not present snippets as the site's data.
 - A blocked or empty result is not proof that nothing exists — say it could not be read. A search with no results is not a block: reword the query instead of going up to the browser.

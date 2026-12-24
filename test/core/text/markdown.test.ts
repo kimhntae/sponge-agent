@@ -4,6 +4,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  finalMarkdownPrefix,
   flattenMarkdownTables,
   inlineTree,
   parseInline,
@@ -176,5 +177,28 @@ describe("T-1969 가로줄", () => {
   });
   it("N-00 번호 줄은 계속 line", () => {
     expect(kinds("1. 가")).toEqual(["line"]);
+  });
+});
+
+describe("finalMarkdownPrefix — 뒤에 무슨 글이 와도 그대로인 앞부분 (T-2187)", () => {
+  const cases: [string, string, string][] = [
+    ["끝나지 않은 줄은 빠진다", "가\n나", "가"],
+    ["줄바꿈이 없으면 비어 있다", "가", ""],
+    ["빈 줄뿐이면 비어 있다", "\n\n", ""],
+    ["끝의 빈 줄은 빠진다", "가\n\n\n", "가"],
+    ["자라는 표는 통째로 빠진다", "가\n\n| a | b |\n|---|---|\n| 1 | 2 |\n", "가"],
+    ["표 바로 앞의 세로줄 든 줄은 남는다", "가|나\n| a | b |\n|---|---|\n| 1 | 2 |\n", "가|나"],
+    ["빈 줄이 끝낸 표는 들어 있다", "| a |\n|---|\n\n", "| a |\n|---|"],
+    ["문단이 끝낸 표는 들어 있다", "| a |\n|---|\n가\n", "| a |\n|---|\n가"],
+    ["표 머리일 수 있는 줄은 빠진다", "가\n| a |\n", "가"],
+    ["빈 줄이 뒤따르면 표 머리가 아니다", "가 | 나\n\n", "가 | 나"],
+    ["본문 없는 열린 코드 블록은 빠진다", "가\n```ts\n\n", "가"],
+    ["열린 코드 블록의 본문 줄은 들어 있다", "```ts\na | b\n", "```ts\na | b"],
+    ["열린 코드 블록 끝의 빈 줄은 빠진다", "```\na\n\n", "```\na"],
+    ["닫힌 코드 블록은 들어 있다", "```\na\n\n```\n", "```\na\n\n```"],
+  ];
+  it.each(cases)("%s", (_name, markdown, expected) => {
+    expect(finalMarkdownPrefix(markdown)).toBe(expected);
+    expect(markdown.startsWith(expected)).toBe(true);
   });
 });

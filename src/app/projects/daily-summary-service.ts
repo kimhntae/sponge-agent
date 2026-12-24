@@ -149,6 +149,8 @@ export class DailySummaryService {
     const notes = dailyNoteLines(log);
     const taskBudget = dailySummaryTaskBudget(notes);
     let modelText = "";
+    // Named on a failure line only when this day called the model: a notes-only day can fail without a call.
+    let calledModel: { provider: string; model: string } | undefined;
     if (taskBudget > 0) {
       const prompt = buildDailySummaryPrompt(this.deps.template, {
         log,
@@ -156,11 +158,13 @@ export class DailySummaryService {
         outputLanguage: this.deps.outputLanguage(),
         maxChars: taskBudget,
       });
+      calledModel = { provider: this.deps.provider, model: this.deps.model };
       const output = await this.callLlm(projectId, prompt, options);
       if (output.kind === "failed") {
         logger.warn("project.daily_summary.failed", {
           projectId,
           date: day,
+          ...calledModel,
           reason: output.reason,
           ...(output.reason === "error" ? { error: output.errorName, errorKind: output.errorKind } : {}),
         });
@@ -168,14 +172,14 @@ export class DailySummaryService {
       }
       if (output.kind === "cut") {
         // A cut summary would be written as the day's record: write nothing, the day is tried again.
-        logger.warn("project.daily_summary.failed", { projectId, date: day, reason: "cut", why: output.why });
+        logger.warn("project.daily_summary.failed", { projectId, date: day, ...calledModel, reason: "cut", why: output.why });
         return "error";
       }
       modelText = output.text;
     }
     const normalized = normalizeDailySummary(modelText, notes);
     if (!normalized.ok) {
-      logger.warn("project.daily_summary.failed", { projectId, date: day, reason: "empty" });
+      logger.warn("project.daily_summary.failed", { projectId, date: day, ...calledModel, reason: "empty" });
       return "empty";
     }
     // The whole body, notes included: the summary reaches the owner's instructions every turn.
@@ -185,6 +189,7 @@ export class DailySummaryService {
       logger.warn("project.daily_summary.failed", {
         projectId,
         date: day,
+        ...calledModel,
         reason: "scan",
         signatures: scan.findings.map((f) => f.signatureId),
       });
@@ -196,6 +201,7 @@ export class DailySummaryService {
       logger.warn("project.daily_summary.failed", {
         projectId,
         date: day,
+        ...calledModel,
         reason: "error",
         error: errorMessage(error),
       });

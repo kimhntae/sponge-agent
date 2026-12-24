@@ -116,4 +116,12 @@ describe("CONVERSATION_CHANGED (T-1228)", () => {
     expect(all.sessionTrust).toBeUndefined();
     expect(all.telegramBound).toBe(true);
   });
+
+  it("K6 (T-2190) 첫 접속(join)은 이미 있는 줄 뒤에 붙이고, 나머지는 다른 전환과 같게 비운다", () => {
+    const start = busy();
+    const switched = reduce(start, { type: "CONVERSATION_CHANGED", why: "switch", entries: LINES });
+    const joined = reduce(start, { type: "CONVERSATION_CHANGED", why: "join", entries: LINES });
+    expect(joined).toEqual({ ...switched, entries: [...start.entries, ...LINES] });
+    expect(reduce(start, { type: "CONVERSATION_CHANGED", why: "join", entries: [] }).entries).toEqual(start.entries);
+  });
 });

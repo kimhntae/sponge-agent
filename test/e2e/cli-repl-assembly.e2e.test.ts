@@ -376,6 +376,30 @@ describe("CLI 창 조립 — bypass 표시는 서버 값 (T-1213, 옛 TC-CHAT-45
   });
 });
 
+describe("CLI 창 조립 — 첫 접속의 지난 대화 (T-2190)", () => {
+  it("K4·K12 새 창은 지난 대화를 join 으로 한 번 받고, Gateway 재시작 뒤 다시 붙어도 또 받지 않는다", async () => {
+    const { app, client: shell } = await scripted.launch();
+    await scripted.run(shell, keyOf("alpha"));
+    const window = await openWindow(app);
+    const redraws = () => window.calls.filter((call) => call.method === "restoreSession" || call.method === "clearSession");
+    expect(redraws().map((call) => [call.method, call.args[1]])).toEqual([["restoreSession", "join"]]);
+    expect((redraws()[0]!.args[0] as unknown[]).length).toBeGreaterThan(0);
+
+    await app.running.shutdown({ reason: "signal", signal: "SIGTERM" });
+    await app.running.dispose();
+    await vi.waitFor(() => expect(window.calls.some((call) => call.method === "onConnectionLost")).toBe(true));
+    const applied = window.calls.filter((call) => call.method === "setBypass").length;
+    const second = await startGateway({ exit: () => undefined, stderr: () => undefined });
+    scripted.cleanups.push(async () => {
+      await second.shutdown({ reason: "signal", signal: "SIGTERM" });
+      await second.dispose();
+    });
+    // The rejoin's `session.init` answer reached the screen.
+    await vi.waitFor(() => expect(window.calls.filter((call) => call.method === "setBypass").length).toBeGreaterThan(applied), { timeout: 15_000, interval: 100 });
+    expect(redraws()).toHaveLength(1);
+  });
+});
+
 /** A terminal stand-in for Ink: stdout keeps every write, stdin is a TTY that never types. */
 function fakeTerminal() {
   const writes: string[] = [];

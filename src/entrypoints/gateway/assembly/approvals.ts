@@ -8,7 +8,7 @@
  * list is asked for**; session-executor fills it) · Filling cells: none.
  *
  * Approval requests happen only during real tool calls (LLM runs), so the startup e2e cannot reach them.
- * `TC-SBX-13` covers consumption of the `gateway` cell. `claimedByChannel` is derived from every channel
+ * `TC-SANDBOX-04` covers consumption of the `gateway` cell. `claimedByChannel` is derived from every channel
  * descriptor of the build (`adapters/channels/descriptors.ts`), so a new channel is covered by registering it.
  */
 import { homedir } from "node:os";

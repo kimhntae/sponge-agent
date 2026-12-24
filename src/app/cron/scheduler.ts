@@ -15,6 +15,10 @@
  * (`giveUpRetry`). The wait is on disk before the notice is held back, and is used up on disk before the second run
  * is submitted: a restart at any point neither repeats the run twice nor loses the failure.
  *
+ * A one-shot job does not fire while the checks of its registration still run (T-2180, `holdOneShot`): they may be asking
+ * for the approval the run needs, and it has no second occurrence. The hold is in memory only and the saved time is not
+ * touched, so a restart meanwhile finds an ordinary missed one-shot job (`initialNextRunAtMs`).
+ *
  * One timer wakes at the earliest due job (capped by a tick interval); running jobs are excluded from that
  * pick so a past `nextRunAtMs` does not spin.
  */
@@ -78,6 +82,18 @@ const SKIP_RETRY_MS = 60_000;
  * and comes back between two looks is never seen missing, and that change may be the only evidence.
  */
 const RETRY_LOOK_INTERVAL_MS = 10_000;
+
+/**
+ * A hold nobody released ends after this, so a check that never finishes cannot keep a one-shot job from ever running.
+ * Longer than the checks normally take: the pre-check's own limit is 3 minutes and each site question's is 2. Wall time.
+ */
+export const ONE_SHOT_HOLD_MAX_MS = 15 * 60_000;
+
+/**
+ * Earlier runs of a job each run sends to the model (T-2153). They were more than half of a scheduled run's input,
+ * while the answers of real schedules referred to the day before and at most a few days back.
+ */
+const PAST_RUNS_SENT = 5;
 
 /** Result of `runJob`. Distinguishes "accepted" from "not submitted for now." */
 type RunOutcome = "accepted" | "skipped";
@@ -265,10 +281,15 @@ export class CronScheduler {
   /** Projects whose unreadable watch cursor file was already told since `start` (T-1306). */
   private readonly unreadableCursorNoticed = new Set<string>();
 
+  /** Holds on jobs whose registration checks still run, by job id (`holdOneShot`). */
+  private readonly oneShotHolds = new Map<string, Set<{ readonly untilMs: number }>>();
+
   private jobs: CronJob[] = [];
   private states = new Map<string, CronJobState>();
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
+  /** Set by `stop`, cleared by `start`: a stopped scheduler arms no timer. */
+  private stopped = false;
   /** The wake (in whole seconds) whose stable-wake wait was last logged. */
   private stableWaitLoggedForSec: number | undefined;
 
@@ -324,7 +345,9 @@ export class CronScheduler {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    this.stopped = false;
     this.persistedIds.clear();
+    this.oneShotHolds.clear();
     this.pendingMissed.clear();
     this.pendingOwnerNotices.length = 0;
     this.ownerNoticeReady = false;
@@ -711,7 +734,12 @@ export class CronScheduler {
     else this.ownerNotice(rejected.projectId, text);
   }
 
+  /**
+   * Nothing fires after this. The runs still going end later in the shutdown, and an ending or a released hold must not
+   * start a job then: it would be cut off, and the next start does not repeat a run that had begun (T-1220).
+   */
   stop(): void {
+    this.stopped = true;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -774,6 +802,7 @@ export class CronScheduler {
     this.settling.delete(jobId);
     this.awaitingRunEnd.delete(jobId);
     this.earlyEnding.delete(jobId);
+    this.oneShotHolds.delete(jobId);
     if (this.jobs.length === before) return { ok: false, reason: "not-found" };
     // A chance to clean up the transcript and storage of the dedicated session (the assembly does it).
     if (removed) {
@@ -847,6 +876,7 @@ export class CronScheduler {
       this.settling.delete(id);
       this.awaitingRunEnd.delete(id);
       this.earlyEnding.delete(id);
+      this.oneShotHolds.delete(id);
       this.persistedIds.delete(id);
     }
     this.logger.info("cron.project.jobs_dropped", { projectId, count: dropped.length });
@@ -978,6 +1008,54 @@ export class CronScheduler {
     // The job was just put in the list above, so it is there; the guard keeps the type honest.
     if (entry === undefined) return { ok: false, reason: "not-found" };
     return { ok: true, entry };
+  }
+
+  /**
+   * See `CronRegistrar.holdOneShot`. Holds are counted one by one: a `cron_update` can check a job whose registration is
+   * still being checked, and the job waits for both.
+   */
+  holdOneShot(jobId: string): () => void {
+    if (!this.jobs.some((job) => job.id === jobId)) return () => {};
+    const hold = { untilMs: this.nowMs() + ONE_SHOT_HOLD_MAX_MS };
+    const holds = this.oneShotHolds.get(jobId) ?? new Set();
+    holds.add(hold);
+    this.oneShotHolds.set(jobId, holds);
+    return () => {
+      // Already released, given up, or the job is gone.
+      if (this.oneShotHolds.get(jobId)?.delete(hold) !== true) return;
+      if (holds.size > 0) return;
+      this.oneShotHolds.delete(jobId);
+      const now = this.nowMs();
+      const state = this.states.get(jobId);
+      const scheduledAtMs = state?.runningAtMs === undefined ? state?.nextRunAtMs : undefined;
+      const oneShot = this.jobs.some((job) => job.id === jobId && job.schedule.kind === "at");
+      if (oneShot && scheduledAtMs !== undefined && scheduledAtMs < now) {
+        this.logger.info("cron.at.hold_released", { jobId, waitedMs: now - scheduledAtMs });
+      }
+      this.armTimer();
+    };
+  }
+
+  /** When the holds on a one-shot job end by themselves; `undefined` when nothing holds it. Read from the job as it is now. */
+  private heldUntilMs(job: CronJob): number | undefined {
+    const holds = job.schedule.kind === "at" ? this.oneShotHolds.get(job.id) : undefined;
+    return holds === undefined ? undefined : Math.max(...[...holds].map((hold) => hold.untilMs));
+  }
+
+  /** When the job may fire: its next run, or later while it is held. The one answer the timer and the due check share. */
+  private fireAtMs(job: CronJob, state: CronJobState): number | undefined {
+    if (state.nextRunAtMs === undefined) return undefined;
+    return Math.max(state.nextRunAtMs, this.heldUntilMs(job) ?? -Infinity);
+  }
+
+  /** A due job that is still held was never released in time: it runs now, and the late release does nothing. */
+  private giveUpHold(job: CronJob, state: CronJobState): void {
+    const untilMs = this.heldUntilMs(job);
+    // Not held — also a recurring job, whose hold stays in case the job turns one-shot before the release.
+    if (untilMs === undefined) return;
+    this.oneShotHolds.delete(job.id);
+    if (state.nextRunAtMs === undefined || state.nextRunAtMs >= untilMs) return;
+    this.logger.warn("cron.at.hold_expired", { jobId: job.id, waitedMs: this.nowMs() - state.nextRunAtMs });
   }
 
   /**
@@ -1315,7 +1393,8 @@ export class CronScheduler {
         networkBack,
       });
       if (verdict.action === "give-up") this.giveUpRetry(job, state, pending, verdict.reason);
-      else if (verdict.action === "run") this.startRetry(job, state, pending, now);
+      // Held (T-2180): the network is still looked at above, only the second run waits.
+      else if (verdict.action === "run" && (this.heldUntilMs(job) ?? 0) <= now) this.startRetry(job, state, pending, now);
     }
   }
 
@@ -1424,16 +1503,17 @@ export class CronScheduler {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
 
-    if (this.jobs.length === 0) return;
+    if (this.stopped || this.jobs.length === 0) return;
 
     const now = this.nowMs();
     // Running jobs are excluded: their nextRunAtMs is still "this run's scheduled time"
     // (already in the past), so leaving it in would wake up with delay 0 in a busy loop.
     // When the run finishes, executeJob updates the state and calls armTimer again.
     const nextWake = this.jobs
-      .map((j) => this.states.get(j.id))
-      .filter((st) => st !== undefined && st.runningAtMs === undefined && !this.isBlockedByRetry(st))
-      .map((st) => st?.nextRunAtMs)
+      .map((job) => {
+        const st = this.states.get(job.id);
+        return st === undefined || st.runningAtMs !== undefined || this.isBlockedByRetry(st) ? undefined : this.fireAtMs(job, st);
+      })
       .filter((t): t is number => typeof t === "number")
       .reduce((min, t) => Math.min(min, t), Infinity);
 
@@ -1486,6 +1566,8 @@ export class CronScheduler {
       // accepted stalled **all** jobs for the backstop timeout (10 minutes by default).
       // Duplicate runs of the same job are blocked by the `runningAtMs` check in the due filter above.
       for (const job of due) {
+        const state = this.states.get(job.id);
+        if (state !== undefined) this.giveUpHold(job, state);
         void this.executeJob(job).catch((err) => {
           this.logger.error("cron.job.unhandled", { jobId: job.id, error: String(err) });
         });
@@ -1502,7 +1584,8 @@ export class CronScheduler {
       const state = this.states.get(job.id);
       if (!state) return false;
       if (state.runningAtMs !== undefined || this.isBlockedByRetry(state)) return false;
-      return typeof state.nextRunAtMs === "number" && now >= state.nextRunAtMs;
+      const fireAtMs = this.fireAtMs(job, state);
+      return fireAtMs !== undefined && now >= fireAtMs;
     });
   }
 
@@ -1841,6 +1924,7 @@ export class CronScheduler {
           // Earlier runs of the job go out with their tool lines as traces: the results were most of what every run
           // sent again (T-1920), and without any trace the model took its earlier answers for made-up ones (T-2020).
           pastToolLines: "trace",
+          pastRunLimit: PAST_RUNS_SENT,
           onAccepted: () => {
             onAccepted();
             resolve("accepted");

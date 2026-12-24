@@ -20,11 +20,15 @@
  * a channel, written before the field existed, and a CLI line carry none), so a conversation continued from
  * Telegram reads as such.
  *
- * Ids are derived from the position, not random: the same answer always yields the same entries, and the
- * `<Static>` list that prints them is remounted on every restore, so positional ids cannot collide with
- * the entries of an earlier screen.
+ * The first-run message of a new project (`core/projects/kickoff.ts`) is recorded as a user line but is sponge's, and
+ * the screen that sent it never showed it, so it is not drawn here either (T-2181). Its answer is.
+ *
+ * Ids are derived from the position, not random: the same answer always yields the same entries. They
+ * cannot collide with an earlier restore's: every restore but the first join clears the screen and remounts the
+ * `<Static>` list that prints them, and the join, which prints below what is there (T-2190), is a window's first. A line that is not drawn leaves its position unused.
  */
 import type { TranscriptLine } from "../../../contracts/gateway/transcript-line.js";
+import { isProjectKickoff } from "../../../core/projects/kickoff.js";
 import type { ChatEntry } from "./components/ChatLog.js";
 
 /** The channel lines are not marked for: the CLI's own. */
@@ -54,15 +58,16 @@ export function restoreEntries(
   toolCutOff: (why: string) => string,
 ): ChatEntry[] {
   const lastAttempt = lastAttemptByRun(messages);
-  return messages.map((message, index): ChatEntry => {
+  return messages.flatMap((message, index): ChatEntry[] => {
     const id = `restored-${index}`;
     switch (message.role) {
       case "user":
-        return { id, type: "user", text: marked(message.text, message.channel) };
+        if (isProjectKickoff(message.text)) return [];
+        return [{ id, type: "user", text: marked(message.text, message.channel) }];
       case "assistant":
-        return { id, type: "assistant", text: marked(message.text, message.channel) };
+        return [{ id, type: "assistant", text: marked(message.text, message.channel) }];
       case "tool":
-        return {
+        return [{
           id,
           type: "tool",
           toolUseId: id,
@@ -74,7 +79,7 @@ export function restoreEntries(
           ...(message.attempt !== undefined && message.attempt < (lastAttempt.get(message.runId) ?? 0)
             ? { earlierAttempt: true }
             : {}),
-        };
+        }];
     }
   });
 }

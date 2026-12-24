@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Box, Static, Text, useApp } from "ink";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Box, Static, Text, measureElement, useApp, useBoxMetrics, type DOMElement } from "ink";
 import { useTerminalStdout } from "./use-terminal-stdout.js";
 import type { ReplEventEmitter } from "./repl-events.js";
 import { withSkillCatalog, type SlashCommandHandler } from "../slash-handler.js";
@@ -9,7 +9,8 @@ import { StatusBar } from "./StatusBar.js";
 import { TokenWarning } from "./TokenWarning.js";
 import { computeContextWarning } from "../../../../core/observability/context-usage.js";
 import { ChatEntryRow } from "./ChatLog.js";
-import { AssistantText, assistantTextRows } from "./MarkdownText.js";
+import { AssistantRows, answerLayout, rememberedAnswerLayout } from "./MarkdownText.js";
+import { finalMarkdownPrefix } from "../../../../core/text/markdown.js";
 import { selectSettledEntries, type SettledChatEntry } from "./settled-entries.js";
 import { ToolBlock, toolHeader } from "./ToolBlock.js";
 import { LOCKED_FACE_MIN_DIALOG_ROWS, RUN_FACE_LABEL_OFFSET, RUN_FACE_MIN_COLUMNS, runFaceOf } from "./run-face.js";
@@ -17,6 +18,9 @@ import { RunFaceLine } from "./RunFaceLine.js";
 import { SPINNER_FRAMES } from "./spinner.js";
 import { ConfirmDialog } from "./ConfirmDialog.js";
 import { wrappedRows } from "./confirm-fit.js";
+import { nextOverflow, printedRowsNow, type PrintedOverflow } from "./live-overflow.js";
+import { finalAnswerReader, nextAnswerRows, placeAnswers, printAnswerRows, type AnswerRowsItem, type PrintedAnswer } from "./printed-answer.js";
+import { marked } from "../restore-entries.js";
 import type { ApprovalChoice } from "../../../../contracts/security/approval.js";
 import { ModelPicker } from "./ModelPicker.js";
 import { releaseHeldMessages } from "./held-messages.js";
@@ -24,7 +28,7 @@ import { SkillPicker } from "./SkillPicker.js";
 import { SessionPicker } from "./SessionPicker.js";
 import { UsageOverlay } from "./UsageOverlay.js";
 import { MultilineInput } from "./MultilineInput.js";
-import { createReplReducer, initialState, isInputActive, mismatchResendMessage } from "./repl-reducer.js";
+import { createReplReducer, initialState, isInputActive, mismatchResendMessage, type Modal } from "./repl-reducer.js";
 import { runSlashAction } from "./slash-actions.js";
 import { useGatewayEvents } from "./useGatewayEvents.js";
 import { resendAfterMismatch, type SendMessageFn } from "./queued-send.js";
@@ -38,19 +42,35 @@ import type { Locale } from "../../../../contracts/config/locale.js";
 import type { ChatConnectNotice } from "../../../../contracts/channels/chat-connect-notices.js";
 import { ConnectNotices } from "./ConnectNotices.js";
 
-/** The input box under a picker: a rule above, one input row, a rule below. */
-const INPUT_BOX_ROWS = 3;
+/** The rules above and below the input rows. */
+const INPUT_RULE_ROWS = 2;
+/** The input box under a picker: one input row between its rules. */
+const INPUT_BOX_ROWS = INPUT_RULE_ROWS + 1;
 
 type BannerItem = { id: "banner"; type: "banner"; model?: string; version: string; workspaceDir?: string };
 type ConnectNoticesItem = { id: "connect-notices"; type: "connect-notices"; notices: readonly ChatConnectNotice[] };
-type StaticItem = BannerItem | ConnectNoticesItem | SettledChatEntry;
+/** Rows of the live area that scrolled off the top, printed as they were (`live-overflow.ts`). */
+type LiveRowsItem = { id: string; type: "live-rows"; from: number; to: number };
+type SettledItem = BannerItem | ConnectNoticesItem | SettledChatEntry;
+type StaticItem = SettledItem | AnswerRowsItem | LiveRowsItem;
+
+/** `printed` is what is printed so far; `items` is the `<Static>` list holding it, kept as is until the next redraw. */
+type LiveOverflow = { readonly printed: PrintedOverflow; readonly items: readonly StaticItem[] };
+
+/** The banner one `<Static>` mount printed, and the folder line that made up for one printed too early (T-2219). */
+type PrintedBanner = {
+  readonly mount: number;
+  readonly hasFolder: boolean;
+  /** `after`: how many conversation lines were listed above it when it came. */
+  readonly lateFolder?: { readonly entry: SettledChatEntry; readonly after: number };
+};
 
 /** Max wait for session.init (working folder). The local gateway usually replies in tens of ms. */
 const BANNER_WAIT_MS = 1500;
 /**
  * Rows a terminal must have besides the live banner for it to stay live (T-2097): the input box, a slash-command
- * list or a few draft lines, and the status bar. Ink rewrites the whole screen once the live area is as tall as the
- * terminal, so a short window prints the banner at once instead.
+ * list or a few draft lines, and the status bar. The live area must not grow past the terminal, so a short window
+ * prints the banner at once instead.
  */
 const LIVE_BANNER_ROOM_ROWS = 14;
 
@@ -71,6 +91,19 @@ function BlinkCircle(): React.ReactElement {
     return () => clearInterval(id);
   }, []);
   return <Text color={COLOR.brand}>{on ? '⏺' : ' '}</Text>;
+}
+
+function PrintedAnswerRows({ item, columns, layoutOf }: { item: AnswerRowsItem; columns: number; layoutOf: typeof answerLayout }): React.ReactElement {
+  const layout = layoutOf(item.text, columns);
+  return <AssistantRows layout={layout} mark={<Text>🧽</Text>} from={item.from} to={item.to ?? layout.rows} />;
+}
+
+/** Tells one open window from the next (`live-overflow.ts`): a request by its id, a question by its subject. */
+function modalIdOf(modal: Modal | null): string | null {
+  if (modal === null) return null;
+  if (modal.kind === "confirm") return `confirm:${modal.requestId}`;
+  if (modal.kind === "project-prompt" && modal.prompt.kind !== "pick") return `${modal.prompt.kind}:${modal.prompt.name}`;
+  return modal.kind;
 }
 
 export type ReplAppProps = {
@@ -159,16 +192,22 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
   // and is printed again only after a remount, so the two must always run as a pair.
   // The clear and the size both use the stream Ink draws on (the process's stdout outside tests).
   const inkStdout = useTerminalStdout();
+  const [overflow, setOverflow] = useState<LiveOverflow | null>(null);
+  const [printedAnswers, setPrintedAnswers] = useState<readonly PrintedAnswer[]>([]);
   const resetScreen = useCallback(() => {
     clearScreen(inkStdout);
+    setOverflow(null);
+    setPrintedAnswers([]);
     bumpStaticKey();
   }, [bumpStaticKey, inkStdout]);
 
   // A width change invalidates the previous frame's wrap baseline. Ink's resized() runs only on shrink,
   // and then only soft-clears (cursor move + erase in log-update), so near-width lines leave debris.
   // Measured. So it hard-clears and redraws all only when the width changes.
-  // Height-only resizes do not reset, which avoids needless scrollback resets; they only update the row count the
-  // approval window is fitted to (T-1158).
+  // A height-only resize does not reset by itself, which avoids needless scrollback resets; it updates the row count
+  // the live area is fitted to (T-1158). Where rows of a streaming answer or of an open window are already printed, the
+  // new height moved them between the screen and the scrollback, and that does redraw (`printed-answer.ts`,
+  // `live-overflow.ts`).
   // Reuses the same clear sequence as /clear.
   const [terminalColumns, setTerminalColumns] = useState(inkStdout.columns ?? 80);
   const [terminalRows, setTerminalRows] = useState(inkStdout.rows ?? 24);
@@ -318,7 +357,8 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
 
   // The banner is <Static> and cannot be changed once printed. The working folder comes with session.init,
   // so printing is deferred until that value arrives. If the reply never comes (e.g. connection failure),
-  // the banner still prints after BANNER_WAIT_MS, without the folder, so it never stays hidden.
+  // the banner still prints after BANNER_WAIT_MS, without the folder, so it never stays hidden. A folder that comes
+  // later still gets a line of its own (`lateFolder` below).
   const [bannerWaitOver, setBannerWaitOver] = useState(false);
   useEffect(() => {
     const id = setTimeout(() => setBannerWaitOver(true), BANNER_WAIT_MS);
@@ -328,7 +368,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
 
   // On /clear or resize, Static remounts and is reprinted with the latest working folder at that time.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const bannerItem = useMemo<StaticItem>(() => ({ id: "banner" as const, type: "banner" as const, model: props.model, version, workspaceDir: state.workspaceDir }), [state.workspaceDir]);
+  const bannerItem = useMemo<SettledItem>(() => ({ id: "banner" as const, type: "banner" as const, model: props.model, version, workspaceDir: state.workspaceDir }), [state.workspaceDir]);
 
   const settledEntries = useMemo<SettledChatEntry[]>(
     () => selectSettledEntries(state.entries),
@@ -355,15 +395,40 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
   const nothingYet = state.entries.length === 0 && !state.isRunning && state.modal === null && shellLive === null &&
     !state.isCompacting && state.queuedMessages.length === 0 && state.heldMessages.length === 0 &&
     runFaceOf(state, false) === null;
-  const bannerPrintedByMountRef = useRef<number | null>(null);
+  const printedBannerRef = useRef<PrintedBanner | null>(null);
   const bannerLive = bannerReady && showBannerCharacter && nothingYet &&
-    terminalRows >= liveBannerRows + LIVE_BANNER_ROOM_ROWS && bannerPrintedByMountRef.current !== staticKeyRef.current;
-  if (bannerReady && !bannerLive) bannerPrintedByMountRef.current = staticKeyRef.current;
+    terminalRows >= liveBannerRows + LIVE_BANNER_ROOM_ROWS && printedBannerRef.current?.mount !== staticKeyRef.current;
+  // The folder that came after the banner was printed without it (T-2219): one line right below what was listed by
+  // then, so above the restored conversation when both are drawn together. It is no conversation entry: it belongs to
+  // this `<Static>` mount, and a redraw from the top drops it because its banner has the folder.
+  const listedEntriesRef = useRef(0);
+  if (bannerReady && !bannerLive) {
+    const printed = printedBannerRef.current;
+    if (printed?.mount !== staticKeyRef.current) {
+      printedBannerRef.current = { mount: staticKeyRef.current, hasFolder: state.workspaceDir !== undefined };
+    } else if (!printed.hasFolder && printed.lateFolder === undefined && state.workspaceDir !== undefined) {
+      const entry: SettledChatEntry = { id: "late-folder", type: "system", text: text.workspaceDir(state.workspaceDir) };
+      printedBannerRef.current = { ...printed, lateFolder: { entry, after: listedEntriesRef.current } };
+    }
+    listedEntriesRef.current = settledEntries.length;
+  }
+  const lateFolder = printedBannerRef.current?.mount === staticKeyRef.current ? printedBannerRef.current.lateFolder : undefined;
 
-  const staticItems = useMemo<StaticItem[]>(
-    () => (bannerReady && !bannerLive ? [bannerItem, ...connectItems, ...settledEntries] : []),
-    [bannerReady, bannerLive, bannerItem, connectItems, settledEntries],
+  const staticItems = useMemo<SettledItem[]>(
+    () => {
+      if (!bannerReady || bannerLive) return [];
+      if (lateFolder === undefined) return [bannerItem, ...connectItems, ...settledEntries];
+      const { entry, after } = lateFolder;
+      return [bannerItem, ...connectItems, ...settledEntries.slice(0, after), entry, ...settledEntries.slice(after)];
+    },
+    [bannerReady, bannerLive, bannerItem, connectItems, settledEntries, lateFolder],
   );
+
+  // The answer as it will settle, channel mark included: its printed rows must be the first rows of the finished one.
+  const liveAnswer = state.isRunning && state.currentAssistantText ? marked(state.currentAssistantText, state.runChannel) : "";
+  const listedItemsRef = useRef<readonly StaticItem[]>([]);
+  const placed = placeAnswers<StaticItem>(staticItems, printedAnswers, { text: liveAnswer, terminalRows }, listedItemsRef.current);
+  listedItemsRef.current = placed.items;
 
   // Effects run after Ink has written the commit, so the lines are on the terminal when this fires.
   const onConnectNoticesDrawn = props.onConnectNoticesDrawn;
@@ -390,18 +455,108 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
     return computeContextWarning(state.contextOccupied ?? 0, window);
   }, [state.contextOccupied, state.availableModels, state.currentModel]);
 
+  const modal = state.modal;
+  // What the live area draws besides the approval window or a picker. The same flags drive the drawing below and the
+  // row count the window is fitted to, so a line added here is counted as soon as it is drawn (T-1158, T-1163).
+  // Not counted: the `!command` output block (`shellLive`), which is drawn but has no row in `otherRows`.
+  const runningTools = state.isRunning
+    ? state.entries.flatMap((e) => (e.type === "tool" && e.status === "running" ? [e] : []))
+    : [];
+  // Laid out once per piece: the row count and the drawing share it, and a redraw that changed no text reuses it.
+  const liveLayout = useMemo(() => (liveAnswer === "" ? null : answerLayout(liveAnswer, terminalColumns)), [liveAnswer, terminalColumns]);
+  const answerRows = liveLayout?.rows ?? 0;
+  // The run-state face (T-2085) stands in for the spinner lines below and for the first running tool's row, so an
+  // approval asked by a tool finds the same number of rows beside it as without the face.
+  const faceFits = characterColors && terminalColumns >= RUN_FACE_MIN_COLUMNS;
+  const wantedFace = faceFits ? runFaceOf(state, shellLive !== null) : null;
+  const faceTool = wantedFace === "working" || wantedFace === "locked" ? runningTools[0] : undefined;
+  const listedTools = faceTool === undefined ? runningTools : runningTools.slice(1);
+  const showThinking = wantedFace === null && state.isRunning && state.thinkingText !== null;
+  const showActivity = wantedFace === null && state.isRunning && !state.currentAssistantText && state.thinkingText === null &&
+    runningTools.length === 0;
+  const showWaiting = showActivity || state.isCompacting || state.queuedMessages.length > 0 ||
+    state.heldMessages.length > 0;
+  // A window that asks takes the input box's place.
+  const showInput = modal?.kind !== "confirm" && !(modal?.kind === "project-prompt" && modal.prompt.kind !== "pick");
+
+  // The live area is kept one row short of the terminal and shows its end. Of the rows above, an answer's are printed
+  // once they are final (`printed-answer.ts`) and a window's until it is answered (`live-overflow.ts`). It is split in two: the foot (input box, warning, status bar) is never cut, the head gives
+  // way. The input box is given the rows it may take (`inputRows`), so a long draft does not make the foot taller than
+  // the terminal; where the foot still is (a command list on a very low terminal), the limit is lifted: the line
+  // being typed must not vanish.
+  const headRef = useRef<DOMElement>(null);
+  const headContentRef = useRef<DOMElement>(null);
+  const footRef = useRef<DOMElement>(null);
+  // Also redraws this component when only the foot changed height (a slash-command list opening), so that is measured.
+  const footRows = useBoxMetrics(footRef).height;
+  const rowLimit = inkStdout.isTTY && footRows < terminalRows ? Math.max(1, terminalRows - 1) : undefined;
+  const modalId = modalIdOf(modal);
+  const leadRows = (showThinking ? 1 : 0) + listedTools.length;
+  const [layoutFinalAnswer] = useState(rememberedAnswerLayout);
+  const [readFinalAnswer] = useState(() => finalAnswerReader({
+    prefixOf: finalMarkdownPrefix,
+    rowsOf: (finalText, columns) => layoutFinalAnswer(finalText, columns).rows,
+  }));
+  useLayoutEffect(() => {
+    // Not drawn while the overlay is open.
+    if (headRef.current === null || headContentRef.current === null) return;
+    if (!placed.continues) {
+      resetScreen();
+      return;
+    }
+    const contentRows = measureElement(headContentRef.current).height;
+    const visibleRows = measureElement(headRef.current).height;
+    if (overflow === null) {
+      // Everything that comes before the answer must be printed first: a running tool's line would settle above it.
+      const isNext = liveLayout !== null && staticItems.length > 0 && settledEntries.length === state.entries.length;
+      if (isNext && contentRows > visibleRows) {
+        const final = readFinalAnswer(liveAnswer, terminalColumns);
+        const rows = nextAnswerRows({
+          overflowRows: contentRows - visibleRows,
+          finalRows: final.rows,
+          printedRows: placed.liveRows,
+        });
+        if (rows !== null) {
+          setPrintedAnswers(printAnswerRows(printedAnswers, { at: staticItems.length, text: final.text, ...rows, terminalRows }));
+          return;
+        }
+      }
+      if (showInput) return;
+    }
+    const context = { items: staticItems.length, modalId, isRunning: state.isRunning, terminalRows, leadRows };
+    const step = nextOverflow(overflow?.printed ?? null, { ...context, contentRows, visibleRows });
+    if (step.kind === "redraw") {
+      resetScreen();
+    } else if (step.kind === "print") {
+      const items = overflow?.items ?? placed.items;
+      const rows: LiveRowsItem = { id: `live-rows:${items.length}`, type: "live-rows", from: step.from, to: step.to };
+      setOverflow({ printed: { ...context, rows: step.to }, items: [...items, rows] });
+    }
+  });
+  // What settles while rows are printed waits for the redraw it causes, or it would print below them.
+  const printableItems = overflow?.items ?? placed.items;
+
   // While the overlay is open nothing new may print: the main screen is hidden behind the alternate
   // screen. Items that settle meanwhile are printed after it closes.
-  const frozenStaticRef = useRef<StaticItem[] | null>(null);
+  const frozenStaticRef = useRef<readonly StaticItem[] | null>(null);
   if (!overlayOpen) frozenStaticRef.current = null;
-  else frozenStaticRef.current ??= staticItems;
+  else frozenStaticRef.current ??= printableItems;
 
   const printedCharacter = showBannerCharacter ? { character: BANNER_FRAMES[bannerFace][0].grid } : {};
 
-  const staticBlock = (
-    <Static key={staticKeyRef.current} items={frozenStaticRef.current ?? staticItems}>
+  /** `drawHead` draws the head of the live area; the overlay prints no rows of it, so it passes none. */
+  const staticBlock = (drawHead?: () => React.ReactNode) => (
+    <Static key={staticKeyRef.current} items={[...(frozenStaticRef.current ?? printableItems)]}>
       {(item: StaticItem) =>
-        item.type === "banner" ? (
+        item.type === "live-rows" ? (
+          <Box key={item.id} width={terminalColumns} height={item.to - item.from} overflowY="hidden" contentOffsetY={item.from} flexDirection="column">
+            <Box flexDirection="column" flexShrink={0}>{drawHead?.()}</Box>
+          </Box>
+        ) : item.type === "answer-rows" ? (
+          <Box key={item.id} width={terminalColumns} flexDirection="column" marginBottom={item.to === null ? 1 : 0}>
+            <PrintedAnswerRows item={item} columns={terminalColumns} layoutOf={layoutFinalAnswer} />
+          </Box>
+        ) : item.type === "banner" ? (
           <BannerBox key={item.id} model={item.model} version={item.version} workspaceDir={item.workspaceDir} {...printedCharacter} text={text} />
         ) : item.type === "connect-notices" ? (
           <ConnectNotices key={item.id} notices={item.notices} />
@@ -414,40 +569,20 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
 
   // The overlay is written straight to the terminal's alternate screen (see UsageOverlay), so the
   // Ink tree is emptied apart from the already-printed <Static>.
-  const modal = state.modal;
   if (modal?.kind === "usage-overlay") {
     return (
       <Box flexDirection="column">
-        {staticBlock}
+        {staticBlock()}
         <UsageOverlay model={modal.model} onClose={() => dispatch({ type: "USAGE_OVERLAY_CLOSE" })} />
       </Box>
     );
   }
 
-  // What the live area draws besides the approval window or a picker. The same flags drive the drawing below and the
-  // row count the window is fitted to, so a line added here is counted as soon as it is drawn (T-1158, T-1163).
-  // Not counted: the `!command` output block (`shellLive`), which is drawn but has no row in `otherRows`.
-  const runningTools = state.isRunning
-    ? state.entries.flatMap((e) => (e.type === "tool" && e.status === "running" ? [e] : []))
-    : [];
-  const showAssistant = state.isRunning && Boolean(state.currentAssistantText);
-  // The run-state face (T-2085) stands in for the spinner lines below and for the first running tool's row, so an
-  // approval asked by a tool finds the same number of rows beside it as without the face.
-  const faceFits = characterColors && terminalColumns >= RUN_FACE_MIN_COLUMNS;
-  const wantedFace = faceFits ? runFaceOf(state, shellLive !== null) : null;
-  const faceTool = wantedFace === "working" || wantedFace === "locked" ? runningTools[0] : undefined;
-  const listedTools = faceTool === undefined ? runningTools : runningTools.slice(1);
-  const showThinking = wantedFace === null && state.isRunning && state.thinkingText !== null;
-  const showActivity = wantedFace === null && state.isRunning && !state.currentAssistantText && state.thinkingText === null &&
-    runningTools.length === 0;
-  const showWaiting = showActivity || state.isCompacting || state.queuedMessages.length > 0 ||
-    state.heldMessages.length > 0;
   const waitingLine = (msg: string): string => `  ⏳ ${msg}`;
   const otherRows =
     (bannerLive ? liveBannerRows : 0) +
-    (showThinking ? 1 : 0) +
-    listedTools.length +
-    (showAssistant ? assistantTextRows(state.currentAssistantText, terminalColumns) : 0) +
+    leadRows +
+    answerRows - placed.liveRows +
     (state.isCompacting ? 1 : 0) +
     (showActivity ? 1 : 0) +
     [...state.queuedMessages, ...state.heldMessages].reduce(
@@ -456,7 +591,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
     ) +
     (contextWarning.level === "none" ? 0 : 1) +
     1; // status bar
-  // Ink rewrites the whole screen once its live output reaches the terminal height, so one row stays free.
+  // The live area is kept one row short of the terminal (`rowLimit`), so the window is fitted to the same height.
   const rowsLeft = terminalRows - 1 - otherRows;
   // With no tool row to stand in for, the approval's face is a row of its own: a short window goes without it.
   const runFace = wantedFace === "locked" && faceTool === undefined && rowsLeft - 1 < LOCKED_FACE_MIN_DIALOG_ROWS
@@ -464,7 +599,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
     : wantedFace;
   // One blank row sets the face apart from what is above it. Printed lines bring their own, except a tool's result;
   // what is still live brings none. Where rows are short it is the first thing to go.
-  const touchesAbove = showThinking || listedTools.length > 0 || showAssistant || showWaiting ||
+  const touchesAbove = showThinking || listedTools.length > 0 || liveLayout !== null || showWaiting ||
     settledEntries.at(-1)?.type === "tool";
   const rowsToKeep = modal === null ? INPUT_BOX_ROWS : LOCKED_FACE_MIN_DIALOG_ROWS;
   const faceGap = runFace !== null && touchesAbove && rowsLeft - 2 >= rowsToKeep ? 1 : 0;
@@ -483,12 +618,20 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
     }
   })();
   // A picker is drawn above the input box instead of replacing it: its two rules and one input row are counted too.
-  // The input is assumed empty (a picker opens on a submitted slash command); a longer draft is not measured here.
+  // The input is empty as a rule (a picker opens on a submitted slash command); a draft in it is held to that one row.
   const pickerRows = Math.max(0, dialogRows - INPUT_BOX_ROWS);
+  const shellRows = shellLive === null ? [] : shellTail(shellLive, terminalColumns);
+  // The input box takes what the rest leaves (T-2183), so nothing above it is pushed off the screen by a draft: those
+  // rows would be printed, and the screen redrawn once the draft is sent. An answer or waiting messages have no upper
+  // bound, so beside them the draft keeps half the terminal and they give way. The live banner is never pushed; it is
+  // live only where it leaves room (`LIVE_BANNER_ROOM_ROWS`).
+  const shellBlockRows = shellLive === null ? 0 : shellRows.length + 1;
+  const draftFloor = bannerLive ? 0 : Math.floor(terminalRows / 2) + INPUT_RULE_ROWS;
+  const inputRows = modal === null ? Math.max(dialogRows, draftFloor) - shellBlockRows : INPUT_BOX_ROWS;
 
-  return (
-    <Box flexDirection="column">
-      {staticBlock}
+  // `takesKeys` is false for the copy that is printed: only the drawing on the screen may answer a key.
+  const drawHead = (takesKeys: boolean): React.ReactNode => (
+    <>
       {bannerLive && (
         <LiveBanner
           face={bannerFace}
@@ -507,12 +650,17 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
           <ToolBlock toolName={e.toolName} input={e.input} status="running" columns={terminalColumns} still={runFace !== null} />
         </Box>
       ))}
-      {showAssistant && (
-        <AssistantText text={state.currentAssistantText} columns={terminalColumns} mark={runFace === null ? <BlinkCircle /> : <Text color={COLOR.brand}>⏺</Text>} />
+      {liveLayout !== null && (
+        <AssistantRows
+          layout={liveLayout}
+          mark={runFace === null ? <BlinkCircle /> : <Text color={COLOR.brand}>⏺</Text>}
+          from={placed.liveRows}
+          to={answerRows}
+        />
       )}
       {shellLive !== null && (
         <Box flexDirection="column">
-          {shellTail(shellLive, terminalColumns).map((line, i) => (
+          {shellRows.map((line, i) => (
             <Text key={i} dimColor>{line}</Text>
           ))}
           <Box><Spinner /><Text dimColor> {text.repl.shellRunning}</Text></Box>
@@ -555,7 +703,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
           text={text.modelPicker}
           maxRows={pickerRows}
           columns={terminalColumns}
-          isActive
+          isActive={takesKeys}
         />
       )}
       {modal?.kind === "skill-picker" && (
@@ -570,7 +718,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
           text={text.skillPicker}
           maxRows={pickerRows}
           columns={terminalColumns}
-          isActive
+          isActive={takesKeys}
         />
       )}
       {modal?.kind === "session-picker" && (
@@ -584,7 +732,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
           text={text.sessionPicker}
           maxRows={pickerRows}
           columns={terminalColumns}
-          isActive
+          isActive={takesKeys}
         />
       )}
       {modal?.kind === "project-prompt" && modal.prompt.kind === "pick" && (
@@ -601,7 +749,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
           text={text.skillPicker}
           maxRows={pickerRows}
           columns={terminalColumns}
-          isActive
+          isActive={takesKeys}
         />
       )}
       {modal?.kind === "confirm" ? (
@@ -613,7 +761,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
           text={text.confirm}
           maxRows={dialogRows}
           columns={terminalColumns}
-          isActive
+          isActive={takesKeys}
         />
       ) : modal?.kind === "project-prompt" && modal.prompt.kind === "confirm" ? (
         <ConfirmDialog
@@ -626,7 +774,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
           text={text.confirm}
           maxRows={dialogRows}
           columns={terminalColumns}
-          isActive
+          isActive={takesKeys}
         />
       ) : modal?.kind === "project-prompt" && modal.prompt.kind === "skill-draft" ? (
         <ConfirmDialog
@@ -641,38 +789,57 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
           text={text.confirm}
           maxRows={dialogRows}
           columns={terminalColumns}
-          isActive
+          isActive={takesKeys}
         />
-      ) : (
-        <MultilineInput
-          onSubmit={stableHandleSubmit}
-          onExit={handleExit}
-          isActive={isInputActive(state)}
-          commands={slashCommands}
-          prefill={state.inputPrefill}
-          columns={terminalColumns}
-          isRunning={state.isRunning || shellLive !== null}
-          onCancelRun={stableCancelRun}
-        />
-      )}
-      <TokenWarning warning={contextWarning} text={text} />
-      <StatusBar
-        tokenInput={state.tokenInput}
-        tokenOutput={state.tokenOutput}
-        isRunning={state.isRunning}
-        runStartTime={runStartTime}
-        activity={activityLabel}
-        model={state.currentModelDisplay ?? props.model}
-        sessionKey={state.sessionKey}
-        lastRunModel={state.lastRunModel}
-        lastRunAttempt={state.lastRunAttempt}
-        sessionTrust={state.sessionTrust}
-        telegramBound={state.telegramBound}
-        cronJobs={state.cronJobs}
-        systemJobs={state.systemJobs}
-        bypassOn={state.bypassOn}
-        text={text.status}
-      />
+      ) : null}
+    </>
+  );
+
+  return (
+    <Box flexDirection="column">
+      {staticBlock(() => drawHead(false))}
+      <Box flexDirection="column" {...(rowLimit === undefined ? {} : { maxHeight: rowLimit })}>
+        {/* Aligned to its end, so what does not fit is cut at the top. The margin leaves out the rows already printed. */}
+        <Box ref={headRef} flexDirection="column" justifyContent="flex-end" flexShrink={rowLimit === undefined ? 0 : 1} overflowY="hidden">
+          <Box ref={headContentRef} flexDirection="column" flexShrink={0} marginTop={-printedRowsNow(overflow?.printed ?? null, leadRows)}>
+            {drawHead(true)}
+          </Box>
+        </Box>
+        <Box ref={footRef} flexDirection="column" flexShrink={0}>
+          {showInput && (
+            <MultilineInput
+              onSubmit={stableHandleSubmit}
+              onExit={handleExit}
+              isActive={isInputActive(state)}
+              commands={slashCommands}
+              prefill={state.inputPrefill}
+              columns={terminalColumns}
+              {...(inkStdout.isTTY ? { maxRows: inputRows } : {})}
+              text={text.input}
+              isRunning={state.isRunning || shellLive !== null}
+              onCancelRun={stableCancelRun}
+            />
+          )}
+          <TokenWarning warning={contextWarning} text={text} />
+          <StatusBar
+            tokenInput={state.tokenInput}
+            tokenOutput={state.tokenOutput}
+            isRunning={state.isRunning}
+            runStartTime={runStartTime}
+            activity={activityLabel}
+            model={state.currentModelDisplay ?? props.model}
+            sessionKey={state.sessionKey}
+            lastRunModel={state.lastRunModel}
+            lastRunAttempt={state.lastRunAttempt}
+            sessionTrust={state.sessionTrust}
+            telegramBound={state.telegramBound}
+            cronJobs={state.cronJobs}
+            systemJobs={state.systemJobs}
+            bypassOn={state.bypassOn}
+            text={text.status}
+          />
+        </Box>
+      </Box>
     </Box>
   );
 }

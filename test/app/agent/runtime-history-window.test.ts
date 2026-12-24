@@ -354,3 +354,124 @@ describe("오래된 턴의 도구 줄은 흔적으로 간다 — runtime (T-2022
     });
   });
 });
+
+describe("예약 run 은 지난 실행을 최근 5건만 싣는다 — runtime (T-2153)", () => {
+  const RESULT = "결과 본문 ".repeat(200);
+  const SESSION = "project:main:cron:past";
+  const SCHEDULED = { pastToolLines: "trace", pastRunLimit: 5 } as const;
+
+  function pastRuntime(options: { historyLimit?: number | null; compaction?: CompactionManager } = {}): SpongeAgentRuntime {
+    const historyLimit = options.historyLimit === undefined ? 20 : options.historyLimit;
+    return new SpongeAgentRuntime({
+      sessionStore: new InMemorySessionStore(),
+      locale: "ko",
+      logger: new InMemoryStructuredLogger(),
+      ...(historyLimit !== null ? { historyLimit } : {}),
+      historyStep: 5,
+      wholeToolTurns: 10,
+      ...(options.compaction ? { compactionManager: options.compaction } : {}),
+    });
+  }
+
+  /** Runs q`from`..q`from + count - 1`, each calling one tool; returns the history each attempt was given. */
+  async function runs(
+    runtime: SpongeAgentRuntime,
+    count: number,
+    options: { from?: number; params?: Partial<typeof SCHEDULED> } = {},
+  ): Promise<History[]> {
+    const seen: History[] = [];
+    const from = options.from ?? 0;
+    for (let i = from; i < from + count; i++) {
+      const { runId } = runtime.run({
+        sessionKey: SESSION,
+        message: `q${i}`,
+        models: ["model-a"],
+        ...(options.params ?? SCHEDULED),
+        runAttempt: async ({ history, onToolCall, onToolResult }) => {
+          seen.push(history);
+          onToolCall?.(`c${i}`, "bash", { i });
+          onToolResult?.(`c${i}`, RESULT, false);
+          return { assistantText: `a${i}` };
+        },
+      });
+      await runtime.wait(runId);
+    }
+    return seen;
+  }
+
+  const requestsIn = (history: History): string[] =>
+    history.filter((m) => m.role === "user").map((m) => splitToolRecord(m.content).text);
+  const withoutRefs = (value: unknown): string => JSON.stringify(value).replace(/ref [A-Za-z0-9_-]{8}#/g, "ref R#");
+  const q = (from: number, to: number): string[] => Array.from({ length: to - from + 1 }, (_, i) => `q${from + i}`);
+
+  it("PL-6 5건이 쌓이면 늘 5건이다 — 1건까지 줄어드는 때가 없고, 도구 줄은 흔적뿐이다", async () => {
+    const seen = await runs(pastRuntime(), 12);
+    expect(seen.map((h) => requestsIn(h).length)).toEqual([0, 1, 2, 3, 4, 5, 5, 5, 5, 5, 5, 5]);
+    expect(requestsIn(seen[11]!)).toEqual(q(6, 10));
+    for (const history of seen) {
+      expect(history.filter((m) => m.content.includes("결과 본문"))).toHaveLength(0);
+      expect(history.filter((m) => m.content.includes("left out here to save space"))).toHaveLength(requestsIn(history).length);
+    }
+  });
+
+  it("PL-7 historyLimit 이 더 작으면 작은 쪽, 없으면 5건이다", async () => {
+    expect(requestsIn((await runs(pastRuntime({ historyLimit: 3 }), 8))[7]!)).toEqual(q(5, 6));
+    expect(requestsIn((await runs(pastRuntime({ historyLimit: null }), 8))[7]!)).toEqual(q(2, 6));
+  });
+
+  it("PL-8 압축 경로가 읽는 줄이 모델에 가는 기록과 회차마다 같다", async () => {
+    const read: unknown[] = [];
+    class ReadingManager extends CompactionManager {
+      override async runWithCompaction<T>(...args: Parameters<CompactionManager["runWithCompaction"]>): Promise<T> {
+        const [, getMessages, run] = args;
+        const messages = getMessages();
+        read.push(messages.map((m) => ({ role: m.role, content: m.content })));
+        return (await run(messages)) as T;
+      }
+    }
+    const plain = await runs(pastRuntime(), 12);
+    const viaCompaction = await runs(
+      pastRuntime({ compaction: new CompactionManager({ strategy: { summarise: async () => [{ role: "assistant", content: "요약" }] } }) }),
+      12,
+    );
+    const viaReader = await runs(pastRuntime({ compaction: new ReadingManager() }), 12);
+    expect(withoutRefs(viaCompaction)).toEqual(withoutRefs(plain));
+    expect(withoutRefs(viaReader)).toEqual(withoutRefs(plain));
+    expect(withoutRefs(read)).toEqual(withoutRefs(plain));
+  });
+
+  it("PL-9 기록은 줄지 않고, 칸 없이 낸 다음 run 은 전부 받는다", async () => {
+    const runtime = pastRuntime();
+    await runs(runtime, 12);
+    const transcript = runtime.getSessionTranscript(normalizeStoreSessionKey(SESSION));
+    for (const role of ["user", "assistant", "tool"]) expect(transcript.filter((e) => e.role === role)).toHaveLength(12);
+    for (const line of transcript.filter((e) => e.role === "tool")) expect(line).toMatchObject({ result: RESULT });
+    const [next] = await runs(runtime, 1, { from: 12, params: {} });
+    expect(requestsIn(next!)).toEqual(q(0, 11));
+  });
+
+  it("PL-14 창이 찬 7회차부터 claudecode CLI 세션을 매번 새로 연다", async () => {
+    const fresh: Record<number, string> = {};
+    let record: CliSessionRecord | undefined;
+    (await runs(pastRuntime(), 12)).forEach((history, index) => {
+      const input = { sessionId: "s", workingDir: "/w", history };
+      const plan = planCliSession(record, input, `new-${index}`);
+      if (plan.mode === "fresh") fresh[index + 1] = plan.reason;
+      record = recordAfterSuccess(plan.id, input);
+    });
+    expect(fresh).toEqual({
+      1: "no-record",
+      ...Object.fromEntries([7, 8, 9, 10, 11, 12].map((n) => [n, "length-mismatch"])),
+    });
+  });
+
+  it("PL-15 앞 회차와 이어지는 기록은 6회차까지고, 창이 밀리면 없다", async () => {
+    const seen = await runs(pastRuntime(), 12);
+    const shared = seen.slice(1).map((history, i) => {
+      const before = seen[i]!;
+      const differs = before.findIndex((m, at) => JSON.stringify(m) !== JSON.stringify(history[at]));
+      return differs === -1 ? before.length : differs;
+    });
+    expect(shared).toEqual([0, 2, 4, 6, 8, 0, 0, 0, 0, 0, 0]);
+  });
+});

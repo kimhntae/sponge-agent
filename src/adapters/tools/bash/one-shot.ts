@@ -14,7 +14,9 @@
  * Until the time limit the result waits for every process that holds the output, background jobs included. At the
  * limit (or an abort) everything the command started is ended (`SandboxedProcess.endAll`), and the output gets
  * `OUTPUT_CLOSE_WAIT_MS` to close. Ending only `bash` left its children holding the output, and the result came when
- * the last of them ended by itself — or never (T-2052). A process that got away (a daemon) is reported in the result.
+ * the last of them ended by itself — or never (T-2052). A process that got away (a daemon) is reported in the result
+ * only if it still holds the output after that wait, at the time limit; one whose output was redirected elsewhere is
+ * not reported.
  */
 import stripAnsi from "strip-ansi";
 import type { KernelSandbox } from "../../../contracts/security/sandbox.js";

@@ -185,6 +185,45 @@ describe("WsReplClient.enterConversation (T-1228)", () => {
   });
 });
 
+describe("WsReplClient.conversationChange — 이 창이 지금 대화에 온 까닭 (T-2190)", () => {
+  it("K1 첫 접속은 join, /project 전환은 키가 없던 창이어도 switch 다", async () => {
+    const t = setup();
+    expect(t.client.conversationChange()).toBeUndefined();
+    await t.init(undefined, A, { wantsRecent: true });
+    expect(t.client.conversationChange()).toBe("join");
+    await t.init(B, B, { redraw: true });
+    expect(t.client.conversationChange()).toBe("switch");
+
+    const keyless = setup();
+    await keyless.init(undefined, A, { redraw: true });
+    expect(keyless.client.conversationChange()).toBe("switch");
+  });
+
+  it("K1b 까닭은 지난 대화를 화면에 넘길 때 이미 정해져 있다", async () => {
+    const t = setup();
+    const seen: unknown[] = [];
+    t.cbs.onRecentConversation!.mockImplementation(() => void seen.push(t.client.conversationChange()));
+    const joined = t.client.sessionInit("/tmp", undefined, { wantsRecent: true });
+    t.answer("session.init", { ok: true, sessionKey: A, recent: [{ role: "user", text: "지난 말", runId: "r0" }] });
+    await joined;
+    await t.init(B, B, { redraw: true });
+    expect(seen).toEqual(["join", "switch"]);
+  });
+
+  it("K2 /clear · /resume 확정 · 다른 창의 전환은 저마다의 까닭이다", async () => {
+    const t = setup();
+    await t.init(undefined, A, { wantsRecent: true });
+    t.client.resetSession(A);
+    expect(t.client.conversationChange()).toBe("clear");
+    const resumed = t.client.resumeSession(A, "sid-1");
+    t.answer("sessions.resume", { ok: true, messages: [] });
+    await resumed;
+    expect(t.client.conversationChange()).toBe("resume");
+    t.handle({ type: "event", event: SESSION_SWITCHED_EVENT, payload: { sessionKey: A, kind: "cleared" } });
+    expect(t.client.conversationChange()).toBe("elsewhere");
+  });
+});
+
 // ── 재연결: 실제 ws 서버 ─────────────────────────────────────────────
 
 function startGateway(): Promise<{ wss: WebSocketServer; sockets: WebSocket[] }> {
@@ -241,5 +280,28 @@ describe("재연결 (T-1228 C-3)", () => {
     expect(generation()).toBe(before + 1);
     client.compact(A);
     await vi.waitFor(() => expect(onCompacted).toHaveBeenCalledWith("새 연결의 요약"));
+  });
+
+  it("K11 재연결은 첫 접속이 아니고, 지난 대화를 다시 넘기지 않는다 (T-2190)", { timeout: 15_000 }, async () => {
+    const { wss, sockets } = await startGateway();
+    const port = (wss.address() as AddressInfo).port;
+    const onRecentConversation = vi.fn();
+    const onConnected = vi.fn();
+    const cbs = {
+      onConnected, onRecentConversation, onRunStart: vi.fn(), onChunk: vi.fn(), onToolStart: vi.fn(), onToolDone: vi.fn(),
+      onRunEnd: vi.fn(), onPermissionChallenge: vi.fn(), onError: vi.fn(), onClose: vi.fn(), onNotice: vi.fn(),
+    } as unknown as WsReplClientCallbacks;
+    const client = new WsReplClient({ locale: "ko" });
+    live = { client, wss };
+    await client.connect({ url: `ws://127.0.0.1:${port}`, callbacks: cbs });
+    await client.sessionInit("/tmp", undefined, { wantsRecent: true });
+    expect(client.conversationChange()).toBe("join");
+    const before = onRecentConversation.mock.calls.length;
+
+    sockets[0]!.terminate();
+    await vi.waitFor(() => expect(onConnected).toHaveBeenCalledTimes(2), { timeout: 10_000 });
+    await client.sessionInit("/tmp", A);
+    expect(client.conversationChange()).toBe("reconnect");
+    expect(onRecentConversation).toHaveBeenCalledTimes(before);
   });
 });

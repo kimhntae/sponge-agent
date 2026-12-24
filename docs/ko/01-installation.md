@@ -288,7 +288,7 @@ source ~/.zshrc
 | `modelAliases` | — | `{"<별칭>": "provider:model"}` — 별칭을 특정 모델에 고정하거나 새로 만듭니다 → [모델 고르기](#모델-고르기) |
 | `channels` | ✅ | `cli: {enabled: true}` 필수, `telegram: {enabled, botToken, ownerId?, inlineButtons?}` 선택 (`enabled: false`면 `botToken` 생략 가능 · 나머지 키 → [05-telegram.md](05-telegram.md)) |
 | `language` | — | 표시 언어 — `"ko"` 또는 `"en"`. 위자드 첫 단계에서 고르며, 없으면 운영체제 언어를 따릅니다 |
-| `historyLimit` | — | 매 LLM 호출 전 유지할 user turn 수 (기본 **20**). 토큰 누적을 막는 상한. 양의 정수만 받고, 아니면 경고 후 기본값을 씁니다 |
+| `historyLimit` | — | 매 LLM 호출 전 유지할 user turn 수 (기본 **20**). 토큰 누적을 막는 상한. 양의 정수만 받고, 아니면 경고 후 기본값을 씁니다. 예약 실행은 그 예약의 지난 실행을 최근 5건까지만 보내고, 이 값이 더 작으면 이 값을 따릅니다 |
 | `tools` | — | `web.fetch.*`·`web.search.*` — Brave 검색 키 등 웹 도구 설정 ([07-mcp-bash.md](07-mcp-bash.md#web-도구-web_fetch--web_search)) |
 | `projects` | — | `maintenanceModel` — 증류·일일 요약·구조 점검이 함께 쓸 모델 (미설정 시 `defaultModel`). 공급자는 항상 기본 모델의 것이고, 이 값은 모델 이름만 바꿉니다 |
 | `security` | — | `injectionScan.{enabled}` — 미설정 시 **활성**(fail-secure) |

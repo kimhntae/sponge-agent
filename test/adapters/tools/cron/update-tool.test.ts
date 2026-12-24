@@ -92,6 +92,7 @@ function setup(over: Setup = {}) {
   const registrar: CronRegistrar = {
     addJob,
     updateJob,
+    holdOneShot: () => () => {},
     removeJob,
     listJobs: (key?: string) => (key === undefined ? [...live] : live.filter((j) => j.sessionKey === key)),
   };

@@ -135,15 +135,17 @@ const approvalData = (rows: readonly (readonly FakeButton[])[]): string[] =>
 
 /**
  * 이 run 의 첫 요청에서 답의 모양 문장과 표 문장이 몇 번 있는지 센다 (T-2011). 대화 줄은 캐시되는 system 이 아니라 이번
- * 사용자 메시지 앞에 실린다 — system 에는 두 문장이 없는 것도 여기서 본다.
+ * 사용자 메시지 앞에 실린다 — system 에는 두 문장이 없는 것도 여기서 본다. 예약 줄은 같은 문장을 소문자로 이어 적으므로
+ * 첫 글자를 빼고 센다 (T-2191).
  */
 function replyShapeOf(request: MessagesRequest | undefined, lineStart: string): { shape: number; noTables: number } {
   const turn = JSON.stringify(request?.messages.at(-1) ?? "");
   expect(turn, `대화 줄이 실렸다: ${lineStart}`).toContain(lineStart);
   const NO_TABLES = "cannot show a table";
-  for (const text of [SHARED.replyShape, NO_TABLES]) expect(systemOf(request), "캐시되는 system 에는 없다").not.toContain(text);
+  const SHAPE = SHARED.replyShape.slice(1);
+  for (const text of [SHAPE, NO_TABLES]) expect(systemOf(request), "캐시되는 system 에는 없다").not.toContain(text);
   const count = (needle: string): number => turn.split(needle).length - 1;
-  return { shape: count(SHARED.replyShape), noTables: count(NO_TABLES) };
+  return { shape: count(SHAPE), noTables: count(NO_TABLES) };
 }
 
 /** 이 메시지에 간 마지막 편집 요청(`editMessageText`)의 글. */
@@ -317,7 +319,7 @@ describe("E-DM — 소유자 1:1(토픽 모드 끔)과 CLI 창 (가짜 Bot API)"
         for (const request of cronRequests) {
           expect(toolNames(request), `${S} 예약 run 의 도구 목록에 user_profile_update 가 없다`).not.toContain("user_profile_update");
         }
-        expect(replyShapeOf(cronRequests[0], "Conversation: scheduled run"), "T-2011 S11 예약 run").toEqual({ shape: 0, noTables: 0 });
+        expect(replyShapeOf(cronRequests[0], "Conversation: scheduled run"), "T-2011 S11 예약 run").toEqual({ shape: 1, noTables: 0 });
         expect(toolNames(cronRequests[0]), `${S} 예약 run 에 도구 목록이 실렸다(대조)`).toContain("read_file");
         expect(fs.readFileSync(profileFile(), "utf8"), `${S} USER.md 바이트가 그대로다`).toBe(profileBefore);
         const cronKey = buildCronSessionKey(CRON_PROJECT, CRON_JOB);
@@ -406,6 +408,30 @@ describe("E-DM — 소유자 1:1(토픽 모드 끔)과 CLI 창 (가짜 Bot API)"
         expect(lastEditOf(t, once.window.messageId), `${S} ④ 결과 줄이 남는다(한 번)`).toContain(TT.approval.closed.once);
         expect(once.window.buttons.flat(), `${S} ④ 닫히면 버튼이 없어진다`).toEqual([]);
         expect(fs.readFileSync(profileFile(), "utf8"), `${S} ④ 한 번이면 반영된다`).toContain(added);
+
+        // 옛 PM-20-3 ⑦ — bypass 를 켠 소유자 세션에서도 승인 칸은 묻는다.
+        await t.say(DM, "/bypass on");
+        expect(t.sent(DM).at(-1), "PM-20-3 ⑦ bypass 가 켜졌다").not.toBe(OC.bypass.turnedOff);
+        const beforeBypass = fs.readFileSync(profileFile(), "utf8");
+        let windowSettled = false;
+        const asking = turnUntilWindow(t, DM, "bypass 에서 더해", [{ name: "user_profile_update", input: { slot: "free", action: "add", value: "bypass-추가줄" } }])
+          .finally(() => (windowSettled = true));
+        // 묻지 않고 써 버리면 창을 끝까지 기다리지 않고 여기서 떨어진다.
+        const writtenFirst = async (): Promise<string> => {
+          while (!windowSettled) {
+            if (fs.readFileSync(profileFile(), "utf8") !== beforeBypass) return "묻지 않고 썼다";
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+          return "승인 창";
+        };
+        expect(await Promise.race([asking.then(() => "승인 창"), writtenFirst()]), "PM-20-3 ⑦ bypass 에서도 먼저 묻는다").toBe("승인 창");
+        const bypassed = await asking;
+        expect(bypassed.window.text, "PM-20-3 ⑦ 창의 제목").toContain(TT.approval.profileTitle);
+        await t.press(DM, TT.approval.buttonLabel.deny);
+        await bypassed.finish();
+        expect(fs.readFileSync(profileFile(), "utf8"), "PM-20-3 ⑦ 거부하면 그대로다").toBe(beforeBypass);
+        await t.say(DM, "/bypass off");
+        expect(t.sent(DM).at(-1), "PM-20-3 ⑦ bypass 를 다시 끈다").toBe(OC.bypass.turnedOff);
         t.expectIdle(S);
       }
 
@@ -703,8 +729,10 @@ describe("E-DM — 소유자 1:1(토픽 모드 끔)과 CLI 창 (가짜 Bot API)"
         await cliTurn(win, key, "새 대화 표시-c33");
         const cliNew = lastRunOn(t, key).sessionId;
         expect(cliNew, "CHAT-33 3 CLI 는 새 대화").not.toBe(cliConversation);
+        const markAnswer = t.sent(DM).length;
         await t.press(DM, TT.approval.buttonLabel.deny);
         await c37b.finish();
+        expect(t.sent(DM).slice(markAnswer).join("\n"), "CHAT-37 3 /clear 뒤에 나온 답의 글이 Telegram 에 온다").toContain(MODEL_REPLY);
         expect(t.sent(DM).at(-1) ?? t.everythingTo(OWNER).at(-1), "CHAT-37 3 Telegram 답이 끝까지 온다").toBeDefined();
         t.expectIdle("CHAT-37 3 서버 쪽 두 run 이 모두 끝났다");
 

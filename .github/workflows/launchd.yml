@@ -2,8 +2,9 @@
 # and drives the `sponge chat` and `sponge setup` screens on top of it in a tmux terminal.
 # They take over the one `com.sponge.gateway` service of the account they run in, so they run only on a throwaway GitHub-hosted runner.
 #
-# Starts when a release branch is pushed, not on ordinary pull requests or on main. The release command waits for the job below by name
-# and does not merge the release without its success, so keep the name in step with LAUNCHD_CHECK in the development repository.
+# Starts when a release branch is pushed, not on ordinary pull requests or on main. The release command finds the job below by name:
+# a failure always blocks the release, and when always-on code changed since the last release it waits for success. Keep the name in step with
+# LAUNCHD_CHECK in the development repository.
 #
 # Source of truth: export-root/.github/workflows/launchd.yml in the development repository; the release export spreads it to the root.
 name: launchd

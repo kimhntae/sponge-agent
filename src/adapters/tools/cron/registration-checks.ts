@@ -16,6 +16,12 @@
  *   lookup, and the user is told that the steps behind the site were not checked. The check is not run again.
  * - Asked only where a lasting approval may be offered (`persistentGrant`); bypass is not looked at, so it skips
  *   nothing (PM-26).
+ *
+ * ## A one-shot job waits for these checks (T-2180)
+ *
+ * "In one minute" comes while the pre-check runs or a site window is open, and a one-shot job refused then has no later
+ * occurrence for the approval to help. So `dryRunNotice` holds the job (`CronRegistrar.holdOneShot`) from the save
+ * until the last answer, whatever the answers are. A throw or a stopped run releases it too.
  */
 import { MODEL_COPY } from "../../../contracts/model-copy/catalog.js";
 import { ONCE_ONLY_CHOICES, type ApprovalResult } from "../../../contracts/security/approval.js";
@@ -36,10 +42,14 @@ import { WEB_APPROVAL_UNSAVED, notScheduledText } from "../web-address-refusal.j
 const CRON_TOOL_MODEL_TEXT: CronToolText = bindCronToolWords(MODEL_COPY.results.cronPrecheck);
 type CheckDeps = Pick<
   CronToolDeps,
-  "logger" | "dryRun" | "requestApproval" | "locale" | "authorizeAddresses" | "getTrust" | "approveSiteAlways"
+  "registrar" | "logger" | "dryRun" | "requestApproval" | "locale" | "authorizeAddresses" | "getTrust" | "approveSiteAlways"
 >;
-/** The call the checks run for: which tool asks, and the run's abort signal. */
-type CheckedCall = { readonly toolName: "cron_create" | "cron_update"; readonly signal: AbortSignal };
+/** The call the checks run for: which tool asks, the job it saved, and the run's abort signal. */
+type CheckedCall = {
+  readonly toolName: "cron_create" | "cron_update";
+  readonly jobId: string;
+  readonly signal: AbortSignal;
+};
 
 /**
  * Check 1: the injection scan of an instruction. `high` refuses it (`undefined`); a lower finding wraps it as
@@ -245,6 +255,8 @@ function withoutSiteReason(tools: readonly CronBlockedTool[]): CronBlockedTool[]
  *
  * Between the check and the message, the user is asked about the sites that lack only a persistent approval (the
  * file header), and the message says what the answers left.
+ *
+ * Call it with no `await` since the save: the one-shot job is held from the first line on (the file header).
  */
 export async function dryRunNotice(
   deps: CheckDeps,
@@ -253,11 +265,31 @@ export async function dryRunNotice(
   call: CheckedCall,
 ): Promise<TwoReceiverNotice | undefined> {
   if (!deps.dryRun) return undefined;
+  const release = deps.registrar.holdOneShot(call.jobId);
+  // The pre-check does not see the run's signal, so a stopped run releases the job without waiting for it.
+  call.signal.addEventListener("abort", release, { once: true });
+  if (call.signal.aborted) release();
+  try {
+    return await checkAndAsk(deps, deps.dryRun, prompt, sessionKey, call);
+  } finally {
+    call.signal.removeEventListener("abort", release);
+    release();
+  }
+}
+
+/** The pre-check, the site questions and the message of `dryRunNotice`. */
+async function checkAndAsk(
+  deps: CheckDeps,
+  dryRun: NonNullable<CheckDeps["dryRun"]>,
+  prompt: string,
+  sessionKey: string,
+  call: CheckedCall,
+): Promise<TwoReceiverNotice | undefined> {
   // The port contract says it does not throw; this adds one more guard, because an implementation
   // that breaks it would also lose the already-completed save's result text (job id, next run).
   let report: CronDryRunReport;
   try {
-    report = await deps.dryRun.inspect({ prompt, sessionKey });
+    report = await dryRun.inspect({ prompt, sessionKey });
   } catch (err) {
     deps.logger?.warn("cron.tool.dry_run_threw", {
       error: errorMessage(err),

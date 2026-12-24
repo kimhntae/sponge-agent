@@ -76,13 +76,16 @@ export class LlmUserProfileVerifier implements UserProfileVerifier {
     if (result.kind === "failed") {
       logger.warn("user_profile.verifier.failed", {
         slot,
+        provider: this.deps.provider,
+        model: this.deps.model,
         aborted: result.reason === "aborted",
         ...(result.reason === "error" ? { error: result.errorName, errorKind: result.errorKind } : {}),
       });
       throw new Error("the user profile verifier call failed");
     }
     if (result.kind === "cut") {
-      logger.warn("user_profile.verifier.failed", { slot, aborted: false, reason: "cut", why: result.why });
+      const { provider, model } = this.deps;
+      logger.warn("user_profile.verifier.failed", { slot, provider, model, aborted: false, reason: "cut", why: result.why });
       throw new Error("the user profile verifier call failed");
     }
     const reply = result.text;

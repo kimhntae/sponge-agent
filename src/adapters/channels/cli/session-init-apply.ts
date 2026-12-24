@@ -89,7 +89,7 @@ export type SessionInitApplyDeps = {
  * conversation: the client entered it when the answer arrived (T-1228), so the status line takes the key here.
  *
  * The work folder is the session's home, not where the CLI was launched (D-A6). The first value shows in the
- * banner, which cannot be reprinted; later changes are announced in one line, and an unchanged value (a
+ * banner, which cannot be reprinted (`ReplApp` gives it a line when the banner went out before it); later changes are announced in one line, and an unchanged value (a
  * reconnect) is not announced again. That last-shown value lives in this closure.
  */
 export function createSessionInitApply(deps: SessionInitApplyDeps): (result: SessionInitResult) => void {
