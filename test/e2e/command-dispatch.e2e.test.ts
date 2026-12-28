@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { SPONGE_VERSION } from "../../src/contracts/gateway/client-hello.js";
+import { PROVIDER_DESCRIPTORS } from "../../src/contracts/providers/descriptor.js";
+import { spongeText } from "../../src/entrypoints/sponge/sponge-text.js";
 
 /**
  * 실제 진입점(`bin/sponge.js`)을 띄운다 — 사용자가 친 명령과 같은 경로. 데이터 디렉토리는 격리한다.
@@ -113,6 +115,25 @@ describe("sponge bin 디스패치 (실제 진입점)", () => {
     const result = await run("setup");
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("대화형 터미널이 필요합니다");
+  });
+
+  it("T-2319 TTY 없는 첫 chat 은 이유를 알리고 1로 끝나며 첫 프로젝트·Gateway 로 넘어가지 않는다", async () => {
+    const freshDir = fs.mkdtempSync(path.join(os.tmpdir(), "sponge-dispatch-nosetup-"));
+    // provider 가 하나라도 env 로 켜져 있으면 위자드가 필요 없다 — 전부 지운다.
+    const noProvider = Object.fromEntries(
+      [...PROVIDER_DESCRIPTORS.flatMap((descriptor) => descriptor.keyEnvName ?? []), "CLAUDE_CODE_PROVIDER"].map((name) => [name, undefined]),
+    );
+    try {
+      const result = await runIn(freshDir, noProvider, "chat");
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("대화형 터미널이 필요합니다");
+      expect(result.stdout + result.stderr).not.toContain("Gateway 시작");
+      expect(result.stdout + result.stderr).not.toContain(spongeText("ko").entry.firstProjectChoice.trim().split("\n").at(-1)!);
+      for (const left of ["run/gateway.pid", "projects", "config/sponge.config.json"]) expect(fs.existsSync(path.join(freshDir, left)), left).toBe(false);
+    } finally {
+      // 판정이 회귀하면 분리된 Gateway 가 남는다 — 같은 데이터 폴더·포트로 내린다.
+      await runIn(freshDir, noProvider, "gateway", "stop");
+    }
   });
 
   describe("출력의 언어 — 설정, 없으면 OS 로캘", () => {

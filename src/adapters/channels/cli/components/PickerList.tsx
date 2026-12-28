@@ -8,6 +8,11 @@
  *
  * Every item is one terminal row (`truncate-end`): the window then deals in items, not wrapped rows. Picker rows
  * were meant to be one line already (`oneLineDescription`); a narrow terminal now cuts the end instead of wrapping.
+ *
+ * A heading is not an item, so the window does not count it. Counted as one, the selection jumped two rows over it and
+ * the window scrolled two rows on that key (T-2261). A cut list gives the heading a row of its own that is always
+ * drawn: at its place when that is inside the window, otherwise at the nearer end. The height then never changes, and
+ * the group of the items in view can always be read.
  */
 import React, { useRef } from "react";
 import { Box, Text } from "ink";
@@ -22,16 +27,25 @@ export type PickerItem = {
   readonly content: React.ReactNode;
 };
 
+/** A row between two groups of items that the selection never stops on. */
+export type PickerHeading = {
+  /** The index of the item it is drawn before. */
+  readonly at: number;
+  readonly content: React.ReactNode;
+};
+
 type PickerListProps = {
   title: string;
   /** What else the command can do, under the title (T-2104). It wraps rather than being cut: it names commands to type. */
   hint?: string;
   /** A blocking notice above the title (the model picker's forced choice). */
   warning?: string;
+  /** Number of items; the heading is not one of them. */
   length: number;
   selected: number;
+  heading?: PickerHeading;
   item: (index: number, selected: boolean) => PickerItem;
-  /** The row under a cut list. */
+  /** The row under a cut list; both counts are of items. */
   more: (above: number, below: number) => string;
   /** Terminal rows the picker may take. Without it (or `columns`) the whole list is drawn. */
   maxRows?: number;
@@ -41,7 +55,7 @@ type PickerListProps = {
 /** The top margin every picker keeps above its title. */
 const MARGIN_ROWS = 1;
 
-export function PickerList({ title, hint, warning, length, selected, item, more, maxRows, columns }: PickerListProps) {
+export function PickerList({ title, hint, warning, length, selected, heading, item, more, maxRows, columns }: PickerListProps) {
   // Where the last window started. Updated while drawing: `scrollWindow` returns the same window when given its own
   // start back, so a repeated render cannot move it.
   const startRef = useRef(0);
@@ -49,15 +63,18 @@ export function PickerList({ title, hint, warning, length, selected, item, more,
 
   let start = 0;
   let end = length;
+  let shownHeading = heading;
   let cut: { above: number; below: number } | undefined;
   if (maxRows !== undefined && columns !== undefined) {
     const width = Math.max(1, columns);
     const fixedRows = MARGIN_ROWS + (warningLine === undefined ? 0 : wrappedRows(warningLine, width)) +
       wrappedRows(title, width) + (hint === undefined ? 0 : wrappedRows(hint, width));
     const room = maxRows - fixedRows;
-    if (length > room) {
-      // One row of the room goes to the "N above · M below" line.
-      const win = scrollWindow(startRef.current, selected, length, room - 1);
+    if (length + (heading === undefined ? 0 : 1) > room) {
+      // One row of the room goes to the "N above · M below" line. With a single row left the selection takes it.
+      const listRows = room - 1;
+      if (listRows < 2) shownHeading = undefined;
+      const win = scrollWindow(startRef.current, selected, length, listRows - (shownHeading === undefined ? 0 : 1));
       startRef.current = win.start;
       start = win.start;
       end = win.end;
@@ -65,8 +82,13 @@ export function PickerList({ title, hint, warning, length, selected, item, more,
     }
   }
 
+  const headingAt = shownHeading === undefined ? undefined : Math.min(end, Math.max(start, shownHeading.at));
   const rows: React.ReactNode[] = [];
-  for (let i = start; i < end; i++) {
+  for (let i = start; i <= end; i++) {
+    if (i === headingAt) {
+      rows.push(<Text key="heading" wrap="truncate-end">{"  "}{shownHeading?.content}</Text>);
+    }
+    if (i === end) break;
     const isSelected = i === selected;
     const it = item(i, isSelected);
     rows.push(

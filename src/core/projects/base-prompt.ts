@@ -72,6 +72,9 @@
  * with its example, so moving it to fit was not an option.
  * The attitude lines on looking at what the page or tool offers and on stating only checked facts (T-2069) did not
  * raise it: the identity and workspace sentences were tightened to make room.
+ * Raised to 4650 for the attitude line that puts what was asked for in the final reply (T-2012): Sonnet's text before
+ * a tool call never reached the user (10/10 lost, 0/10 with the line). The line is kept as measured; tightening other
+ * measured sentences instead would have changed their behaviour unmeasured.
  */
 import type { ChannelType } from "../../contracts/channels/chat-type.js";
 import type { ChannelOwnerCommand, RemoteChannelType } from "../../contracts/channels/descriptor.js";
@@ -84,7 +87,7 @@ import { trustCapabilities } from "../security/trust-capabilities.js";
 import { localClockParts } from "../time/local-clock.js";
 
 /** Upper bound on owner-session prompt chars, excluding the guide TOC and shared projects blocks. A test locks it. */
-export const BASE_PROMPT_MAX_CHARS = 4500;
+export const BASE_PROMPT_MAX_CHARS = 4650;
 
 /** The base prompt split into sections. Bodies match the file text verbatim, trimmed at both ends. */
 export interface BasePromptTemplate {

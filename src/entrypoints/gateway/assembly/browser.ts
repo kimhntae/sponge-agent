@@ -19,6 +19,7 @@
  *   `/browser history` (the owner command service); never handed to the context assembly.
  */
 import { homedir } from "node:os";
+import path from "node:path";
 import { BrowserLoginService } from "../../../adapters/tools/browser/browser-login.js";
 import { BrowserWindows } from "../../../adapters/tools/browser/browser-windows.js";
 import { systemResolveHost } from "../../../adapters/tools/web/fetch-guard.js";
@@ -66,7 +67,8 @@ export async function assembleBrowser(deps: {
     pool: new BrowserPortPool(ports),
     paths: (projectId) => {
       const state = deps.layout.projectState(projectId);
-      return { profileDir: state.browserProfileDir, pidFile: state.browserPidFile };
+      // Absolute even when `SPONGE_DATA_DIR` is relative: Chrome is started in another folder.
+      return { profileDir: path.resolve(state.browserProfileDir), pidFile: state.browserPidFile };
     },
     launch: launchChrome,
     isPortFree: isLoopbackPortFree,

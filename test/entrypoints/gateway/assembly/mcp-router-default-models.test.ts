@@ -50,6 +50,7 @@ async function assemble(
       aliasMap,
       learnedContextWindows: { learn: () => undefined } as never,
       profilesAccessor: { maxOutputTokens },
+      sandboxAvailability: { kind: "unavailable", reason: "test" },
       dataLayoutPaths: LAYOUT,
       stderr: () => undefined,
     },
@@ -77,6 +78,13 @@ describe("assembleMcpAndRouter — Claude Code projects 폴더 배선 (T-1869)",
     vi.stubEnv("CLAUDE_CONFIG_DIR", "/tmp/t1869-cfg");
     const call = await assemble({});
     expect(call.deps["claudeCodeProjectsDir"]).toBe("/tmp/t1869-cfg/projects");
+  });
+
+  it("W2 T-2232 조립이 CLAUDE_CODE_TMPDIR 아래의 CLI 임시 폴더를 claudeCodeTempDir 로 넘긴다", async () => {
+    vi.stubEnv("CLAUDE_CODE_TMPDIR", "/tmp/t2232");
+    const call = await assemble({});
+    const uid = process.getuid?.();
+    expect(call.deps["claudeCodeTempDir"]).toBe(`/tmp/t2232/${uid === undefined ? "claude" : `claude-${uid}`}`);
   });
 });
 
@@ -119,6 +127,7 @@ describe("assembleMcpAndRouter — claudecode 세션 끝 허브 배선 (T-1878)"
         aliasMap: {},
         learnedContextWindows: { learn: () => undefined } as never,
         profilesAccessor: { maxOutputTokens: () => undefined },
+        sandboxAvailability: { kind: "unavailable", reason: "test" },
         dataLayoutPaths: LAYOUT,
         stderr: () => undefined,
       },

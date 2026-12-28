@@ -7,10 +7,11 @@ import { InMemoryStructuredLogger } from "../../../../src/platform/observability
 
 const KEY = normalizeStoreSessionKey("project:news:cli:main");
 
-function owner(over: Partial<CliSessionOwner> = {}): CliSessionOwner & { endSession: ReturnType<typeof vi.fn>; endAll: ReturnType<typeof vi.fn> } {
+function owner(over: Partial<CliSessionOwner> = {}): CliSessionOwner & { endSession: ReturnType<typeof vi.fn>; endAll: ReturnType<typeof vi.fn>; endAllNow: ReturnType<typeof vi.fn> } {
   return {
     endSession: vi.fn(over.endSession ?? (async () => undefined)),
     endAll: vi.fn(over.endAll ?? (async () => undefined)),
+    endAllNow: vi.fn(over.endAllNow ?? (() => undefined)),
   };
 }
 
@@ -61,6 +62,26 @@ describe("ClaudeCodeSessionEnds (T-1878)", () => {
     expect(warns).toEqual([
       expect.objectContaining({ level: "warn", reason: "session-end", error: "boom" }),
       expect.objectContaining({ level: "warn", reason: "shutdown", error: "sync" }),
+    ]);
+  });
+
+  it("H1 endAllNow 는 하나가 던져도 나머지를 반환 전에 부르고, 던지지 않으며 경고 한 줄을 남긴다 (T-2276)", () => {
+    expect(() => new ClaudeCodeSessionEnds().endAllNow()).not.toThrow();
+    const logger = new InMemoryStructuredLogger();
+    const hub = new ClaudeCodeSessionEnds({ logger });
+    const first = owner();
+    const throwing = owner({
+      endAllNow: () => {
+        throw new Error("now");
+      },
+    });
+    const last = owner();
+    for (const o of [first, throwing, last]) hub.register(o);
+    expect(() => hub.endAllNow()).not.toThrow();
+    expect(first.endAllNow).toHaveBeenCalledTimes(1);
+    expect(last.endAllNow).toHaveBeenCalledTimes(1);
+    expect(logger.snapshot().filter((e) => e.event === "claudecode.session.end_failed")).toEqual([
+      expect.objectContaining({ level: "warn", reason: "shutdown", error: "now" }),
     ]);
   });
 });

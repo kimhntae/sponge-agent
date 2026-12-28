@@ -1,6 +1,7 @@
 import React from "react";
 import { render as inkRender, renderToString } from "ink";
 import { PassThrough } from "node:stream";
+import stringWidth from "string-width";
 import { describe, it, expect, vi } from "vitest";
 import { cliText } from "../../../../../src/adapters/channels/cli/cli-text.js";
 import {
@@ -9,6 +10,7 @@ import {
   SkillPicker,
   type SkillPickerEntry,
 } from "../../../../../src/adapters/channels/cli/components/SkillPicker.js";
+import { lastScreen } from "../../../../helpers/ink-screen.js";
 
 describe("oneLineDescription — 설명 한 줄화", () => {
   it("개행을 공백으로 접는다", () => {
@@ -94,10 +96,7 @@ describe("SkillPicker — /project 가 같은 목록을 제목만 바꿔 쓴다 
     stdout.columns = 120;
     stdout.rows = 40;
     stdout.isTTY = true;
-    let last = "";
-    stdout.on("data", (chunk: Buffer) => {
-      last = chunk.toString();
-    });
+    const last = lastScreen(stdout);
     const stdin = new PassThrough() as PassThrough & { isTTY: boolean; setRawMode: (on: boolean) => void; ref: () => void; unref: () => void };
     stdin.isTTY = true;
     stdin.setRawMode = noop;
@@ -112,7 +111,7 @@ describe("SkillPicker — /project 가 같은 목록을 제목만 바꿔 쓴다 
       exitOnCtrlC: false,
       patchConsole: false,
     });
-    return { app, onSelect, onCancel, frame: () => last, press: (keys: string) => stdin.write(keys) };
+    return { app, onSelect, onCancel, frame: last, press: (keys: string) => stdin.write(keys) };
   }
 
   it("K7 Esc 는 닫기만 — 선택(= 전환·삭제 확인) 0회", async () => {
@@ -152,5 +151,281 @@ describe("SkillPicker — 안내 줄 (T-2104)", () => {
     const at = without.indexOf("제목");
     expect(at).toBeGreaterThanOrEqual(0);
     expect(draw({ hint: "안내" })).toEqual([...without.slice(0, at + 1), "안내", ...without.slice(at + 1)]);
+  });
+});
+
+describe("SkillPicker — 내장 스킬 행과 Space (T-2234)", () => {
+  const DOWN = "\u001B[B";
+  const TEXT = cliText("ko").skillPicker;
+  const builtin = (name: string, extra: Partial<Extract<SkillPickerEntry, { tier: "builtin" }>> = {}): SkillPickerEntry =>
+    ({ tier: "builtin", name, enabled: true, ...extra });
+  const mixed: SkillPickerEntry[] = [
+    { name: "p-one", tier: "active" },
+    { name: "p-two", tier: "pending" },
+    builtin("b-on"),
+    builtin("b-off", { enabled: false }),
+  ];
+  const noop = (): void => {};
+
+  type Props = Parameters<typeof SkillPicker>[0];
+  function mount(props: Partial<Props> & { skills: SkillPickerEntry[] }) {
+    const stdout = new PassThrough() as PassThrough & { columns: number; rows: number; isTTY: boolean };
+    stdout.columns = 100;
+    stdout.rows = 100;
+    stdout.isTTY = true;
+    const last = lastScreen(stdout);
+    const stdin = new PassThrough() as PassThrough & { isTTY: boolean; setRawMode: (on: boolean) => void; ref: () => void; unref: () => void };
+    stdin.isTTY = true;
+    stdin.setRawMode = noop;
+    stdin.ref = noop;
+    stdin.unref = noop;
+    const onSelect = vi.fn();
+    const onCancel = vi.fn();
+    const onToggle = vi.fn();
+    const element = (next: Partial<Props>) =>
+      React.createElement(SkillPicker, { onSelect, onCancel, onToggle, text: TEXT, ...props, ...next });
+    const app = inkRender(element({}), { stdout: stdout as never, stdin: stdin as never, debug: true, exitOnCtrlC: false, patchConsole: false });
+    const press = async (key: string) => {
+      stdin.write(key);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    };
+    const ready = () => vi.waitFor(() => expect(last()).toContain(props.skills[0]!.name));
+    const selected = () => last().split("\n").find((line) => line.startsWith("> ")) ?? "";
+    return { app, press, ready, selected, frame: last, rerender: (next: Partial<Props>) => app.rerender(element(next)), onSelect, onCancel, onToggle };
+  }
+
+  it("T-2234 P1·P2 켜짐·꺼짐·미충족·덮임 행의 모양 (ko·en), 미충족은 켜짐 상태와 무관하게 [-]", () => {
+    for (const locale of ["ko", "en"] as const) {
+      const text = cliText(locale).skillPicker;
+      const out = renderToString(React.createElement(SkillPicker, {
+        skills: [
+          builtin("on-skill"),
+          builtin("off-skill", { enabled: false }),
+          builtin("unmet-on", { unmet: { bins: [], envs: ["NEEDS_KEY"] } }),
+          builtin("unmet-off", { enabled: false, unmet: { bins: ["need-bin"], envs: [] } }),
+          builtin("shadow-u", { shadowedBy: "user" }),
+          builtin("shadow-p", { shadowedBy: "project", enabled: false }),
+        ],
+        onSelect: noop, onCancel: noop, onToggle: noop, text,
+      }), { columns: 120 });
+      expect(out).toContain("[x] on-skill");
+      expect(out).toContain("[ ] off-skill");
+      expect(out).toMatch(/\[-\] unmet-on *$/m);
+      expect(out).toMatch(/\[-\] unmet-off *$/m);
+      expect(out).not.toContain("NEEDS_KEY");
+      expect(out).not.toContain("need-bin");
+      expect(out).toContain(`[x] shadow-u   (${text.shadowedShared})`);
+      expect(out).toContain(`[ ] shadow-p   (${text.shadowedProject})`);
+      if (locale === "en") expect(out).not.toMatch(/[가-힣]/);
+    }
+  });
+
+  it("T-2234 P3 선택은 구분 줄을 건너뛰고 Enter 는 표식이 있는 행을 고른다", async () => {
+    for (const [downs, name] of [[0, "p-one"], [1, "p-two"], [2, "b-on"], [3, "b-off"]] as const) {
+      const m = mount({ skills: mixed });
+      try {
+        await m.ready();
+        for (let i = 0; i < downs; i++) await m.press(DOWN);
+        expect(m.selected()).toContain(name);
+        expect(m.frame().split(TEXT.builtinHeading)).toHaveLength(2);
+        expect(m.selected()).not.toContain(TEXT.builtinHeading);
+        await m.press("\r");
+        expect(m.onSelect).toHaveBeenCalledExactlyOnceWith(name, mixed[downs]!.tier);
+      } finally {
+        m.app.unmount();
+      }
+    }
+  });
+
+  it("T-2234 P4·P5·P6 Space 는 바꿀 값을 넘기고, 새 항목이 오기 전에는 표식이 그대로이며 커서가 남는다", async () => {
+    const m = mount({ skills: mixed });
+    try {
+      await m.ready();
+      await m.press(DOWN);
+      await m.press(DOWN);
+      await m.press(" ");
+      expect(m.onToggle).toHaveBeenLastCalledWith("b-on", false);
+      expect(m.frame()).toContain("[x] b-on");
+      await m.press(DOWN);
+      await m.press(" ");
+      expect(m.onToggle).toHaveBeenLastCalledWith("b-off", true);
+      m.rerender({ skills: mixed.map((s) => (s.name === "b-off" ? builtin("b-off") : s)) });
+      await vi.waitFor(() => expect(m.frame()).toContain("[x] b-off"));
+      expect(m.selected()).toContain("b-off");
+      await m.press(" ");
+      expect(m.onToggle).toHaveBeenLastCalledWith("b-off", false);
+      expect(m.onToggle).toHaveBeenCalledTimes(3);
+      expect(m.onSelect).not.toHaveBeenCalled();
+      expect(m.onCancel).not.toHaveBeenCalled();
+    } finally {
+      m.app.unmount();
+    }
+  });
+
+  it("T-2234 P7 프로젝트 행·초안·미충족 내장 행의 Space 는 아무 일도 하지 않는다", async () => {
+    const m = mount({ skills: [...mixed.slice(0, 2), builtin("unmet", { unmet: { bins: [], envs: ["x"] } })] });
+    try {
+      await m.ready();
+      await m.press(" ");
+      await m.press(DOWN);
+      await m.press(" ");
+      await m.press(DOWN);
+      expect(m.selected()).toContain("unmet");
+      await m.press(" ");
+      expect(m.onToggle).not.toHaveBeenCalled();
+      expect(m.onSelect).not.toHaveBeenCalled();
+      expect(m.onCancel).not.toHaveBeenCalled();
+    } finally {
+      m.app.unmount();
+    }
+  });
+
+  it("T-2234 P8 onToggle 없는 목록(/project)에서 Space 는 반응이 없고 Enter 는 고른다", async () => {
+    const m = mount({ skills: [builtin("row")], onToggle: undefined, title: "프로젝트" });
+    try {
+      await m.ready();
+      await m.press(" ");
+      expect(m.onSelect).not.toHaveBeenCalled();
+      expect(m.frame()).not.toContain(TEXT.toggleHint);
+      await m.press("\r");
+      expect(m.onSelect).toHaveBeenCalledExactlyOnceWith("row", "builtin");
+    } finally {
+      m.app.unmount();
+    }
+  });
+
+  it("T-2234 P9 내장 행이 없으면 구분 줄·안내·체크박스가 없고, 내장만 있으면 안내는 있고 구분 줄은 없다", () => {
+    const draw = (skills: SkillPickerEntry[]) =>
+      renderToString(React.createElement(SkillPicker, { skills, onSelect: noop, onCancel: noop, onToggle: noop, text: TEXT }), { columns: 100 });
+    const layerOnly = draw(mixed.slice(0, 2));
+    expect(layerOnly).not.toContain(TEXT.builtinHeading);
+    expect(layerOnly).not.toContain(TEXT.toggleHint);
+    expect(layerOnly).not.toMatch(/\[[x -]\]/);
+    const builtinOnly = draw(mixed.slice(2));
+    expect(builtinOnly).toContain(TEXT.toggleHint);
+    expect(builtinOnly).not.toContain(TEXT.builtinHeading);
+  });
+
+  it("T-2234 P10 isActive=false 면 Space 를 받지 않는다", async () => {
+    const m = mount({ skills: [builtin("row")], isActive: false });
+    try {
+      await m.ready();
+      await m.press(" ");
+      expect(m.onToggle).not.toHaveBeenCalled();
+    } finally {
+      m.app.unmount();
+    }
+  });
+});
+
+const envs = (...names: string[]) => ({ bins: [] as string[], envs: names });
+const item = (name: string, extra: Partial<Extract<SkillPickerEntry, { tier: "builtin" }>> = {}): SkillPickerEntry =>
+  ({ tier: "builtin", name, enabled: true, ...extra });
+const draw = (
+  skills: SkillPickerEntry[],
+  columns = 120,
+  { locale = "ko", toggles = true, title }: { locale?: "ko" | "en"; toggles?: boolean; title?: string } = {},
+) =>
+  renderToString(React.createElement(SkillPicker, {
+    skills, onSelect: vi.fn(), onCancel: vi.fn(), ...(toggles ? { onToggle: vi.fn() } : {}), text: cliText(locale).skillPicker,
+    ...(title === undefined ? {} : { title }),
+    columns,
+  }), { columns }).split("\n");
+const count = (lines: string[], part: string) => lines.join("\n").split(part).length - 1;
+
+describe("SkillPicker — 내장 스킬의 설명·범례·사유 줄 (T-2377)", () => {
+  const KO = cliText("ko").skillPicker;
+
+  it("T-2377 B1 내장 행은 카탈로그 문구, 사용자 스킬 행은 그대로, 카탈로그에 없으면 설명 첫 줄", () => {
+    const out = draw([
+      { name: "weather", tier: "active", description: "내 날씨" },
+      item("weather", { description: "Get the current weather" }),
+      item("mine", { description: "첫 줄\n둘째 줄" }),
+    ]).join("\n");
+    expect(out).toContain(KO.builtinDescriptions.weather);
+    expect(out).toContain("내 날씨");
+    expect(out).not.toContain("Get the current weather");
+    expect(out).toContain("첫 줄");
+    expect(out).not.toContain("둘째 줄");
+  });
+
+  it.each(["ko", "en"] as const)("T-2377 B2 설명은 한 칸에서 시작하고 행에는 사유가 없다 (%s)", (locale) => {
+    const text = cliText(locale).skillPicker;
+    const lines = draw([
+      item("weather"),
+      item("github", { shadowedBy: "user" }),
+      item("document-to-action-items", { unmet: envs("SOME_KEY") }),
+      item("notion", { shadowedBy: "project", unmet: envs("NOTION_API_KEY") }),
+    ], 200, { locale });
+    const tail = (name: string, start: string) => lines.find((l) => l.includes(`] ${name} `))!.indexOf(start);
+    const at = [
+      tail("weather", text.builtinDescriptions.weather),
+      tail("github", "("),
+      tail("document-to-action-items", text.builtinDescriptions["document-to-action-items"]),
+      tail("notion", "("),
+    ];
+    expect(new Set(at).size).toBe(1);
+    expect(at[0]).toBeGreaterThan(0);
+    const out = lines.join("\n");
+    expect(out.indexOf(text.shadowedShared)).toBeLessThan(out.indexOf(text.builtinDescriptions.github));
+    for (const gone of ["⚠", "켜도 쓰이지 않음", "↳", "SOME_KEY", "NOTION_API_KEY"]) expect(out).not.toContain(gone);
+  });
+
+  it("T-2377 B3 커서가 [-] 행이면 목록 아래 두 줄이 사유를 말하고, 좁으면 접고 넘치면 둘째 줄 끝이 잘린다", () => {
+    const vars = envs("GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_REFRESH_TOKEN");
+    const list = [item("long", { unmet: vars, description: "d".repeat(200) })];
+    const wide = draw(list, 200);
+    expect(wide.slice(-2)).toEqual([`  long — 설정 필요: 환경 변수 ${vars.envs.join(", ")} 가 없어 지금은 쓰이지 않습니다.`, ""]);
+    for (const columns of [80, 40]) {
+      const lines = draw(list, columns);
+      expect(lines.at(-2)).toMatch(/^ {2}long — .*[^…]$/);
+      expect(lines.at(-3)).toMatch(/^> \[-\] long .*…$/);
+      for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
+    }
+    expect(draw(list, 40).at(-1)).toMatch(/…$/);
+  });
+
+  it.each(["ko", "en"] as const)("T-2382 80칸에서 환경 변수 셋의 이름이 두 줄 안에 다 보인다 (%s)", (locale) => {
+    const names = ["GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_REFRESH_TOKEN"];
+    const lines = draw([item("calendar", { unmet: envs(...names) })], 80, { locale });
+    const detail = lines.slice(-2).join("\n");
+    expect(lines.at(-2)).toMatch(/^ {2}calendar — /);
+    for (const name of names) expect(detail).toContain(name);
+    for (const line of lines) expect(stringWidth(line)).toBeLessThanOrEqual(80);
+  });
+
+  it("T-2377 B4 범례는 구분 줄 옆, 구분 줄이 없으면 Space 안내 아래, /project 와 활성 행만 있을 때는 없다", () => {
+    const both = draw([{ name: "mine", tier: "active" }, item("weather")]);
+    expect(count(both, KO.legend)).toBe(1);
+    expect(both).toContain(`  ${KO.builtinHeading}   ${KO.legend}`);
+    const only = draw([item("weather")]);
+    expect(count(only, KO.legend)).toBe(1);
+    expect(only[only.indexOf(KO.toggleHint) + 1]).toBe(KO.legend);
+    expect(count(draw([item("weather")], 120, { toggles: false }), KO.legend)).toBe(0);
+    expect(count(draw([{ name: "mine", tier: "active" }]), KO.legend)).toBe(0);
+  });
+
+  it.each(["ko", "en"] as const)("T-2377 B5 80칸에서 범례는 한 줄 안에 있다 (%s)", (locale) => {
+    const text = cliText(locale).skillPicker;
+    for (const list of [[{ name: "mine", tier: "active" as const }, item("weather")], [item("weather")]]) {
+      const lines = draw(list, 80, { locale });
+      expect(lines.filter((l) => l.includes(text.legend))).toHaveLength(1);
+      if (locale === "en") expect(lines.join("\n")).not.toMatch(/[가-힣]/);
+    }
+  });
+
+  it.each(["ko", "en"] as const)("T-2377 B6 구분 줄 옆에 안 들어가는 폭이면 범례가 안내 아래로 간다 (%s)", (locale) => {
+    const text = cliText(locale).skillPicker;
+    const list: SkillPickerEntry[] = [{ name: "mine", tier: "active" }, item("weather")];
+    // A short title, so that only the legend's place can change the number of lines.
+    const wide = draw(list, 120, { locale, title: "T" });
+    const width = stringWidth(wide.find((l) => l.includes(text.legend))!);
+    const fits = draw(list, width, { locale, title: "T" });
+    expect(fits.find((l) => l.includes(text.legend))).toContain(text.builtinHeading);
+    expect(fits).toHaveLength(wide.length);
+    const narrow = draw(list, width - 1, { locale, title: "T" });
+    expect(count(narrow, text.legend)).toBe(1);
+    expect(narrow.find((l) => l.includes(text.builtinHeading))).not.toContain(text.legend);
+    expect(narrow[narrow.findIndex((l) => l.includes(text.toggleHint)) + 1]).toBe(text.legend);
   });
 });

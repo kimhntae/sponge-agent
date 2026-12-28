@@ -19,9 +19,13 @@ import { bindInboundScreen } from "../../src/app/auto-reply/inbound-scan.js";
 import { AutoReplyPipeline } from "../../src/app/auto-reply/pipeline.js";
 import { OwnerCommandService, type OwnerCommandProjects } from "../../src/app/commands/owner-command-service.js";
 import type { AttemptInput, AttemptOutput } from "../../src/contracts/execution.js";
+import type { BuiltinSkillAdmin } from "../../src/contracts/skills/builtin-admin.js";
 import type { SkillDraftAdmin } from "../../src/contracts/skills/draft-admin.js";
+import type { SessionBypassAdmin } from "../../src/contracts/security/session-bypass.js";
 import { projectNameRuleRefusal } from "../../src/core/projects/project-name-rule.js";
 import { InMemoryStructuredLogger } from "../../src/platform/observability/structured-logger.js";
+import type { TurnPictureStore } from "../../src/contracts/sessions/turn-picture.js";
+import type { ToolPicture } from "../../src/contracts/tools/tool-picture.js";
 import { FAKE_TOKEN, startFakeTelegramApi, type FakeTelegramOptions, type FakeUser } from "./fake-telegram-api.js";
 import { InMemorySessionStore } from "./in-memory-session-store.js";
 import { storeRemoval } from "./project-removal.js";
@@ -88,10 +92,26 @@ function memoryProjects(initial: { names?: readonly string[]; bindings?: Record<
   return { names, bindings, store };
 }
 
+/** 메모리 사진 보관소. `saved` 는 보관한 순서대로 [세션 키, 사진]. */
+function memoryPictures() {
+  const saved: { readonly sessionKey: string; readonly id: string; readonly picture: ToolPicture }[] = [];
+  const store: TurnPictureStore = {
+    save: async (sessionKey, picture) => {
+      const id = `p${saved.length + 1}`;
+      saved.push({ sessionKey, id, picture });
+      return { id };
+    },
+    read: async (sessionKey, ref) => saved.find((s) => s.id === ref.id && s.sessionKey === sessionKey)?.picture,
+  };
+  return { saved, store };
+}
+
 export type StartTelegramOptions = {
   readonly api?: FakeTelegramOptions;
   readonly projects?: { names?: readonly string[]; bindings?: Record<string, string> };
   readonly skills?: SkillDraftAdmin;
+  readonly builtinSkills?: BuiltinSkillAdmin;
+  readonly bypass?: SessionBypassAdmin;
   /** `true` 면 run 이 `reply` 를 부를 때까지 답하지 않는다. 기본은 `답: <글>` 로 바로 답한다. */
   readonly holdRuns?: boolean;
   readonly adapter?: Partial<TelegramAdapterOptions>;
@@ -105,7 +125,8 @@ export async function startTelegram(options: StartTelegramOptions = {}) {
   const api = await startFakeTelegramApi(options.api);
   const logger = new InMemoryStructuredLogger();
   const sessionStore = new InMemorySessionStore();
-  const runtime = new SpongeAgentRuntime({ sessionStore, locale: "ko", logger });
+  const pictures = memoryPictures();
+  const runtime = new SpongeAgentRuntime({ sessionStore, locale: "ko", logger, turnPictures: pictures.store });
   const projects = memoryProjects(options.projects ?? {});
   const ownerCommands = new OwnerCommandService({
     locale: "ko",
@@ -114,6 +135,8 @@ export async function startTelegram(options: StartTelegramOptions = {}) {
     projectKickoff: (name) => `첫 실행 ${name}`,
     logger,
     ...(options.skills ? { skills: options.skills } : {}),
+    ...(options.builtinSkills ? { builtinSkills: options.builtinSkills } : {}),
+    ...(options.bypass ? { bypass: options.bypass } : {}),
   });
 
   const runs: FakeRun[] = [];
@@ -161,6 +184,7 @@ export async function startTelegram(options: StartTelegramOptions = {}) {
         return {};
       },
     },
+    turnPictures: pictures.store,
     logger,
     ...options.adapter,
   });
@@ -190,6 +214,7 @@ export async function startTelegram(options: StartTelegramOptions = {}) {
     adapter,
     runtime,
     sessionStore,
+    pictures,
     projects,
     runs,
     timers,

@@ -408,6 +408,65 @@ describe("executeToolCall — 자격증명 마스킹 (깔때기)", () => {
   });
 });
 
+describe("executeToolCall — 긴 결과의 뒤쪽 자격증명 (T-2301)", () => {
+  /** 지어낸 키. 조각을 이어 만든다. */
+  const KEY = "sk" + "-" + "a".repeat(24);
+  const MARK = "[REDACTED:openai_api_key]";
+  const parts = (at: number, total: number) => ({
+    before: `${"x".repeat(at - 1)} `,
+    after: ` ${"y".repeat(total - at - KEY.length - 1)}`,
+  });
+
+  it.each([
+    [9_980, 12_000],
+    [10_001, 12_000],
+    [11_800, 12_000],
+    [39_800, 40_000],
+  ])("T1 %i 자리(전체 %i자)의 키만 가린다", async (at, total) => {
+    const { before, after } = parts(at, total);
+    expect(await runFunnel(before + KEY + after)).toBe(before + MARK + after);
+  });
+
+  it("T2 객체 결과의 뒤쪽 키도 가린다", async () => {
+    const { before, after } = parts(11_800, 12_000);
+    const returned = await runFunnel({ stdout: before + KEY + after, exitCode: 0 });
+    expect(returned).toBe(JSON.stringify({ stdout: before + MARK + after, exitCode: 0 }));
+  });
+
+  it("T3 키 없는 긴 결과는 그대로 지나고 로그도 없다", async () => {
+    const logger = makeLogger();
+    const text = "평범한 build 로그 줄입니다. ".repeat(2_500);
+    const object = { stdout: text, exitCode: 0 };
+    expect(text.length).toBeGreaterThan(40_000);
+    expect(await runFunnel(text, { logger })).toBe(text);
+    expect(await runFunnel(object, { logger })).toBe(object);
+    expect(logger.warn.mock.calls.some((c) => c[0] === "security.credential.masked")).toBe(false);
+  });
+
+  it("T4 뒤쪽 키를 가린 로그는 한 건이고 키가 없다", async () => {
+    const logger = makeLogger();
+    const { before, after } = parts(11_800, 12_000);
+    await runFunnel(before + KEY + after, { logger });
+    const calls = logger.warn.mock.calls.filter((c) => c[0] === "security.credential.masked");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[1]).toMatchObject({ tool: "bash", patterns: ["openai_api_key"], count: 1 });
+    expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(KEY);
+  });
+
+  it("T4 도구가 던진 긴 오류 글의 뒤쪽 키도 가린다", async () => {
+    const { before, after } = parts(11_800, 12_000);
+    const toolRegistry: ToolRegistry = {
+      listTools: listKnownTools,
+      executeTool: async () => {
+        throw new Error(before + KEY + after);
+      },
+    };
+    const returned = String(await runFunnel(undefined, { toolRegistry }));
+    expect(returned).toContain(MARK);
+    expect(returned).not.toContain(KEY);
+  });
+});
+
 describe("executeToolCall — 정책 거부 사유", () => {
   const neverCalledRegistry: ToolRegistry = {
     listTools: listKnownTools,

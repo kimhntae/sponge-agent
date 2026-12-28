@@ -32,6 +32,11 @@ export const PROVIDER_SETUP_GROUPS: readonly ProviderSetupGroup[] = ["primary", 
 export interface ProviderKeyPattern {
   readonly name: string;
   readonly pattern: RegExp;
+  /**
+   * Other vendors' keys have this shape too, so a match alone does not say whose key it is. The scanner still reports
+   * the pattern's name; the security audit, which tells the user whose key it is, does not go by it.
+   */
+  readonly sharedShape?: true;
 }
 
 interface DescriptorShape {
@@ -90,6 +95,12 @@ interface DescriptorShape {
    * model's own maximum, so none is sent (T-2057). Absent: not documented, or documented as a smaller default.
    */
   readonly outputLimitOmittable?: true;
+  /**
+   * sponge sends the user's own pictures to this provider (T-2229). Absent: the router leaves them out and says so
+   * (`adapters/providers/router.ts`). Per provider, not per `api`: servers sharing a wire differ in what they accept.
+   * Not a promise about every model: one that refuses them gets the text alone (`_common/run-loop.ts`, T-2230).
+   */
+  readonly takesTurnPictures?: true;
 }
 
 const DESCRIPTORS = [
@@ -110,6 +121,7 @@ const DESCRIPTORS = [
     fallbackModel: null,
     defaultContextWindow: 200_000,
     modelListing: "static",
+    takesTurnPictures: true,
   },
   {
     id: "anthropic",
@@ -129,6 +141,7 @@ const DESCRIPTORS = [
     fallbackModel: "claude-sonnet-5-6",
     defaultContextWindow: 200_000,
     modelListing: "live",
+    takesTurnPictures: true,
   },
   {
     id: "openai",
@@ -145,17 +158,21 @@ const DESCRIPTORS = [
     keyHint: "sk-...",
     // Two shapes: the old `sk-` + alphanumerics (DeepSeek keys look the same), and a named prefix whose body may hold
     // `_` and `-`. Other vendors' `sk-ant-`/`sk-or-v1-` keys must stay out, so the prefixes are listed. The length, the
-    // capital and the digit keep hyphenated file names ("task-admin-dashboard-page") out. No left boundary: in
-    // JSON text a key can follow the letter of an escaped newline. The lookaheads are bounded because masking has no
-    // length limit, and an unbounded one is quadratic on repeated prefixes.
+    // capital and the digit keep hyphenated file names ("task-admin-dashboard-page") out. The left boundary keeps
+    // words ending in "sk" ("task-<id>") out, except where the letter or digit before the key ends an escape: `\n`,
+    // `\r`, `\t`, `\uXXXX` or `\xXX` in quoted text, `%XX` in an address, or a terminal control code such as `[31m` or
+    // `[K` (colored output). The lookaheads and the control code are bounded because masking has no length limit, and
+    // an unbounded lookahead is quadratic on repeated prefixes.
     keyPattern: {
       name: "openai_api_key",
       pattern:
-        /sk-(?:[A-Za-z0-9]{20,}|(?:proj|svcacct|admin)-(?=[A-Za-z0-9_-]{0,200}[A-Z])(?=[A-Za-z0-9_-]{0,200}[0-9])[A-Za-z0-9_-]{40,})/,
+        /(?:(?<![A-Za-z0-9])|(?<=\\[nrt]|\\u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2}|%[0-9A-Fa-f]{2}|\[(?:[0-9;?]{1,20}[A-Za-z]|[HJKm])))sk-(?:[A-Za-z0-9]{20,}|(?:proj|svcacct|admin)-(?=[A-Za-z0-9_-]{0,200}[A-Z])(?=[A-Za-z0-9_-]{0,200}[0-9])[A-Za-z0-9_-]{40,})/,
+      sharedShape: true,
     },
     fallbackModel: "gpt-6-luna",
     defaultContextWindow: 128_000,
     modelListing: "live",
+    takesTurnPictures: true,
   },
   {
     id: "google",
@@ -178,9 +195,10 @@ const DESCRIPTORS = [
       name: "google_api_key",
       pattern: /AIza[0-9A-Za-z_-]{30,}|(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))AQ\.[A-Za-z0-9_-]{30,}/,
     },
-    fallbackModel: "gemini-2.5-flash-lite",
+    fallbackModel: "gemini-3.5-flash-lite",
     defaultContextWindow: 1_048_576,
     modelListing: "live",
+    takesTurnPictures: true,
   },
   // openai-chat vendors (T-137). Appended after the first four so the `default` route and the model-list
   // head stay as they were. Gateways and hosts claim no name prefix: the same model is sold by several,
@@ -202,6 +220,7 @@ const DESCRIPTORS = [
     fallbackModel: "~openai/gpt-mini-latest",
     defaultContextWindow: 131_072,
     modelListing: "static",
+    takesTurnPictures: true,
   },
   {
     id: "deepseek",
@@ -220,6 +239,7 @@ const DESCRIPTORS = [
     fallbackModel: "deepseek-flash",
     defaultContextWindow: 131_072,
     modelListing: "static",
+    takesTurnPictures: true,
   },
   {
     id: "groq",
@@ -238,6 +258,7 @@ const DESCRIPTORS = [
     fallbackModel: "openai/gpt-oss-120b",
     defaultContextWindow: 131_072,
     modelListing: "static",
+    takesTurnPictures: true,
   },
   {
     id: "together",
@@ -256,6 +277,7 @@ const DESCRIPTORS = [
     fallbackModel: "deepseek-ai/DeepSeek-V4.1-Flash",
     defaultContextWindow: 131_072,
     modelListing: "static",
+    takesTurnPictures: true,
   },
   {
     id: "fireworks",
@@ -274,6 +296,7 @@ const DESCRIPTORS = [
     fallbackModel: "accounts/fireworks/models/gpt-oss-120b",
     defaultContextWindow: 131_072,
     modelListing: "static",
+    takesTurnPictures: true,
   },
   // anthropic-messages vendors (T-149), after the openai-chat ones for the same reason. Their key shapes are
   // unconfirmed, so no hint or credential pattern. `kimi-` is not claimed: Moonshot's own API uses the same names.
@@ -334,6 +357,7 @@ const DESCRIPTORS = [
     fallbackModel: null,
     defaultContextWindow: 8_192,
     modelListing: "live",
+    takesTurnPictures: true,
     // `num_predict` defaults to -1 (no limit) in the Modelfile reference; `max_tokens` would override it.
     outputLimitOmittable: true,
   },
@@ -354,6 +378,7 @@ const DESCRIPTORS = [
     fallbackModel: null,
     defaultContextWindow: 8_192,
     modelListing: "live",
+    takesTurnPictures: true,
   },
   {
     id: "vllm",
@@ -372,6 +397,7 @@ const DESCRIPTORS = [
     fallbackModel: null,
     defaultContextWindow: 8_192,
     modelListing: "live",
+    takesTurnPictures: true,
   },
 ] as const satisfies readonly DescriptorShape[];
 

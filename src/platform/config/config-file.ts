@@ -141,15 +141,23 @@ export function parseConfigText(raw: string): ConfigTextRead {
   }
 }
 
+/**
+ * The one judgment of a failed open or read of the config file: absent, refused by the OS, or unreadable for another
+ * reason. Shared like `parseConfigText`, so the security audit and `sponge doctor` never disagree on "could not read".
+ */
+export function configReadFailure(err: unknown): Exclude<ConfigRead, { kind: "ok" }> {
+  if (isNotFound(err)) return { kind: "missing" };
+  const code = errorCode(err);
+  if (code !== undefined && isReadRefused(err)) return { kind: "corrupt", reason: { kind: "refused", code } };
+  return { kind: "corrupt", reason: { kind: "unreadable", message: errorMessage(err) } };
+}
+
 export async function readConfigFile(configPath: string): Promise<ConfigRead> {
   let raw: string;
   try {
     raw = await readFile(configPath, "utf-8");
   } catch (err) {
-    if (isNotFound(err)) return { kind: "missing" };
-    const code = errorCode(err);
-    if (code !== undefined && isReadRefused(err)) return { kind: "corrupt", reason: { kind: "refused", code } };
-    return { kind: "corrupt", reason: { kind: "unreadable", message: errorMessage(err) } };
+    return configReadFailure(err);
   }
   return parseConfigText(raw);
 }

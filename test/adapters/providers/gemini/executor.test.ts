@@ -2,8 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { turnWithProjectContext } from "../../../../src/adapters/providers/_common/project-context-turn.js";
 import type { AttemptInput } from "../../../../src/contracts/execution.js";
 import { GeminiAttemptExecutor } from "../../../../src/adapters/providers/gemini/executor.js";
-import { GEMINI_API_VERSION } from "../../../../src/adapters/providers/gemini/api-version.js";
-import { makeTextStream, makeFunctionCallStream } from "../../../fixtures/mock-gemini-stream.js";
+import { geminiChunk, geminiStream, makeFunctionCallStream, makeTextStream } from "../../../fixtures/mock-gemini-stream.js";
 import { allowAllPolicy } from "../../../helpers/allow-all-policy.js";
 import { recordToolCallbacks } from "../../../helpers/tool-callback-recorder.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
@@ -15,7 +14,7 @@ import { Type } from "@sinclair/typebox";
 import { TEST_TOOL_SECURITY } from "../../../helpers/tool-security.js";
 
 // ---------------------------------------------------------------------------
-// Mock @google/generative-ai
+// Mock @google/genai
 // ---------------------------------------------------------------------------
 
 // 대화 상태를 executor가 소유하므로 대역화 지점은 `generateContentStream` 한 곳이다.
@@ -24,22 +23,21 @@ import { TEST_TOOL_SECURITY } from "../../../helpers/tool-security.js";
 // 스모크 테스트까지 살아남았다.
 type GeminiRequest = {
   contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>;
-  tools?: unknown;
+  model: string;
+  config: { tools?: unknown; systemInstruction?: unknown };
 };
 const mockGenerateContentStream = vi.fn();
-const mockGetGenerativeModel = vi.fn(() => ({
-  generateContentStream: mockGenerateContentStream,
-}));
 
 /** n번째(0-based) 모델 호출에 실제로 보낸 요청. */
 function requestAt(n: number): GeminiRequest {
   return mockGenerateContentStream.mock.calls[n]![0] as GeminiRequest;
 }
 
-vi.mock("@google/generative-ai", () => ({
-  GoogleGenerativeAI: vi.fn().mockImplementation(function () { return {
-    getGenerativeModel: mockGetGenerativeModel,
-  }; }),
+vi.mock("@google/genai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@google/genai")>()),
+  GoogleGenAI: vi.fn().mockImplementation(function () {
+    return { models: { generateContentStream: mockGenerateContentStream } };
+  }),
 }));
 
 function baseInput(overrides: Partial<AttemptInput> = {}): AttemptInput {
@@ -68,55 +66,17 @@ function makeExecutor(overrides: Partial<ConstructorParameters<typeof GeminiAtte
 describe("GeminiAttemptExecutor", () => {
   beforeEach(() => {
     mockGenerateContentStream.mockReset();
-    mockGetGenerativeModel.mockReset();
-    mockGetGenerativeModel.mockReturnValue({ generateContentStream: mockGenerateContentStream });
-  });
-
-  const streamOptionsAt = (n: number) => mockGenerateContentStream.mock.calls[n]![1] as Record<string, unknown>;
-
-  it("T-1553 G-U3 baseUrl 이 없으면 요청별 옵션에 baseUrl 키가 없고 apiVersion 은 공용 상수, signal 은 실행의 것", async () => {
-    mockGenerateContentStream.mockResolvedValueOnce(makeTextStream(["hi"]));
-    const input = baseInput();
-    await makeExecutor().execute(input);
-    const options = streamOptionsAt(0);
-    expect("baseUrl" in options).toBe(false);
-    expect(options["apiVersion"]).toBe(GEMINI_API_VERSION);
-    expect(options["signal"]).toBe(input.abortSignal);
-  });
-
-  it("T-1553 G-U4 baseUrl 을 주면 도구 턴의 후속 요청까지 모든 호출에 baseUrl·apiVersion·signal 이 실린다", async () => {
-    const toolRegistry = {
-      listTools: vi.fn().mockResolvedValue([defineTool("read_file", "reads a file", Type.Unknown(), TEST_TOOL_SECURITY)]),
-      executeTool: vi.fn().mockResolvedValue("x"),
-    };
-    mockGenerateContentStream
-      .mockResolvedValueOnce(makeFunctionCallStream([{ name: "read_file", args: { path: "a" } }]))
-      .mockResolvedValueOnce(makeTextStream(["Done"]));
-    const input = baseInput();
-    await makeExecutor({ baseUrl: "http://127.0.0.1:9/gw", toolRegistry: toolRegistry as never }).execute(input);
-    expect(mockGenerateContentStream).toHaveBeenCalledTimes(2);
-    for (const n of [0, 1]) {
-      expect(streamOptionsAt(n)).toMatchObject({ baseUrl: "http://127.0.0.1:9/gw", apiVersion: GEMINI_API_VERSION });
-      expect(streamOptionsAt(n)["signal"]).toBe(input.abortSignal);
-    }
-  });
-
-  it.each([[undefined], ["http://127.0.0.1:9/gw"]])("T-1553 G-U5 getGenerativeModel 은 baseUrl=%s 여도 인자 하나로 불린다", async (baseUrl) => {
-    mockGenerateContentStream.mockResolvedValueOnce(makeTextStream(["hi"]));
-    await makeExecutor(baseUrl !== undefined ? { baseUrl } : {}).execute(baseInput());
-    expect(mockGetGenerativeModel.mock.calls[0]).toHaveLength(1);
   });
 
   it("T-1553 G-U6 스트림 도중 abort 하면 AbortError 로 끝난다", async () => {
     const ac = new AbortController();
-    mockGenerateContentStream.mockResolvedValueOnce({
-      stream: (async function* () {
-        yield { text: () => "a", functionCalls: () => undefined };
+    mockGenerateContentStream.mockResolvedValueOnce(
+      (async function* () {
+        yield geminiChunk([{ text: "a" }]);
         ac.abort();
-        yield { text: () => "b", functionCalls: () => undefined };
+        yield geminiChunk([{ text: "b" }]);
       })(),
-      response: Promise.resolve({}),
-    });
+    );
     await expect(makeExecutor().execute({ ...baseInput(), abortSignal: ac.signal })).rejects.toMatchObject({ name: "AbortError" });
   });
 
@@ -204,12 +164,7 @@ describe("GeminiAttemptExecutor", () => {
   });
 
   it("usageMetadata 없으면 usage 없음 반환", async () => {
-    mockGenerateContentStream.mockResolvedValueOnce({
-      stream: (async function* () {
-        yield { text: () => "hi", functionCalls: () => undefined };
-      })(),
-      response: Promise.resolve({ usageMetadata: undefined }),
-    });
+    mockGenerateContentStream.mockResolvedValueOnce(geminiStream(geminiChunk([{ text: "hi" }])));
     const executor = makeExecutor();
     const result = await executor.execute(baseInput());
     expect(result.usage).toBeUndefined();
@@ -275,7 +230,7 @@ describe("GeminiAttemptExecutor", () => {
   /**
    * TC-5 — Gemini 3.x functionCall part의 `thoughtSignature`가 다음 요청의 model 턴에
    * 왕복 복원돼야 한다. 없으면 `[400] missing a thought_signature in functionCall parts`.
-   * SDK가 `.functionCalls()`·aggregated response에서 이 필드를 스트립하므로 raw chunk parts에서 건진다.
+   * 받은 functionCall part 를 그대로 되돌린다.
    */
   it("TC-5: functionCall part의 thoughtSignature가 다음 요청 model 턴에 왕복 복원된다 (400 회귀 고정)", async () => {
     const mockToolRegistry = {
@@ -335,7 +290,7 @@ describe("GeminiAttemptExecutor", () => {
 
     await makeExecutor({ toolRegistry: mockToolRegistry as never }).execute(baseInput());
 
-    expect(requestAt(0).tools).toEqual([
+    expect(requestAt(0).config.tools).toEqual([
       { functionDeclarations: [expect.objectContaining({ name: "bash" })] },
     ]);
   });
@@ -391,7 +346,7 @@ describe("GeminiAttemptExecutor", () => {
     mockGenerateContentStream.mockResolvedValueOnce(makeTextStream(["ok"]));
     const executor = makeExecutor();
     await executor.execute(baseInput({ systemContext: { stable: "Be helpful.", variable: "todo" } }));
-    expect(mockGetGenerativeModel).toHaveBeenCalledWith(expect.objectContaining({
+    expect(requestAt(0).config).toEqual(expect.objectContaining({
       systemInstruction: "Be helpful.",
     }));
     const request = mockGenerateContentStream.mock.calls[0]![0] as { contents: Array<{ role: string; parts: Array<{ text?: string }> }> };
@@ -427,13 +382,12 @@ describe("GeminiAttemptExecutor", () => {
 describe("GeminiAttemptExecutor — 빈 model (T-137 X9)", () => {
   beforeEach(() => {
     mockGenerateContentStream.mockReset();
-    mockGetGenerativeModel.mockClear();
   });
 
   it("X9 model 이 빈 문자열이면 SDK 에 넘기는 model 은 executor 의 기본 모델이다", async () => {
     mockGenerateContentStream.mockResolvedValueOnce(makeTextStream(["hi"]));
     await makeExecutor({ model: "gemini-default-model" }).execute(baseInput({ model: "" }));
-    expect(mockGetGenerativeModel).toHaveBeenCalledTimes(1);
-    expect((mockGetGenerativeModel.mock.calls[0] as unknown as [{ model: string }])[0].model).toBe("gemini-default-model");
+    expect(mockGenerateContentStream).toHaveBeenCalledTimes(1);
+    expect(requestAt(0).model).toBe("gemini-default-model");
   });
 });

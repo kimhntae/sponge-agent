@@ -15,7 +15,7 @@ import type { RunningSystemJob, SystemJobActivityPayload } from "../../../../con
 import type { ConversationIndicators, ProjectPrompt, ReplAction } from "./repl-reducer.js";
 import type { ConversationChange } from "../ws-repl-client.js";
 import type { SkillCatalogEntry } from "../slash-handler.js";
-import type { SkillPickerEntry } from "./SkillPicker.js";
+import type { BuiltinPickerEntry, SkillPickerEntry } from "./SkillPicker.js";
 import type { SessionPickerEntry } from "./SessionPicker.js";
 import type { ChatEntry } from "./ChatLog.js";
 import type { CliText } from "../cli-text.js";
@@ -145,6 +145,7 @@ export function useGatewayEvents(params: {
       });
     const onModelsReceived = (models: ModelProfileEntry[], openPicker = true) => dispatch({ type: "MODELS_RECEIVED", models, openPicker });
     const onSkillsReceived = (skills: SkillPickerEntry[]) => dispatch({ type: "SKILL_PICKER_OPEN", skills });
+    const onSkillSwitched = (skill: BuiltinPickerEntry) => dispatch({ type: "SKILL_PICKER_SWITCHED", skill });
     const onSessionsReceived = (sessions: SessionPickerEntry[]) => dispatch({ type: "SESSION_PICKER_OPEN", sessions });
     const onProjectPrompt = (prompt: ProjectPrompt) => dispatch({ type: "PROJECT_PROMPT_OPEN", prompt });
     // The screen moves to a conversation with lines (`/resume`, a switch, the first join, another window's
@@ -204,6 +205,7 @@ export function useGatewayEvents(params: {
     emitter.on("shellProgress", onShellProgress);
     emitter.on("modelsReceived", onModelsReceived);
     emitter.on("skillsReceived", onSkillsReceived);
+    emitter.on("skillSwitched", onSkillSwitched);
     emitter.on("sessionsReceived", onSessionsReceived);
     emitter.on("projectPrompt", onProjectPrompt);
     emitter.on("sessionRestored", onSessionRestored);
@@ -244,6 +246,7 @@ export function useGatewayEvents(params: {
       emitter.off("shellProgress", onShellProgress);
       emitter.off("modelsReceived", onModelsReceived);
       emitter.off("skillsReceived", onSkillsReceived);
+      emitter.off("skillSwitched", onSkillSwitched);
       emitter.off("sessionsReceived", onSessionsReceived);
       emitter.off("projectPrompt", onProjectPrompt);
       emitter.off("sessionRestored", onSessionRestored);

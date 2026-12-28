@@ -28,6 +28,7 @@ function build(locale: Locale) {
     io: (message: string): string => fillTemplate(c.io, { message }),
     /** A newer build wrote the approval record: nothing is changed here, and the record is not to be deleted. */
     approvalRecordNewer: c.approvalRecordNewer,
+    notBuiltin: c.notBuiltin,
     /** Why the metadata line could not be read; goes inside the parentheses of `malformedMetadata`. */
     metadataReason: c.metadataReason satisfies Record<MetadataFailureReason, string>,
   };
@@ -61,5 +62,7 @@ export function describeSkillError(error: SkillApproveError, locale: Locale): st
       return text.io(error.message);
     case "approval_record_newer":
       return text.approvalRecordNewer;
+    case "not_builtin":
+      return text.notBuiltin;
   }
 }

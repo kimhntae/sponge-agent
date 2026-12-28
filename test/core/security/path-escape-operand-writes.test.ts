@@ -86,3 +86,39 @@ describe("T-1885 listOperandWriteTargets", () => {
     }
   });
 });
+
+describe("T-2298 피연산자 읽기를 옮겨도 게이트의 목록은 그대로", () => {
+  it.each([
+    ["tee /x/a /x/b > /x/c", ["/x/a", "/x/b"]],
+    ["{ tee /x/a; }", ["/x/a"]],
+    ["env curl -o /x/c u", []],
+  ])("OPW-1 %s", (command, expected) => {
+    expect(list(command)).toEqual(expected);
+  });
+});
+
+/** run 20261226_leading-redirect-command-t2327 §5 OP (T-2327). */
+describe("T-2327 리다이렉트가 어느 자리에 와도 tee 의 피연산자를 낸다", () => {
+  it.each(["> /x/b tee /x/a", "> /x/b env tee /x/a", "> /x/b /usr/bin/tee /x/a"])("OP-1 명령 앞: %s", (command) => {
+    expect(list(command)).toEqual(["/x/a"]);
+  });
+
+  it.each(["env > /x/b tee /x/a", "nice -n > /x/b 5 tee /x/a", "2>&1 env tee /x/a", "A=1 > /x/b tee /x/a"])(
+    "OP-2 래퍼·할당 사이: %s",
+    (command) => {
+      expect(list(command)).toEqual(["/x/a"]);
+    },
+  );
+
+  it.each(["tee > /x/b /x/a", "tee /x/a > /x/b", "env tee > /x/b /x/a"])("OP-3 낱말 사이·뒤: %s", (command) => {
+    expect(list(command)).toEqual(["/x/a"]);
+  });
+
+  it.each(["> /x/b cat /x/a", "> /x/tee cat /x/a", "> tee /x/a"])("OP-4 읽기 명령과 이름이 tee 인 파일은 내지 않는다: %s", (command) => {
+    expect(list(command)).toEqual([]);
+  });
+
+  it("OP-5 렉서의 쓰기 대상은 넓어지지 않는다", () => {
+    expect(listWriteTargets("> /x/b env tee /x/a", params)).toEqual(["/x/b"]);
+  });
+});

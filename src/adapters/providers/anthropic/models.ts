@@ -1,8 +1,9 @@
 /**
  * adapters/providers/anthropic/models.ts
  *
- * Live model listing for the anthropic-messages family. The call is bounded by `input.timeoutMs` and not retried
- * (the SDK default is two retries, which would triple the limit; see `LIST_MODELS_TIMEOUT_MS`).
+ * Live model listing for the anthropic-messages family. The whole listing is bounded by `input.timeoutMs` and not
+ * retried (see `LIST_MODELS_TIMEOUT_MS`). The signal is what bounds it: the SDK's `timeout` ends at the response
+ * headers and starts again for each page, while the SDK carries the signal into the body and the next page's request.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import type { ModelProfileEntry } from "../../../contracts/gateway/payloads.js";
@@ -19,7 +20,7 @@ export async function listAnthropicModels(input: ListModelsInput): Promise<Model
       timeout: timeoutMs,
       maxRetries: 0,
     });
-    const page = await client.models.list({ limit: 100 });
+    const page = await client.models.list({ limit: 100 }, { signal: AbortSignal.timeout(timeoutMs) });
     const entries: ModelProfileEntry[] = [];
     for await (const m of page) {
       // The fable family is moving to metered billing, so the live list also excludes it on purpose.

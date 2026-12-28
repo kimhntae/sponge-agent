@@ -6,8 +6,9 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { hasErrorCode } from "../../contracts/errors.js";
+import { osCommandEnv } from "../config/os-command-env.js";
 import { processSearchPath } from "../config/search-path.js";
-import { resolveCommand } from "../process/resolve-command.js";
+import { resolveTrustedCommand } from "../process/resolve-command.js";
 import { readGatewayPidFile, removeGatewayPidFile } from "./pid-file.js";
 
 export type StopGatewayResult =
@@ -33,10 +34,16 @@ export type IdentifyProcess = (pid: number) => ProcessIdentity;
 
 /**
  * Entry-point path fragment that always appears in a Gateway command line. Shared by session
- * startup, service definitions, and `pnpm gateway`.
+ * startup, `bin/sponge.js gateway run` (what a service definition calls), and `pnpm gateway`.
  */
 const GATEWAY_COMMAND_MARKER = "entrypoints/gateway/index.";
 const PS_TIMEOUT_MS = 2_000;
+/**
+ * The character set `ps` prints in, fixed here rather than taken from this process. Without a UTF-8 one macOS `ps`
+ * escapes every non-ASCII byte (`M-mM^U…`), and a leftover Chrome whose profile path has such a letter is no longer
+ * recognised. A Gateway started as a service has no language variable, and a user's `LC_ALL=C` escapes too (T-2335).
+ */
+const PS_LOCALE = "en_US.UTF-8";
 
 /**
  * Reads the Linux /proc command line (argv separated by NUL). Zombies and kernel threads yield an
@@ -51,25 +58,31 @@ function readProcCmdline(pid: number): string | undefined {
   }
 }
 
+/** Told why a command line could not be read, for the caller's log. */
+export type OnUnreadableCommand = (detail: string) => void;
+
 /**
  * Command line read via `ps`. Returns undefined when `ps` is missing (Windows, minimal images)
  * or the process exited in the meantime.
  */
-function readPsCommand(pid: number): string | undefined {
+function readPsCommand(pid: number, onUnreadable?: OnUnreadableCommand): string | undefined {
   try {
-    return execFileSync(resolveCommand("ps", processSearchPath()), ["-ww", "-p", String(pid), "-o", "command="], {
+    return execFileSync(resolveTrustedCommand("ps", processSearchPath()), ["-ww", "-p", String(pid), "-o", "command="], {
+      cwd: "/",
+      env: { ...osCommandEnv([]), LC_ALL: PS_LOCALE },
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: PS_TIMEOUT_MS,
     }).trim();
-  } catch {
+  } catch (error) {
+    onUnreadable?.(error instanceof Error ? error.message : String(error));
     return undefined;
   }
 }
 
 /** Command line of a pid. Returns undefined when unreadable, which does not mean the process is gone. */
-export function readProcessCommand(pid: number): string | undefined {
-  return (process.platform === "linux" ? readProcCmdline(pid) : undefined) ?? readPsCommand(pid);
+export function readProcessCommand(pid: number, onUnreadable?: OnUnreadableCommand): string | undefined {
+  return (process.platform === "linux" ? readProcCmdline(pid) : undefined) ?? readPsCommand(pid, onUnreadable);
 }
 
 /** Checks whether a pid's command line contains the Gateway entry-point marker. */

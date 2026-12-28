@@ -166,6 +166,8 @@ function build(locale: Locale) {
       partialDeliveryHeld: c.run.partialDeliveryHeld,
       /** First line of the kept rest of a reply, so the inbox entry does not read as a scheduled result. */
       undeliveredHeader: c.run.undeliveredHeader,
+      /** A turned-off bundled skill called by name. Telegram has no switch of its own, so it points at the CLI. */
+      skillTurnedOff: (name: string): string => fillTemplate(c.run.skillTurnedOff, { name }),
     },
 
     toolBoard: {
@@ -179,6 +181,17 @@ function build(locale: Locale) {
     stop: {
       ownerOnly: c.stop.ownerOnly,
       nothingRunning: c.stop.nothingRunning,
+    },
+
+    /** Pictures the user sends (T-2229). */
+    photo: {
+      /** What the run's message says in place of the pictures, before the caption. */
+      mark: (count: number): string => fillPlural(locale, c.photo.mark, count, { count }),
+      ownerOnly: c.photo.ownerOnly,
+      unused: c.photo.unused,
+      notKept: c.photo.notKept,
+      missed: (count: number): string => fillPlural(locale, c.photo.missed, count, { count }),
+      overLimit: (count: number, limit: number): string => fillPlural(locale, c.photo.overLimit, count, { count, limit }),
     },
 
     /** `/resume`: the list of conversations to go back to, and the answers to a pick. */
@@ -235,6 +248,9 @@ function build(locale: Locale) {
       topicCreateYes: c.project.topicCreateYes,
       topicCreateNo: c.project.topicCreateNo,
       topicCreateAskName: c.project.topicCreateAskName,
+      // A forwarded message came while a topic with no project waits for an answer (T-2255).
+      topicForwardedNotName: c.project.topicForwardedNotName,
+      topicForwardedNotAnswer: c.project.topicForwardedNotAnswer,
       topicCreateDeclined: c.project.topicCreateDeclined,
       topicCreateExpired: c.project.topicCreateExpired,
       // A project was deleted somewhere else: the line sent to its old topic, and the topic-name suffix (T-819).

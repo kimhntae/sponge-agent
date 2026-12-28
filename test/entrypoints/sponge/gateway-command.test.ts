@@ -16,6 +16,7 @@ import {
   type GatewayCommandManager,
   type GatewayStatusQuery,
 } from "../../../src/entrypoints/sponge/commands/gateway.js";
+import { renderLaunchdPlist, renderSystemdUnit } from "../../../src/core/daemon/service-definition.js";
 import { GATEWAY_UP_TIMEOUT_MS } from "../../../src/core/gateway/ensure-policy.js";
 import { spongeText } from "../../../src/entrypoints/sponge/sponge-text.js";
 import { DEFAULT_PROTOCOL_VERSION } from "../../../src/contracts/gateway/frames.js";
@@ -492,8 +493,7 @@ describe("gateway install — API 키 줄이 실제 설정 파일 위치를 보�
 const PROTECTED = {
   homeDir: "/Users/u",
   env: { PATH: "/p", HOME: "/Users/u" },
-  loaderPath: "/Users/u/Documents/sponge/node_modules/tsx/dist/loader.mjs",
-  gatewayEntryPath: "/Users/u/Documents/sponge/src/entrypoints/gateway/index.ts",
+  spongeBinPath: "/Users/u/Documents/sponge/bin/sponge.js",
 };
 
 describe("gateway install — 등록 뒤 Gateway 의 응답을 확인한다", () => {
@@ -608,13 +608,61 @@ describe("buildDaemonSpec — 서비스 정의 입력", () => {
     for (const value of Object.values(secrets)) expect(printed).not.toContain(value);
   });
 
-  it("node·로더·진입점 경로를 그대로 넘긴다", () => {
+  describe("상대 SPONGE_DATA_DIR (T-2339)", () => {
+    const abs = path.resolve("rel-data");
+    const log = path.join(abs, "logs", "daemon.log");
+    const relative = () =>
+      buildDaemonSpec({ ...harness().deps, env: { SPONGE_DATA_DIR: "./x/../rel-data", PORT: "3100", PATH: "/p" } });
+
+    it("작업 폴더·로그 경로·환경 값이 명령을 친 폴더 기준 절대 경로다", () => {
+      const spec = relative();
+      expect(spec.workingDir).toBe(abs);
+      expect(spec.logPath).toBe(log);
+      expect(spec.env).toEqual({ SPONGE_DATA_DIR: abs, PORT: "3100", PATH: "/p" });
+    });
+
+    it("launchd 정의 글에 절대 경로가 적힌다", () => {
+      const plist = renderLaunchdPlist(relative());
+      for (const [key, value] of [
+        ["WorkingDirectory", abs],
+        ["SPONGE_DATA_DIR", abs],
+        ["StandardOutPath", log],
+        ["StandardErrorPath", log],
+      ]) {
+        expect(plist).toMatch(new RegExp(`<key>${key}</key>\\s*<string>${value!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</string>`));
+      }
+    });
+
+    it("systemd 정의 글에 절대 경로가 적힌다", () => {
+      const lines = renderSystemdUnit(relative()).split("\n");
+      expect(lines).toEqual(
+        expect.arrayContaining([
+          `WorkingDirectory=${abs}`,
+          `StandardOutput=append:${log}`,
+          `StandardError=append:${log}`,
+          `Environment="SPONGE_DATA_DIR=${abs}"`,
+        ]),
+      );
+    });
+
+    it("이미 절대 경로인 값은 글자 그대로다", () => {
+      const spec = buildDaemonSpec({ ...harness().deps, env: { SPONGE_DATA_DIR: "/a/./b/" } });
+      expect(spec.workingDir).toBe("/a/./b/");
+      expect(spec.env["SPONGE_DATA_DIR"]).toBe("/a/./b/");
+      expect(spec.logPath).toBe(path.join("/a/./b/", "logs", "daemon.log"));
+    });
+
+    it("빈 값은 현재 폴더가 되지 않는다", () => {
+      const spec = buildDaemonSpec({ ...harness().deps, env: { SPONGE_DATA_DIR: "", PATH: "/p" } });
+      expect(spec.env).toEqual({ PATH: "/p" });
+      expect(spec.workingDir).not.toBe(process.cwd());
+      expect(spec.logPath).not.toBe(path.resolve("logs", "daemon.log"));
+    });
+  });
+
+  it("node 와 bin/sponge.js 경로를 그대로 넘긴다", () => {
     const spec = buildDaemonSpec(harness().deps);
-    expect([spec.nodePath, spec.loaderPath, spec.entryPath]).toEqual([
-      "/usr/local/bin/node",
-      "/opt/sponge/node_modules/tsx/dist/loader.mjs",
-      "/opt/sponge/src/entrypoints/gateway/index.ts",
-    ]);
+    expect([spec.nodePath, spec.entryPath]).toEqual(["/usr/local/bin/node", "/opt/sponge/bin/sponge.js"]);
   });
 });
 
@@ -960,6 +1008,51 @@ describe("gateway stop — 상태별 (4단계 D11-16)", () => {
       expect(out).toBe("[sponge] 실행 중인 Gateway가 없습니다.\n");
       expect(h.calls).toEqual([]);
     }
+  });
+});
+
+describe("시작이 뒤따를 수 있는 멈춤은 서비스의 래퍼까지 기다린다 (T-2304)", () => {
+  const WRAPPER = 40;
+  const waitFor = (pid: number): string => `wait-stopped:${String(pid)}:${String(GATEWAY_STOP_TIMEOUT_MS)}`;
+  const stopBoth = [`sigterm:${String(P)}`, waitFor(P), waitFor(WRAPPER)];
+
+  it.each([
+    ["restart", [...stopBoth, "service-start"]],
+    ["stop", stopBoth],
+    // 다시 등록은 서비스 전체를 스스로 내린다 — 기다리지 않는다.
+    ["install", [`sigterm:${String(P)}`, waitFor(P), "install"]],
+  ])("%s — 신호는 Gateway 에 한 번만 보내고, 기다리는 래퍼는 신호 전에 읽은 것이다", async (sub, expected) => {
+    // 신호 뒤에는 매니저가 다른 pid 를 말한다.
+    const h = harness({ installed: true, pid: P, servicePid: WRAPPER });
+    const { stopProcess } = h.deps;
+    const deps = {
+      ...h.deps,
+      stopProcess: () => {
+        h.world.servicePid = 777;
+        return stopProcess();
+      },
+    };
+    expect(await handleGatewayCommand([sub], deps)).toBe(0);
+    expect(h.calls.filter((call) => !call.startsWith("wait-up:"))).toEqual(expected);
+  });
+
+  it.each<[string, Partial<World>, Partial<GatewayCommandManager>]>([
+    ["옛 정의 — 서비스의 주 프로세스가 Gateway 자신", { installed: true, servicePid: P }, {}],
+    ["서비스가 돌고 있지 않다", { installed: true }, {}],
+    ["등록되지 않았다", { installed: false, servicePid: WRAPPER }, {}],
+    ["서비스 조회 실패", { installed: true, servicePid: WRAPPER }, { status: async () => ({ ok: false, error: "boom" }) }],
+  ])("더 기다리지 않는다 — %s", async (_name, world, manager) => {
+    const h = harness({ pid: P, ...world }, {}, manager);
+    expect(await handleGatewayCommand(["stop"], h.deps)).toBe(0);
+    expect(h.calls).toEqual([`sigterm:${String(P)}`, waitFor(P)]);
+  });
+
+  it("래퍼가 한도 안에 끝나지 않아도 stuck 으로 알리지 않고 시작한다", async () => {
+    const h = harness({ installed: true, pid: P, servicePid: WRAPPER });
+    const deps = { ...h.deps, waitUntilStopped: async (pid: number, ms: number) => (await h.deps.waitUntilStopped(pid, ms)) && pid !== WRAPPER };
+    expect(await handleGatewayCommand(["restart"], deps)).toBe(0);
+    expect(h.calls).toContain("service-start");
+    expect(h.err.join("")).toBe("");
   });
 });
 

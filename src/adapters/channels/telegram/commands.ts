@@ -7,8 +7,10 @@
  * the whole list to the prompt, so a command added here is handled and announced together.
  *
  * Names are as typed, without the slash. `/skill-name <message>` is not a command: the bot passes it to the agent.
+ * Neither is any of these in a forwarded message (T-2253, `ownerCommandIn`).
  */
 import type { ChannelOwnerCommand } from "../../../contracts/channels/descriptor.js";
+import type { SlashCommand } from "../../../core/commands/owner-command-parse.js";
 
 /** Commands the adapter answers itself before a run: aborting the run, and picking a conversation to resume. */
 export const TELEGRAM_CONVERSATION_COMMANDS = ["stop", "resume"] as const;
@@ -28,6 +30,17 @@ export const TELEGRAM_OWNER_COMMANDS: readonly TelegramOwnerCommand[] = [
 ];
 
 /**
+ * The owner command a message gives, or undefined when it gives none. The one place that answers this: the adapter
+ * runs no command it did not get from here. A forwarded message never gives one — its sender is the owner, but the
+ * words were not typed here, so someone else's `/bypass on` would run as the owner's. It then goes on as any slash
+ * line that is not a command.
+ */
+export function ownerCommandIn(slash: SlashCommand | undefined, forwarded: boolean): SlashCommand | undefined {
+  if (slash === undefined || forwarded) return undefined;
+  return TELEGRAM_OWNER_COMMANDS.some((name) => name === slash.name) ? slash : undefined;
+}
+
+/**
  * The argument form of each command as Telegram accepts it (T-2104), for the conversation line only — the `/` menu
  * does not show it. Telegram's own list, not the CLI's: `/skills` takes fewer subcommands here. A test feeds every
  * form to the parsers that read the typed text (`core/commands/owner-command-parse.ts`), so a form they refuse fails.
@@ -35,7 +48,7 @@ export const TELEGRAM_OWNER_COMMANDS: readonly TelegramOwnerCommand[] = [
  */
 const TELEGRAM_COMMAND_ARGS: Readonly<Record<TelegramOwnerCommand, string | undefined>> = {
   project: "[list|use <name>|new <name> [description]|delete [<name>]]",
-  skills: "[list|show <name>|approve <name>]",
+  skills: "[list|show <name>|approve <name>|on <name>|off <name>]",
   grants: "[revoke <number>]",
   bypass: "[on|off]",
   structure: "[apply [n,n]|reject|undo|rename <n> <path>]",

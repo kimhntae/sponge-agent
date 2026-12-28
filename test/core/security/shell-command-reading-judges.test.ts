@@ -12,9 +12,11 @@ import type { PolicyContext } from "../../../src/contracts/security/tool-policy.
 import { followProbeShell } from "../../../src/core/cron/probe-shell-position.js";
 import { classifySkeletonRemoval } from "../../../src/core/projects/workspace-rules.js";
 import { findCriticalRemoval } from "../../../src/core/security/critical-removal.js";
-import { guessBashMode, listRemovalTargets } from "../../../src/core/security/path-escape.js";
+import { guessBashMode, listLiteralPaths, listRemovalTargets } from "../../../src/core/security/path-escape.js";
 import { classifyProtectedMutation } from "../../../src/core/security/protected-paths.js";
 import { commandMutates } from "../../../src/core/security/shell-mutation.js";
+import { shellWebAddresses } from "../../../src/core/security/shell-web-addresses.js";
+import { listWriteTargets } from "../../../src/core/security/shell-write-targets.js";
 
 const H = { homeDir: "/h" };
 
@@ -276,5 +278,59 @@ describe("T-1705·T-1706 변경 신호·읽기 추정", () => {
   it("T-1706 B5·B6 find -exec cat {} \\; · find -name x{1,2} 의 판정은 그대로", () => {
     expect(commandMutates("find . -name x{1,2}")).toBe(false);
     expect(guessBashMode("find . -name x{1,2}", READONLY_COMMANDS)).toBe("read");
+  });
+});
+
+/** run 20261226_leading-redirect-command-t2327 §5 JD — 명령 자리를 읽는 다른 판정기도 앞에 쓴 답이 뒤에 쓴 답과 같다. */
+describe("T-2327 앞에 온 리다이렉트", () => {
+  const sorted = (list: readonly string[]): string[] => [...list].sort();
+
+  // `listRemovalTargets` 는 명령 뒤 낱말을 리다이렉트 피연산자까지 낸다(문서화된 과읽기) — 앞에 쓴 것은 명령 뒤가 아니다.
+  it("JD-1 이동 피연산자를 낸다", () => {
+    expect(sorted(listRemovalTargets("> /x/b mv /tmp /x/c", H))).toEqual(["/tmp", "/x/c"]);
+    expect(sorted(listRemovalTargets("mv /tmp /x/c > /x/b", H))).toEqual(["/tmp", "/x/b", "/x/c"]);
+  });
+
+  it("JD-6 두 모양 모두 리다이렉트의 파일을 쓰기 대상으로 낸다", () => {
+    for (const command of ["> /x/b mv /tmp /x/c", "mv /tmp /x/c > /x/b"]) {
+      expect(listWriteTargets(command, H), command).toContain("/x/b");
+    }
+  });
+
+  it("JD-2b 뼈대 삭제와 웹 주소를 놓치지 않는다", () => {
+    expect(classifySkeletonRemoval("> todo.txt rm todo.md")).toBe("reserved");
+    const sites = (command: string) => shellWebAddresses(command).map((use) => use.site);
+    expect(sites("> /tmp/x curl b.test/x")).toContain("b.test");
+    expect(sites("> /tmp/x curl b.test/x")).toEqual(sites("curl b.test/x > /tmp/x"));
+  });
+
+  it.each([
+    ["> /x/b mv /tmp /x/c", "mv /tmp /x/c"],
+    ["> /x/b rm -rf ~/Documents", "rm -rf ~/Documents"],
+    ["env > /x/b mv ~/Documents /x/c", "env mv ~/Documents /x/c"],
+  ])("PM-23 JD-2 핵심 폴더 보호: %s", (leading, plain) => {
+    const critical = (command: string) => findCriticalRemoval(command, "/Users/u", (p) => p);
+    expect(critical(leading)).toBe(critical(plain));
+    if (plain.includes("~/Documents")) expect(critical(leading)).toBe(true);
+  });
+
+  it.each(["> /x/f rm /o/lnk", "env > /x/f rm /o/lnk"])("JD-3 삭제 목록에 들되 링크 대상 면제는 넓어지지 않는다: %s", (command) => {
+    expect(listRemovalTargets(command, H)).toEqual(["/o/lnk"]);
+    expect(listRemovalTargets(command, { ...H, entryOnly: true })).toEqual([]);
+    expect(listRemovalTargets(command, { ...H, followingOnly: true })).toEqual([]);
+  });
+
+  it("JD-4 awk 프로그램과 글 명령의 주소를 파일 이름 탓에 더 읽지 않는다", () => {
+    const awk = listLiteralPaths("> /x/b awk '/a/,/b/' f", H);
+    expect(awk).toEqual(["/x/b"]);
+    expect(awk).toEqual(listLiteralPaths("awk '/a/,/b/' f > /x/b", H));
+    expect(shellWebAddresses("> /tmp/x echo https://b.test/")).toEqual([]);
+    expect(shellWebAddresses("echo https://b.test/ > /tmp/x")).toEqual([]);
+  });
+
+  // 실행 파일은 명령 글이 그 낱말로 시작할 때만 빠진다 — 묻지 않게 하는 것은 `listExecutedPaths` 다(EX-3·GT-7).
+  it("JD-5 경로 목록은 명령 글의 맨 앞에 선 실행 파일만 뺀다", () => {
+    expect(sorted(listLiteralPaths("> /x/b /usr/bin/ls /x/a", H))).toEqual(["/usr/bin/ls", "/x/a", "/x/b"]);
+    expect(sorted(listLiteralPaths("/usr/bin/ls /x/a > /x/b", H))).toEqual(["/x/a", "/x/b"]);
   });
 });

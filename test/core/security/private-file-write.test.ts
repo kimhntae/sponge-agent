@@ -218,3 +218,16 @@ describe("T-1826 TEE 개인 레이어 사유의 tee 읽기", () => {
     expect(touchesPrivateFileMutation("cat ~/.sponge/projects/alpha/memory.md | cp a b")).toBe(true);
   });
 });
+
+describe("T-2298 피연산자 읽기를 옮겨도 개인층 사유는 그대로", () => {
+  it.each([
+    ["PRV-1 대시 낱말을 빼지 않는다", `tee --output-error=${M} /tmp/x`, true],
+    ["PRV-1 래퍼 뒤에서도", `env tee --output-error=${M} /tmp/x`, true],
+    ["PRV-2 경로 표기", `/usr/bin/tee ${M}`, true],
+    ["PRV-2 뒤쪽 피연산자", `env tee /tmp/x ${M}`, true],
+    ["PRV-3 입력으로 읽기만", `env tee /tmp/x < ${M}`, false],
+    ["PRV-3 tee 가 아닌 명령", `cat --output-error=${M} /tmp/x`, false],
+  ])("%s", (_label, command, expected) => {
+    expect(privateFileLooksWritten(command)).toBe(expected);
+  });
+});

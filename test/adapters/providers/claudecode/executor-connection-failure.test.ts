@@ -20,7 +20,7 @@ import {
   toolResultLine,
   toolUseLine,
 } from "../../../helpers/claudecode-lines.js";
-import { claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
 import { fakeClaudeChild } from "../../../helpers/fake-claude-child.js";
 
 const input = (over: Partial<AttemptInput> = {}): AttemptInput => ({
@@ -32,7 +32,7 @@ const input = (over: Partial<AttemptInput> = {}): AttemptInput => ({
   history: [],
   turn: "hello",
   sessionKey: normalizeStoreSessionKey("project:main:cron:abc"),
-  abortSignal: new AbortController().signal,
+  abortSignal: new AbortController().signal, workingDir: "/tmp",
   ...over,
 });
 
@@ -43,7 +43,7 @@ const settle = (run: ReturnType<ClaudeCodeAttemptExecutor["execute"]>): Promise<
 /** One run whose CLI prints `lines` after a valid `init`. */
 function run(...lines: string[]): Promise<Outcome> {
   vi.mocked(spawn).mockReturnValueOnce(fakeClaudeChild([[claudeInitLine(), ...lines]]) as ReturnType<typeof spawn>);
-  return settle(new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(input()));
+  return settle(new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(input()));
 }
 const messageOf = (outcome: Outcome): string => (outcome.error as Error).message;
 
@@ -118,7 +118,7 @@ describe("claudecode 실행기의 연결 실패 (T-1982)", () => {
         [claudeInitLine(), connectionFailedLine()],
       ]) as ReturnType<typeof spawn>,
     );
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", warmIdleMs: 60_000 });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", warmIdleMs: 60_000 });
     const sessionKey = normalizeStoreSessionKey("project:main:main");
     const first = await settle(executor.execute(input({ sessionKey })));
     expect(first.output?.assistantText).toBe("답");

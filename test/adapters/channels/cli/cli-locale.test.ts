@@ -84,7 +84,7 @@ describe("명령 목록 — 언어와 무관하다", () => {
     const args = Object.fromEntries(commandDescriptors(KO.slash).map((c) => [c.name, c.args]));
     expect(args).toEqual({
       project: "[list|use <name>|new <name>|delete [<name>]]",
-      skills: "[list|show <n>|approve <n> [--user]|new <n>|delete <n>|trash|restore <entry>]",
+      skills: "[list|show <n>|approve <n> [--user]|new <n>|delete <n>|trash|restore <entry>|on|off <n>]",
       context: "[<key> <value>|clear]",
       grants: "[revoke <번호>]",
       bypass: "[on|off]",
@@ -110,9 +110,9 @@ describe("명령 목록 — 언어와 무관하다", () => {
   });
 
   it("T-331 L-05b /skills 힌트의 하위 명령은 잘못 쳤을 때 보이는 사용법(ko·en)과 같은 집합이다", () => {
-    const tokens = (s: string) => new Set(s.match(/--user|\b(?:list|show|approve|new|delete|trash|restore)\b/g));
+    const tokens = (s: string) => new Set(s.match(/--user|\b(?:list|show|approve|new|delete|trash|restore|on|off)\b/g));
     const hint = commandDescriptors(KO.slash).find((c) => c.name === "skills")?.args ?? "";
-    const expected = new Set(["list", "show", "approve", "--user", "new", "delete", "trash", "restore"]);
+    const expected = new Set(["list", "show", "approve", "--user", "new", "delete", "trash", "restore", "on", "off"]);
     expect(tokens(hint)).toEqual(expected);
     for (const locale of ["ko", "en"] as const) {
       const usage = COMMAND_CATALOGS[locale].skills.usage;
@@ -376,6 +376,7 @@ describe("슬래시 액션 — 영어 설정", () => {
       exitApp: vi.fn(),
       fetchModels: vi.fn(),
       sendMessage: vi.fn(),
+      keepInput: vi.fn(),
       shellCommand: vi.fn(),
     };
     return { ctx, dispatched };

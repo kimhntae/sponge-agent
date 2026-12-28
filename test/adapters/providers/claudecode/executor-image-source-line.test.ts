@@ -19,7 +19,7 @@ vi.mock("../../../../src/adapters/providers/claudecode/cli-session-files.js", ()
 }));
 
 import { spawn } from "node:child_process";
-import { stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, stubMcp } from "../../../helpers/claudecode-mcp.js";
 
 const mockSpawn = vi.mocked(spawn);
 
@@ -70,7 +70,7 @@ beforeEach(() => {
 async function recorded(content: unknown): Promise<unknown[]> {
   mockSpawn.mockImplementation((() => fakeChild([init, toolUse, toolResult(content), result])) as never);
   const outputs: unknown[] = [];
-  const ex = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", cliProjectsDir: "/home/u/.claude/projects" });
+  const ex = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", cliProjectsDir: "/home/u/.claude/projects" });
   const input: AttemptInput = {
     runId: "run-1",
     sessionId: "sess-1",

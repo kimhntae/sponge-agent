@@ -23,8 +23,9 @@ import {
   type DaemonSpec,
 } from "../../core/daemon/service-definition.js";
 import { definitionIsCurrent, readDefinitionSpec } from "../../core/daemon/definition-freshness.js";
+import { osCommandEnv } from "../config/os-command-env.js";
 import { processSearchPath } from "../config/search-path.js";
-import { resolveCommand } from "../process/resolve-command.js";
+import { resolveTrustedCommand } from "../process/resolve-command.js";
 import type { StructuredLogger } from "../observability/structured-logger.js";
 import type { ServiceAvailability } from "../../core/setup/run-mode.js";
 
@@ -95,20 +96,32 @@ export type DefinitionRead =
   | { readonly state: "unreadable" }
   | { readonly state: "read"; readonly spec: DaemonSpec; readonly definitionPath: string };
 
+/**
+ * How `systemctl --user` finds the user's systemd: the manager's socket below the runtime folder, else the session bus.
+ * Without both it cannot connect and no service can be registered. `launchctl` needs no variable.
+ */
+const SERVICE_MANAGER_ENV_NAMES = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
+
+/** The child runs in `/`, so a path among `args` must be absolute. */
 export const defaultRunCommand: RunCommand = (cmd, args) =>
   new Promise((resolve, reject) => {
-    execFile(resolveCommand(cmd, processSearchPath()), [...args], { encoding: "utf-8" }, (error, stdout, stderr) => {
-      if (error === null) {
-        resolve({ code: 0, stdout, stderr });
-        return;
-      }
-      const code = (error as NodeJS.ErrnoException & { code?: string | number }).code;
-      if (typeof code === "number") {
-        resolve({ code, stdout, stderr });
-        return;
-      }
-      reject(error);
-    });
+    execFile(
+      resolveTrustedCommand(cmd, processSearchPath()),
+      [...args],
+      { cwd: "/", env: osCommandEnv(SERVICE_MANAGER_ENV_NAMES), encoding: "utf-8" },
+      (error, stdout, stderr) => {
+        if (error === null) {
+          resolve({ code: 0, stdout, stderr });
+          return;
+        }
+        const code = (error as NodeJS.ErrnoException & { code?: string | number }).code;
+        if (typeof code === "number") {
+          resolve({ code, stdout, stderr });
+          return;
+        }
+        reject(error);
+      },
+    );
   });
 
 function ok<T>(value: T): DaemonResult<T> {
@@ -127,8 +140,9 @@ function backendFor(platform: NodeJS.Platform): Backend {
   return "unsupported";
 }
 
+/** Absolute even for a relative home folder: `launchctl bootstrap` gets it and does not run in this folder. */
 export function launchdPlistPath(homeDir: string): string {
-  return path.join(homeDir, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`);
+  return path.resolve(homeDir, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`);
 }
 
 export function systemdUnitPath(homeDir: string): string {
@@ -195,7 +209,7 @@ async function launchdInstall(deps: ServiceManagerDeps, spec: DaemonSpec): Promi
   const plistPath = launchdPlistPath(deps.homeDir);
   const written = guard(() => {
     fs.mkdirSync(path.dirname(plistPath), { recursive: true });
-    fs.mkdirSync(path.dirname(spec.logPath), { recursive: true });
+    fs.mkdirSync(path.dirname(spec.logPath), { recursive: true, mode: 0o700 });
     fs.writeFileSync(plistPath, renderLaunchdPlist(spec), "utf-8");
   });
   if (!written.ok) return written;
@@ -278,7 +292,7 @@ async function systemdInstall(deps: ServiceManagerDeps, spec: DaemonSpec): Promi
   const unitPath = systemdUnitPath(deps.homeDir);
   const written = guard(() => {
     fs.mkdirSync(path.dirname(unitPath), { recursive: true });
-    fs.mkdirSync(path.dirname(spec.logPath), { recursive: true });
+    fs.mkdirSync(path.dirname(spec.logPath), { recursive: true, mode: 0o700 });
     fs.writeFileSync(unitPath, renderSystemdUnit(spec), "utf-8");
   });
   if (!written.ok) return written;

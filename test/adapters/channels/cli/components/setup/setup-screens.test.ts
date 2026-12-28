@@ -2,7 +2,7 @@
  * 설치 위자드의 화면 — 한국어는 문구를 옮기기 전과 글자 단위로 같고, 영어 화면에는 한글이 없다.
  *
  * `test/fixtures/setup-screens-baseline-ko.json` 은 2026-10-13 에 문구를 옮기기 **전** 코드(`95f9f019`)로 단계 컴포넌트를
- * 그린 프레임이다(뜰 때 37장 — 옛 서비스 정의 안내가 없어지며 그 화면 `restartLegacy` 한 장을 지워 36장, T-237 에서 후보 안의 저장된 모델에도 `(현재 설정)` 을 붙이기로 하며 `model` 한 장의 그 줄을 바꿈, T-337 에서 확인 화면의 영어로 박혀 있던 라벨 넷(Provider·Default model·Channels·Web Search)을 카탈로그로 옮기며 `review`·`reviewWebSearch` 두 장의 그 라벨을 한국어로 바꿈, T-356 에서 도구·채널 단계에 박혀 있던 `[e]dit`·`Token:` 을 카탈로그로 옮기며 `tools*`·`channel*` 일곱 장의 그 라벨을 `[e] 수정`·`토큰:` 으로 바꿈, T-391 에서 API 키 단계 제목에 박혀 있던 `API Key` 를 카탈로그로 옮기며 `apiKey*` 세 장의 제목을 `<이름> API 키` 로 바꿈, 2026-12-18 에 머리줄의 영어 소개를 시작 화면과 같은 소개로 바꾸며 `header:*` 여덟 장을 다시 그림).단계 컴포넌트에는 전용 테스트가 없었으므로 "한국어 화면이 그대로다"의 비교 대상이 이것뿐이다 —
+ * 그린 프레임이다(뜰 때 37장 — 옛 서비스 정의 안내가 없어지며 그 화면 `restartLegacy` 한 장을 지워 36장, T-237 에서 후보 안의 저장된 모델에도 `(현재 설정)` 을 붙이기로 하며 `model` 한 장의 그 줄을 바꿈, T-337 에서 확인 화면의 영어로 박혀 있던 라벨 넷(Provider·Default model·Channels·Web Search)을 카탈로그로 옮기며 `review`·`reviewWebSearch` 두 장의 그 라벨을 한국어로 바꿈, T-356 에서 도구·채널 단계에 박혀 있던 `[e]dit`·`Token:` 을 카탈로그로 옮기며 `tools*`·`channel*` 일곱 장의 그 라벨을 `[e] 수정`·`토큰:` 으로 바꿈, T-391 에서 API 키 단계 제목에 박혀 있던 `API Key` 를 카탈로그로 옮기며 `apiKey*` 세 장의 제목을 `<이름> API 키` 로 바꿈, 2026-12-18 에 머리줄의 영어 소개를 시작 화면과 같은 소개로 바꾸며 `header:*` 여덟 장을 다시 그림, T-2235 에서 스킬 단계가 늘어 `header:*` 여덟 장의 번호를 다시 그리고 `skills` 한 장을 더해 37장, T-2377 에서 스킬 행에 설명을 붙이고 범례·사유 줄을 두며 `skills` 한 장을 계약대로 다시 씀).단계 컴포넌트에는 전용 테스트가 없었으므로 "한국어 화면이 그대로다"의 비교 대상이 이것뿐이다 —
  * **픽스처의 값은 손으로 고치지 않는다.**
  */
 import React from "react";
@@ -19,6 +19,7 @@ import { ProviderStep } from "../../../../../../src/adapters/channels/cli/compon
 import { RestartStep } from "../../../../../../src/adapters/channels/cli/components/setup/RestartStep.js";
 import { ReviewStep } from "../../../../../../src/adapters/channels/cli/components/setup/ReviewStep.js";
 import { RunModeStep } from "../../../../../../src/adapters/channels/cli/components/setup/RunModeStep.js";
+import { SkillsStep } from "../../../../../../src/adapters/channels/cli/components/setup/SkillsStep.js";
 import { SetupResult } from "../../../../../../src/adapters/channels/cli/components/setup/SetupResult.js";
 import { setupText } from "../../../../../../src/adapters/channels/cli/components/setup/setup-text.js";
 import { TelegramClaimStep } from "../../../../../../src/adapters/channels/cli/components/setup/TelegramClaimStep.js";
@@ -32,6 +33,7 @@ import { prefillFromRaw } from "../../../../../helpers/wizard-prefill.js";
 import { HANGUL } from "../../../../../helpers/copy-leaves.js";
 import { telegramSetupDescriptor } from "../../../../../../src/adapters/channels/telegram/setup-descriptor.js";
 import { IDLE_CLAIM_PAUSE } from "../../../../../helpers/setup-gateway-port.js";
+import { lastScreen } from "../../../../../helpers/ink-screen.js";
 
 const baseline = JSON.parse(
   fs.readFileSync(path.resolve(import.meta.dirname, "../../../../../fixtures/setup-screens-baseline-ko.json"), "utf8"),
@@ -62,7 +64,7 @@ function filledState(locale: Locale): { state: WizardState; toggled: WizardState
   return { state, toggled: reduce(state, { type: "toggle_web_search" }) };
 }
 
-/** 기준 프레임을 뜰 때와 같은 입력으로 36장을 그린다 — 달라진 것은 문구 prop 뿐이다. */
+/** 기준 프레임을 뜰 때와 같은 입력으로 37장을 그린다 — 달라진 것은 문구 prop 뿐이다. */
 function frames(locale: Locale): Record<string, string> {
   const text = setupText(locale);
   const { state, toggled } = filledState(locale);
@@ -98,6 +100,21 @@ function frames(locale: Locale): Record<string, string> {
     channelToken: frame(ChannelStep, { ...channel, telegramEnabled: true, telegramToken: "1234567890:abcdef", tokenKept: false, ...quiet }),
     channelKept: frame(ChannelStep, { ...channel, telegramEnabled: true, telegramToken: "", tokenKept: true, ...quiet }),
     channelUnset: frame(ChannelStep, { ...channel, telegramEnabled: true, telegramToken: "", tokenKept: false, ...failed }),
+    skills: frame(SkillsStep, {
+      listing: {
+        kind: "ready",
+        skills: [
+          { name: "weather", enabled: true, missingBins: [], missingEnvs: [] },
+          { name: "github", enabled: true, missingBins: ["gh"], missingEnvs: [] },
+          { name: "web-access", enabled: false, missingBins: [], missingEnvs: [], shadowedBy: "user" },
+        ],
+      },
+      switches: {},
+      onToggle: noop,
+      ...nav,
+      text: text.skills,
+      columns: 96,
+    }),
     claimChecking: frame(TelegramClaimStep, { ...claim, view: { kind: "checking" } }),
     claimWaiting: frame(TelegramClaimStep, { ...claim, view: { kind: "waiting", username: "sponge_bot", code: "K7QF2MSX" } }),
     claimError: frame(TelegramClaimStep, { ...claim, view: { kind: "failed", message: "401 Unauthorized" } }),
@@ -128,14 +145,14 @@ describe("설치 위자드 화면", () => {
     else process.env["HOME"] = savedHome;
   });
 
-  it("G-0·T-38 한국어 화면 36장이 문구를 옮기기 전과 글자 단위로 같다", () => {
+  it("G-0·T-38 한국어 화면 37장이 문구를 옮기기 전과 글자 단위로 같다", () => {
     const ko = frames("ko");
     expect(Object.keys(ko).sort()).toEqual(Object.keys(baseline).sort());
-    expect(Object.keys(baseline)).toHaveLength(36);
+    expect(Object.keys(baseline)).toHaveLength(37);
     for (const [name, expected] of Object.entries(baseline)) expect(ko[name], name).toBe(expected);
   });
 
-  it("영어 화면 36장에 한글이 없고, 한국어 화면보다 줄이 늘지 않는다", () => {
+  it("영어 화면 37장에 한글이 없고, 한국어 화면보다 줄이 늘지 않는다", () => {
     const ko = frames("ko");
     const en = frames("en");
     for (const [name, out] of Object.entries(en)) {
@@ -153,7 +170,7 @@ describe("설치 위자드 화면", () => {
     expect(en["resultOk"]).toContain("`sponge chat`");
     expect(en["resultOk"]).not.toContain("http://localhost:3000");
     expect(en["apiKeyTyped"]).toContain("AIza******");
-    expect(en["header:model"]).toMatch(/\[3\/7\] \S/);
+    expect(en["header:model"]).toMatch(/\[3\/8\] \S/);
   });
 
   it("T-356 도구·채널 단계의 편집 안내와 토큰 라벨은 카탈로그 문구다 — 한국어 화면에 영어 라벨이 없고 영어 화면은 그대로다", () => {
@@ -210,10 +227,7 @@ function fakeTerminal() {
   stdout.columns = 100;
   stdout.rows = 40;
   stdout.isTTY = true;
-  let last = "";
-  stdout.on("data", (chunk: Buffer) => {
-    last = chunk.toString();
-  });
+  const last = lastScreen(stdout);
   const stdin = new PassThrough() as PassThrough & {
     isTTY: boolean;
     setRawMode: (on: boolean) => void;
@@ -224,7 +238,7 @@ function fakeTerminal() {
   stdin.setRawMode = noop;
   stdin.ref = noop;
   stdin.unref = noop;
-  return { stdout, stdin, frame: () => last, press: (keys: string) => stdin.write(keys) };
+  return { stdout, stdin, frame: last, press: (keys: string) => stdin.write(keys) };
 }
 
 const DOWN = "\u001B[B";
@@ -242,7 +256,7 @@ describe("단계 머리줄", () => {
       const [head] = stripVTControlCharacters(t.frame()).split("\n");
       app.unmount();
       expect(head).toContain("🧽 sponge");
-      expect(head).toContain(`[1/7] ${text.stepTitle.provider}`);
+      expect(head).toContain(`[1/8] ${text.stepTitle.provider}`);
       expect(head?.includes(text.tagline), `${locale} ${columns}`).toBe(shown);
     }
   });

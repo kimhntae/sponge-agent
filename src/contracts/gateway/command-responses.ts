@@ -8,6 +8,7 @@
  * a wrong number reads as 0, a wrong entry is left out and a wrong list reads as empty — the same leniency the
  * screens had when they read the fields unchecked, now without passing a wrong shape inward.
  */
+import type { BuiltinSkillItem } from "../skills/builtin-admin.js";
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { isRecord } from "../parse.js";
@@ -189,14 +190,14 @@ export function parseSessionCompactResponse(
 
 /**
  * `chat.send` answer, read after the caller has ruled out an RPC error. `runId` is kept only as a string: it
- * marks the run as this window's own. `blocked` is set only for the two refusals the client acts on — a deleted
- * project with a string `text` to show, and a default-model mismatch, whose ids read as `""` when not strings and
+ * marks the run as this window's own. `blocked` is set only for the refusals the client acts on — a deleted
+ * project or a turned-off skill with a string `text` to show, and a default-model mismatch, whose ids read as `""` when not strings and
  * whose profile list keeps only well-formed entries. Anything else (a normal acceptance) has no `blocked`.
  */
 export function parseChatSendResponse(payload: unknown): {
   readonly runId?: string;
   readonly blocked?:
-    | { readonly kind: "project-deleted"; readonly text: string }
+    | { readonly kind: "project-deleted" | "skill-turned-off"; readonly text: string }
     | {
         readonly kind: "default-model-mismatch";
         readonly savedProfileId: string;
@@ -207,9 +208,9 @@ export function parseChatSendResponse(payload: unknown): {
   const record = recordOf(payload);
   const runId = typeof record["runId"] === "string" ? { runId: record["runId"] } : {};
   if (record["ok"] !== false) return runId;
-  const text = record["text"];
-  if (record["reason"] === "project-deleted" && typeof text === "string") {
-    return { ...runId, blocked: { kind: "project-deleted", text } };
+  const { text, reason } = record;
+  if ((reason === "project-deleted" || reason === "skill-turned-off") && typeof text === "string") {
+    return { ...runId, blocked: { kind: reason, text } };
   }
   if (record["reason"] === "default-model-mismatch") {
     const { savedProfileId, fallbackProfileId } = record;
@@ -299,6 +300,36 @@ export function parseSkillApproveResponse(payload: unknown): {
       ? { userPromotionError: String(userPromotionError) }
       : {}),
   };
+}
+
+const stringsOf = (value: unknown): string[] =>
+  Array.isArray(value) ? (value as unknown[]).filter((item): item is string => typeof item === "string") : [];
+
+/** One bundled skill's state as `skill.list` and `skill.setEnabled` send it; `undefined` without a name and a state. */
+function readBuiltinSkill(raw: unknown): BuiltinSkillItem | undefined {
+  const { name, description, enabled, missingBins, missingEnvs, shadowedBy } = recordOf(raw);
+  if (typeof name !== "string" || name === "" || typeof enabled !== "boolean") return undefined;
+  return {
+    name,
+    ...(typeof description === "string" ? { description } : {}),
+    enabled,
+    missingBins: stringsOf(missingBins),
+    missingEnvs: stringsOf(missingEnvs),
+    ...(shadowedBy === "project" || shadowedBy === "user" ? { shadowedBy } : {}),
+  };
+}
+
+/** The `builtin` list of a `skill.list` answer. Empty when a Gateway older than the field answers. */
+export function parseBuiltinSkills(payload: unknown): BuiltinSkillItem[] {
+  const { builtin } = recordOf(payload);
+  if (!Array.isArray(builtin)) return [];
+  return (builtin as unknown[]).map(readBuiltinSkill).filter((item): item is BuiltinSkillItem => item !== undefined);
+}
+
+/** `skill.setEnabled` answer: the switched skill, or `undefined` when the answer carries no readable state. */
+export function parseSkillSetEnabledResponse(payload: unknown): (BuiltinSkillItem & { readonly changed: boolean }) | undefined {
+  const item = readBuiltinSkill(payload);
+  return item && { ...item, changed: recordOf(payload)["changed"] !== false };
 }
 
 /** `skill.restore` answer: the restored skill's name when it is a string. */

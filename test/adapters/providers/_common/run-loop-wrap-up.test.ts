@@ -10,6 +10,7 @@ import { InMemoryStructuredLogger } from "../../../../src/platform/observability
 import { UsageAggregator } from "../../../../src/platform/observability/usage.js";
 import { allowAllPolicy } from "../../../helpers/allow-all-policy.js";
 import { listKnownTools } from "../../../helpers/listed-tools.js";
+import { httpError, NO_PICTURES_MESSAGES } from "../../../helpers/picture-refusal-errors.js";
 import { turnOf, type TurnSpec } from "../../../helpers/tool-loop-turn.js";
 
 // T-1978 — 턴 상한에 닿으면 도구 없이 모델을 한 번 더 불러 본 값을 글로 남긴다. 그 호출이 어떻게 끝나도
@@ -83,6 +84,7 @@ function start(script: (index: number) => Step, options: { picturesAt?: number; 
       events.push("submit");
       submitted.push(results);
     },
+    replaceTurn: () => undefined,
     withdrawToolResults: () => {
       events.push("withdraw");
       submitted.pop();
@@ -232,7 +234,7 @@ describe("runToolLoop — 턴 상한의 마무리 호출 (T-1978)", () => {
   });
 
   it("L13 마지막 그림을 거절(400)하면 걷고 글로 넣어 같은 청으로 다시 부른다", async () => {
-    const refused = Object.assign(new Error("no images"), { status: 400 });
+    const refused = httpError(400, NO_PICTURES_MESSAGES.fireworks);
     const h = start(atLimit(refused, { text: "W", toolCalls: [] }), { picturesAt: MAX_TURNS });
     const result = await h.run;
     expect(h.events.slice(-5)).toEqual(["submit", "call", "withdraw", "submit", "call"]);
@@ -245,7 +247,7 @@ describe("runToolLoop — 턴 상한의 마무리 호출 (T-1978)", () => {
   });
 
   it("L14 글로 바꿔도 400 이면 앞 글로 끝나고 모델을 그림 거절로 기억하지 않는다", async () => {
-    const bad = (label: string) => Object.assign(new Error(label), { status: 400 });
+    const bad = (label: string) => httpError(400, `${label}: ${NO_PICTURES_MESSAGES.fireworks}`);
     const h = start(atLimit(bad("first"), bad("second")), { picturesAt: MAX_TURNS });
     const result = await h.run;
     expect(result.assistantText).toBe("A");

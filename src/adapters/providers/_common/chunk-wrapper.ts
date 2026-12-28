@@ -1,6 +1,7 @@
 import type { AttemptInput } from "../../../contracts/execution.js";
 import type { CredentialScanner } from "../../../contracts/security/monitor.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
+import { CREDENTIAL_CARRY_LENGTH, credentialScanCarry } from "../../../core/security/credential-patterns.js";
 import { computeTtftMs, type TtftGranularity, type TtftSample } from "../../../core/observability/ttft.js";
 
 /**
@@ -85,12 +86,17 @@ export type TtftContext = {
  *
  * The scan and delivery order is unchanged: instrumentation never intervenes before or after
  * them and only reads the clock at entry.
+ *
+ * The scan sees credentials split across chunks (T-2285): API deltas are a few characters, so a key never arrives in
+ * one. Delivery is not held back for it: the chunks before the one that completes the key are already out.
  */
 export function buildOnChunkWrapper(
   credentialMonitor: CredentialScanner | undefined,
   onChunk: ((text: string) => void) | undefined,
   ttft?: TtftContext | undefined,
 ): ((text: string) => void) | undefined {
+  const scan = credentialMonitor && scanAcrossChunks(credentialMonitor);
+
   if (ttft) {
     const now = ttft.now ?? Date.now;
     let recorded = false;
@@ -99,7 +105,7 @@ export function buildOnChunkWrapper(
         recorded = true;
         recordTtft(ttft, now());
       }
-      credentialMonitor?.scan(text);
+      scan?.(text);
       onChunk?.(text);
     };
   }
@@ -107,16 +113,27 @@ export function buildOnChunkWrapper(
   // Without an instrumentation context, behavior is unchanged: no wrapper is built without a consumer.
   if (onChunk) {
     return (text: string) => {
-      credentialMonitor?.scan(text);
+      scan?.(text);
       onChunk(text);
     };
   }
-  if (credentialMonitor) {
-    return (text: string) => {
-      credentialMonitor.scan(text);
-    };
-  }
-  return undefined;
+  return scan;
+}
+
+/**
+ * A scan that remembers the end of the text before each chunk. The memory lives in this closure, so it belongs to one
+ * attempt; the scanner itself is shared by every session.
+ *
+ * The chunk is also scanned on its own: joined with the carry, a key opening a block would be hidden by the letter that
+ * ended the block before. That scan covers the whole chunk, so the joined one needs only the chunk's start.
+ */
+function scanAcrossChunks(credentialMonitor: CredentialScanner): (text: string) => void {
+  let carry = "";
+  return (text: string) => {
+    credentialMonitor.scan(text);
+    if (carry !== "") credentialMonitor.scan(carry + text.slice(0, CREDENTIAL_CARRY_LENGTH));
+    carry = credentialScanCarry(carry + text);
+  };
 }
 
 function recordTtft(ttft: TtftContext, firstChunkAt: number): void {

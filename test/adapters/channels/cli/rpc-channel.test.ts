@@ -165,4 +165,18 @@ describe("RpcChannel (T-1242)", () => {
     expect(again.rpc.answer("nope", true, 3)).toBe(false);
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith(1);
   });
+
+  it("RC-11 ask 의 timeoutMs — 공통 시한이 지나도 기다리고 지정 시한에 describe 문구로 reject (T-2213)", async () => {
+    const t = setup();
+    const settled = vi.fn();
+    const asked = t.rpc.ask<unknown>("m", {}, (payload, resolve) => resolve(payload), { timeoutMs: 90_000 });
+    asked.then(settled, settled);
+    t.clock.advance(89_999);
+    await Promise.resolve();
+    expect(settled).not.toHaveBeenCalled();
+    expect(t.rpc.size).toBe(1);
+    t.clock.advance(1);
+    await expect(asked).rejects.toThrow("사유:timed-out");
+    expect(t.rpc.size).toBe(0);
+  });
 });

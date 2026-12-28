@@ -3,8 +3,9 @@
  *
  * The Telegram channel: the one `ChannelAdapter` of this folder. It owns the bot connection, registers
  * the inbound handlers, and keeps the **order of steps** an inbound message goes through in one function
- * (`message:text` in `start`) — that order is a security contract (admission, then the injection scan,
- * then `/stop`, then `/resume`, then answers to open waits, then commands, then the run), so it is read
+ * (`prepareInbound`, for a text and for a photo with its caption, after the admission in `arrive`) — that order is a security contract (admission, then the injection scan,
+ * then `/stop`, then `/resume`, then answers to open waits, then commands, then a turned-off skill called by
+ * name, then the run), so it is read
  * top to bottom here rather than assembled from registrations. What each step does lives with its collaborator:
  *
  * - `admission.ts` — who may reach the bot from which chat, and the one-time blocked-chat notice
@@ -17,6 +18,8 @@
  *   for a model, and running the held message once one is picked
  * - `held-turns.ts` — the one message per conversation held while the bot asks something first (shared by
  *   the project picker of a new topic and the model question)
+ * - `photo-intake.ts` — gathering an album and keeping a conversation's messages in order while its pictures come;
+ *   `photo-download.ts` — fetching their bytes (T-2229)
  * - `run-renderer.ts` — drawing a run (preview, tool status, final text, failure notice) and the model's
  *   operations on its own messages
  * - `telegram-sender.ts` — topic routing, splitting, formatting and retrying a send
@@ -34,8 +37,14 @@
  * No handler waits for a user's answer: grammY handles updates one at a time, so an answer awaited inside a
  * handler could never be dispatched. A question holds its message (`held-turns.ts`) and the answer is a
  * later update; the held message then runs through `continueTurn`, the same tail an ordinary message takes.
+ * Nor does a handler wait for pictures: a photo message runs in its conversation's line (`photo-intake.ts`), and so
+ * do the texts sent behind it.
+ *
+ * Pictures are looked at only where the owner types (`isTrustRoot`, the owner's 1:1): anyone else's are dropped
+ * before anything is fetched, and only the caption goes on.
  */
 import type { Bot, BotError, Context } from "grammy";
+import type { Chat, Message, PhotoSize } from "grammy/types";
 import type { ApprovalAnswer, ApprovalRequest } from "../../../contracts/security/approval.js";
 import type { Locale } from "../../../contracts/config/locale.js";
 import type { MissedNotifications } from "../../../contracts/gateway/missed-notifications.js";
@@ -72,7 +81,7 @@ import {
   type TelegramTarget,
 } from "./session-key.js";
 import type { StoreSessionKey } from "../../../core/routing/session-key.js";
-import { createTelegramBot } from "./create-bot.js";
+import { createTelegramBot, telegramFileRoot } from "./create-bot.js";
 import { TelegramSender } from "./telegram-sender.js";
 import { destinationOf } from "./destination.js";
 import { classifySendFailure } from "./send-retry.js";
@@ -86,15 +95,20 @@ import { authorizeOwnerCommand } from "../../../core/security/owner-command-acce
 import { PROJECT_CREATE_CALLBACK } from "./topic-project-flow.js";
 import { SKILL_DRAFT_CALLBACK } from "./skill-draft-buttons.js";
 import type { ProjectNameExtractor } from "../../../contracts/projects/project-name.js";
+import type { BuiltinSkillAdmin } from "../../../contracts/skills/builtin-admin.js";
 import { TelegramProjectTopics } from "./project-topics.js";
 import { DefaultModelGate, MODEL_PICK_CALLBACK, mayChangeDefaultModel } from "./default-model-gate.js";
 import { RESUME_PICK_CALLBACK, TelegramResumePicker } from "./resume-picker.js";
-import { TelegramHeldTurns, type HeldTurn } from "./held-turns.js";
-import { telegramCommandMenu } from "./commands.js";
+import { TelegramHeldTurns, type HeldTurn, type TurnPhotos } from "./held-turns.js";
+import { TelegramPhotoDownloader } from "./photo-download.js";
+import { TelegramPhotoIntake, type PhotoFrame } from "./photo-intake.js";
+import type { TurnPictureRef, TurnPictureStore } from "../../../contracts/sessions/turn-picture.js";
+import { ownerCommandIn, telegramCommandMenu } from "./commands.js";
 import { telegramText, type TelegramText } from "./telegram-text.js";
 import { ownerCommandText } from "../../../core/commands/owner-command-text.js";
-import { resolveSessionTrust } from "../../../core/routing/session-trust.js";
+import { isTrustRoot, resolveSessionTrust } from "../../../core/routing/session-trust.js";
 import { normalizeStoreSessionKey } from "../../../core/routing/session-key.js";
+import { markForwarded } from "../../../core/sessions/forwarded-message.js";
 import {
   DEFAULT_INLINE_BUTTON_POLICY,
   type InlineButtonPolicy,
@@ -124,6 +138,46 @@ type ResolvedTurn = {
   readonly sessionKey: StoreSessionKey;
   readonly convKey: string;
   readonly sessionTrust: ReturnType<typeof resolveSessionTrust>;
+};
+
+/** How many pictures one message may bring. Telegram's own album limit. */
+const MAX_TURN_PHOTOS = 10;
+
+/** An admitted message: a text, or photos whose captions are its text (empty when there was none). */
+type InboundMessage = {
+  readonly chatId: number;
+  readonly topicId: number | undefined;
+  readonly ownerVerified: boolean;
+  readonly isDirect: boolean;
+  readonly text: string;
+  /** Target of the reaction tool. The model does not know the id, so the adapter binds it to the run. */
+  readonly incomingMessageId: number;
+  /**
+   * Forwarded, so not the sender's own words: it gives no owner command (`ownerCommandIn`), and it neither answers
+   * nor closes an open question (T-2255). It is scanned like anyone else's text, and the model is told whose it is
+   * not (T-2256).
+   */
+  readonly forwarded: boolean;
+  readonly photos?: TurnPhotos;
+};
+
+/** A run ready to start. `photos` are still to be fetched (`submitWithPhotos`). */
+type PreparedRun = {
+  readonly chatId: number;
+  readonly topicId: number | undefined;
+  readonly sessionKey: string;
+  readonly message: string;
+  readonly ownerVerified: boolean;
+  readonly isDirect: boolean;
+  readonly sessionTrust: ReturnType<typeof resolveSessionTrust>;
+  /** The message to react to; absent for a run no message started. */
+  readonly incomingMessageId: number | undefined;
+  readonly photos?: TurnPhotos | undefined;
+  /**
+   * `message` is still the plain text; the mark for the model is put on it at the submit. Undefined when no message
+   * started the run: sponge wrote the text, so it is neither forwarded nor typed.
+   */
+  readonly forwarded: boolean | undefined;
 };
 
 /** The message a pressed inline button sits under (absent when Telegram did not include it). */
@@ -232,6 +286,15 @@ export type TelegramAdapterOptions = {
    * is only announced.
    */
   holdUndelivered?: (sessionKey: string, text: string) => boolean;
+  /**
+   * Keeps the pictures the owner sends (T-2229). Without it none can be kept, so each counts as not received and the
+   * owner is told.
+   */
+  turnPictures?: Pick<TurnPictureStore, "save">;
+  /** Answers `/name` of a turned-off bundled skill without a run. Unset: such a message runs like any other. */
+  turnedOffSkills?: Pick<BuiltinSkillAdmin, "isTurnedOff">;
+  /** The bound of one photo's download (`photo-download.ts`). When omitted, `AbortSignal.timeout`. */
+  photoAbortAfter?: AbortAfter;
   /** For blocking defaultModel mismatches. Shares the same accessor as the gateway. */
   profilesAccessor?: ProfilesAccessor;
   configPath?: string;
@@ -317,6 +380,10 @@ export class TelegramChannelAdapter
   private readonly deliveryProject: ((bindingKey: string) => string | undefined) | undefined;
   private readonly screenInbound: InboundScreen;
   private readonly polling: TelegramPollingSupervisor;
+  private readonly photoIntake: TelegramPhotoIntake;
+  private readonly photoDownloader: TelegramPhotoDownloader;
+  private readonly turnPictures: Pick<TurnPictureStore, "save"> | undefined;
+  private readonly turnedOffSkills: Pick<BuiltinSkillAdmin, "isTurnedOff"> | undefined;
   /** Pushes the inbox again after one of this adapter's result sends failed (T-1660). */
   private readonly heldRepush: HeldInboxRepush;
 
@@ -386,7 +453,7 @@ export class TelegramChannelAdapter
           sessionKey: run.sessionKey,
           isRegisteredCron: false,
         });
-        this.submitRun({ ...run, sessionTrust, incomingMessageId: run.incomingMessageId });
+        this.startReleased({ ...run, sessionTrust, incomingMessageId: run.incomingMessageId, forwarded: run.forwarded });
       },
       topics: this.topics,
       logger: this.logger,
@@ -426,6 +493,21 @@ export class TelegramChannelAdapter
     });
     this.screenInbound = options.screenInbound;
     const pollingTimers = options.pollingTimers ?? SYSTEM_POLLING_TIMERS;
+    this.turnPictures = options.turnPictures;
+    this.turnedOffSkills = options.turnedOffSkills;
+    this.photoIntake = new TelegramPhotoIntake({
+      timers: pollingTimers,
+      onFailure: async (place, error) => {
+        this.logger?.error("telegram.photo.line_failed", { chatId: place.chatId, errorMessage: errorMessage(error) });
+        await this.tellHandlerFailed(place.chatId, place.topicId);
+      },
+    });
+    this.photoDownloader = new TelegramPhotoDownloader({
+      api: this.bot.api,
+      fileRoot: telegramFileRoot(options.token, options.loopbackApiRoot),
+      abortAfter: options.photoAbortAfter ?? SYSTEM_ABORT_AFTER,
+      logger: this.logger,
+    });
     this.heldRepush = new HeldInboxRepush({ push: () => this.pushOwnerInbox(), timers: pollingTimers, logger: this.logger });
     this.polling = new TelegramPollingSupervisor({
       start: (onStart) => this.bot.start({ onStart }),
@@ -608,111 +690,14 @@ export class TelegramChannelAdapter
       await this.safeAnswer(ctx, outcome === "expired" ? { text: this.text.resume.expiredPopup } : undefined);
     });
 
+    // Not `await this.…(submit inside)`: the submit must be the handler's last, synchronous step. Awaiting one more
+    // promise after it lets the run start before the handler returns (see `prepareRun`).
     this.bot.on("message:text", async (ctx) => {
-      const chatId = ctx.chat.id;
-      // Admission gate: the **first decision** of this handler, before project-binding lookup and scan,
-      // confirmation replies, and commands. Text from a blocked chat never reaches any processing path.
-      const { admitted, ownerVerified, isDirect } = this.admission.admit("message", ctx.chat, ctx.from?.id);
-      if (!admitted) {
-        await this.admission.noticeBlockedChat(chatId);
-        return;
-      }
-      const text = ctx.message.text;
-      // Each forum topic gets its own session. Looking only at `message_thread_id` would also split
-      // reply threads of a regular supergroup, so it is honored only when `is_topic_message` confirms it.
-      const topicId = detectForumTopicId({
-        isTopicMessage: ctx.message.is_topic_message,
-        messageThreadId: ctx.message.message_thread_id,
-      });
-      // Target of the reaction tool. The model does not know the id, so the adapter binds it to the run.
-      const incomingMessageId = ctx.message.message_id;
-      if (topicId !== undefined) {
-        this.logger?.info("telegram.forum.topic_detected", { chatId, topicId });
-      }
-      // A room with no project yet gets one before its key is built, or the run would be keyed to a project
-      // that does not exist and dropped unanswered (T-1400). An empty topic in topic mode is left out: it
-      // asks which project it is (`prepareRun`).
-      const roomScope = { chatId, topicId, isDirect, ownerVerified };
-      const routed = this.topics.inTopicMode(roomScope) ? undefined : this.routeProject?.(this.topics.bindingKeyFor(roomScope));
-      if (typeof routed === "object") {
-        // The registry could not be read, so no project was made or bound: say so here rather than run on a guess.
-        // Only the owner is told — the line points at a fix on the owner's machine (`sponge doctor`), so a
-        // non-owner gets nothing, wherever they wrote (T-1695). The cause is already logged by the router.
-        if (ownerVerified) await this.sender.sendWithThread(destinationOf(chatId, topicId), this.registryUnreadableText);
-        return;
-      }
-      const turn = this.resolveTurn(chatId, topicId, ownerVerified, isDirect, routed);
-      const { sessionKey, convKey, sessionTrust } = turn;
-
-      // Inbound injection scan: the procedure (who skips it, what blocks, what is logged, the wrapping)
-      // is `app/auto-reply/inbound-scan.ts`, injected as `screenInbound`; this adapter only shows a block.
-      // Must run before answers to open waits — the reason is in that file's header. A block consumes
-      // nothing: an open question stays open.
-      const screened = this.screenInbound({ text, trust: sessionTrust.trust, sessionKey });
-      if (screened.kind === "blocked") {
-        // Answered in the topic the message came from, like every other reply (a plain chat keeps the bare call).
-        await this.sender.sendWithThread(destinationOf(chatId, topicId), this.text.run.blockedByPolicy);
-        return;
-      }
-      const message = screened.message;
-
-      // /stop: aborts the run in progress (owner only). It runs **before** confirmation handling on purpose:
-      // its main use is unblocking a run held at an approval window. If it ran later, `/stop` would be
-      // consumed as an approval reply. It must come after the injection scan (see above). A non-owner
-      // `/stop` is rejected here, post-scan.
-      // Parsed once here: `/stop@<bot>` (the form Telegram's command menu fills in) is `/stop` too.
-      const slash = splitSlashCommand(text);
-      // A command ends an empty topic's "create a project?" question; the command itself runs as usual (T-817).
-      if (slash) this.ownerCommands.endTopicCreateAsk(chatId, topicId);
-      if (slash?.name === ("stop" satisfies TelegramConversationCommand)) {
-        await this.handleStopCommand(chatId, sessionKey, convKey, ownerVerified, isDirect, topicId);
-        return;
-      }
-      // `/resume` is a conversation command, not a project one, so it is not among the owner commands.
-      if (slash?.name === ("resume" satisfies TelegramConversationCommand)) {
-        await this.resumePicker.show({ ...turn.scope, sessionKey, convKey });
-        return;
-      }
-
-      // Checks the approval wait first. A failed yes/no match consumes nothing and processing continues
-      // (the entry stays, so a later normal answer can still resolve it, and the message proceeds)
-      // Only the **owner** can approve (Phase B D-B8) — the access rules decide (`approval.answer`). A third
-      // party's "yes" in a group must not open a path, and is not consumed: it goes on as an ordinary message.
-      // Text replies only accept "once" or deny. Session and persistent scopes are button-only.
-      // Only the request of the session this message goes to (the project bound now) takes the answer (T-225).
-      const mayAnswerApproval = authorizeOwnerCommand("approval.answer", channelCaller(ownerVerified, isDirect, sessionKey), {}).ok;
-      if (mayAnswerApproval && this.approvals.answerText(sessionKey, message)) return;
-
-      // An open model question: another command cancels it (with a notice) and then runs; a number picks a
-      // model and runs the held message; any other text closes it and goes on as an ordinary message below.
-      // Only the owner answers it (as with approvals above): a non-owner's text or command skips this and is
-      // handled as if no question were open, leaving the question and the owner's held message as they are.
-      if (mayChangeDefaultModel({ ownerVerified, isDirect, sessionKey }) && this.modelGate.isPending(convKey)) {
-        if (slash) {
-          await this.modelGate.cancel(convKey);
-        } else {
-          const answered = await this.modelGate.answerText(convKey, text);
-          if (answered === "picked" || answered === "consumed") return;
-        }
-      }
-
-      // Owner commands (owner DM only): /grants (spec PM-13), /bypass (spec PM-14), /structure (spec WM-04),
-      // /project (D7), /skills (T-067 — approving a skill draft; before it, the text leaked into the run). `/name@<bot>` is the form Telegram fills in from its command menu; `/grantsfoo` is
-      // not `/grants`. The service decides who may run them; this adapter parses and shows.
-      if (slash && isOwnerCommandName(slash.name)) {
-        const caller: OwnerCommandCaller = { source: "channel-message", trust: sessionTrust, ownerVerified };
-        await this.ownerCommands.handle(slash.name, slash.args, { chatId, sessionKey, caller, isDirect, topicId, ownerVerified });
-        return;
-      }
-
-      const held: HeldTurn = { message, incomingMessageId };
-      if (await this.modelGate.blocks({ chatId, topicId, convKey, sessionKey, ownerVerified, isDirect }, held)) {
-        return;
-      }
-
-      // Not `await this.continueTurn(...)`: the submit must be the handler's last, synchronous step. Awaiting
-      // one more promise after it lets the run start before the handler returns (see `prepareRun`).
-      const run = await this.prepareRun(turn, held);
+      const run = await this.arrive(ctx, ctx.message, ctx.message.text);
+      if (run) this.submitRun(run);
+    });
+    this.bot.on("message:photo", async (ctx) => {
+      const run = await this.arrive(ctx, ctx.message, ctx.message.caption ?? "", ctx.message.photo);
       if (run) this.submitRun(run);
     });
 
@@ -725,6 +710,183 @@ export class TelegramChannelAdapter
 
     this.logger?.info("telegram.polling.start");
     this.polling.run();
+  }
+
+  /**
+   * The entry of every message, before anything is read from it: the admission gate, then whether it runs now. A text
+   * of a conversation with nothing in line is prepared right here and returned to be submitted; a photo message, and a
+   * text behind one, stand in line (`photo-intake.ts`) and this returns at once. `/stop` never stands in line, not even
+   * as a caption — the album it came with is thrown away.
+   */
+  private async arrive(
+    { chat, from }: { readonly chat: Chat; readonly from?: { readonly id: number } | undefined },
+    message: Pick<Message, "message_id" | "is_topic_message" | "message_thread_id" | "media_group_id" | "forward_origin">,
+    text: string,
+    photo?: readonly PhotoSize[],
+  ): Promise<PreparedRun | undefined> {
+    const chatId = chat.id;
+    // Admission gate: the **first decision** about a message, before project-binding lookup and scan,
+    // confirmation replies, and commands. Text from a blocked chat never reaches any processing path.
+    const { admitted, ownerVerified, isDirect } = this.admission.admit("message", chat, from?.id);
+    if (!admitted) {
+      await this.admission.noticeBlockedChat(chatId);
+      return undefined;
+    }
+    // Each forum topic gets its own session. Looking only at `message_thread_id` would also split
+    // reply threads of a regular supergroup, so it is honored only when `is_topic_message` confirms it.
+    const topicId = detectForumTopicId({
+      isTopicMessage: message.is_topic_message,
+      messageThreadId: message.message_thread_id,
+    });
+    if (topicId !== undefined) {
+      this.logger?.info("telegram.forum.topic_detected", { chatId, topicId });
+    }
+    const sender = { chatId, topicId, ownerVerified, isDirect };
+    const convKey = telegramConversationKey(chatId, topicId);
+    const conversation = { convKey, place: destinationOf(chatId, topicId) };
+    const forwarded = message.forward_origin !== undefined;
+    const isStop = ownerCommandIn(splitSlashCommand(text), forwarded)?.name === ("stop" satisfies TelegramConversationCommand);
+    if (photo === undefined) {
+      const inbound: InboundMessage = { ...sender, text, incomingMessageId: message.message_id, forwarded };
+      if (isStop || !this.photoIntake.isBusy(convKey)) return this.prepareInbound(inbound);
+      this.photoIntake.enqueueText(conversation, async () => {
+        const run = await this.prepareInbound(inbound);
+        if (run) this.submitRun(run);
+      });
+      return undefined;
+    }
+    const groupId = message.media_group_id;
+    const frame: PhotoFrame = { messageId: message.message_id, caption: text, sizes: photo, forwarded };
+    if (isStop) {
+      if (groupId !== undefined) this.photoIntake.dropAlbum(convKey, groupId);
+      return this.prepareInbound(photoMessage(sender, [frame]));
+    }
+    this.photoIntake.addPhoto(conversation, groupId, frame, async (frames, signal) => {
+      const run = await this.prepareInbound(photoMessage(sender, frames));
+      if (run) await this.submitWithPhotos(run, signal);
+    });
+    return undefined;
+  }
+
+  /**
+   * Every step of an admitted message up to the run it starts, returned for the caller to submit (undefined when the
+   * message ended here). The order is the contract of the file header.
+   */
+  private async prepareInbound(inbound: InboundMessage): Promise<PreparedRun | undefined> {
+    const { chatId, topicId, ownerVerified, isDirect, text, incomingMessageId, forwarded, photos } = inbound;
+    // A room with no project yet gets one before its key is built, or the run would be keyed to a project
+    // that does not exist and dropped unanswered (T-1400). An empty topic in topic mode is left out: it
+    // asks which project it is (`prepareRun`).
+    const roomScope = { chatId, topicId, isDirect, ownerVerified };
+    const routed = this.topics.inTopicMode(roomScope) ? undefined : this.routeProject?.(this.topics.bindingKeyFor(roomScope));
+    if (typeof routed === "object") {
+      // The registry could not be read, so no project was made or bound: say so here rather than run on a guess.
+      // Only the owner is told — the line points at a fix on the owner's machine (`sponge doctor`), so a
+      // non-owner gets nothing, wherever they wrote (T-1695). The cause is already logged by the router.
+      if (ownerVerified) await this.sender.sendWithThread(destinationOf(chatId, topicId), this.registryUnreadableText);
+      return undefined;
+    }
+    const turn = this.resolveTurn(chatId, topicId, ownerVerified, isDirect, routed);
+    const { sessionKey, convKey, sessionTrust } = turn;
+
+    // Inbound injection scan: the procedure (who skips it, what blocks, what is logged, the wrapping)
+    // is `app/auto-reply/inbound-scan.ts`, injected as `screenInbound`; this adapter only shows a block.
+    // Must run before answers to open waits — the reason is in that file's header. A block consumes
+    // nothing: an open question stays open.
+    const screened = this.screenInbound({ text, trust: sessionTrust.trust, forwarded, sessionKey });
+    if (screened.kind === "blocked") {
+      // Answered in the topic the message came from, like every other reply (a plain chat keeps the bare call).
+      await this.sender.sendWithThread(destinationOf(chatId, topicId), this.text.run.blockedByPolicy);
+      return undefined;
+    }
+    const message = screened.message;
+    // A photo message gets exactly one word about pictures that are not looked at: from anyone but the owner in the
+    // 1:1 chat they never are, and next to a command they are not used.
+    const seesPhotos = isTrustRoot(sessionTrust.trust);
+    const photosLeftOut = async (): Promise<void> => {
+      if (photos === undefined) return;
+      await this.sender.replyToCommand(destinationOf(chatId, topicId), seesPhotos ? this.text.photo.unused : this.text.photo.ownerOnly);
+    };
+
+    // /stop: aborts the run in progress (owner only). It runs **before** confirmation handling on purpose:
+    // its main use is unblocking a run held at an approval window. If it ran later, `/stop` would be
+    // consumed as an approval reply. It must come after the injection scan (see above). A non-owner
+    // `/stop` is rejected here, post-scan.
+    // Parsed once here: `/stop@<bot>` (the form Telegram's command menu fills in) is `/stop` too.
+    // `slash` is any `/name` line, `command` only an owner command: a forwarded one is the former, never the latter.
+    const slash = splitSlashCommand(text);
+    const command = ownerCommandIn(slash, forwarded);
+    // A command ends an empty topic's "create a project?" question; the command itself runs as usual (T-817).
+    if (slash && !forwarded) this.ownerCommands.endTopicCreateAsk(chatId, topicId);
+    if (command?.name === ("stop" satisfies TelegramConversationCommand)) {
+      await this.handleStopCommand(chatId, sessionKey, convKey, ownerVerified, isDirect, topicId);
+      await photosLeftOut();
+      return undefined;
+    }
+    // `/resume` is a conversation command, not a project one, so it is not among the owner commands.
+    if (command?.name === ("resume" satisfies TelegramConversationCommand)) {
+      await this.resumePicker.show({ ...turn.scope, sessionKey, convKey });
+      await photosLeftOut();
+      return undefined;
+    }
+
+    // The two waits below are skipped whole for a forwarded message: someone else's "yes" or number is not the
+    // owner's answer, and it does not close the question either. It goes on as an ordinary message (T-2255).
+    // Checks the approval wait first. A failed yes/no match consumes nothing and processing continues
+    // (the entry stays, so a later normal answer can still resolve it, and the message proceeds)
+    // Only the **owner** can approve (Phase B D-B8) — the access rules decide (`approval.answer`). A third
+    // party's "yes" in a group must not open a path, and is not consumed: it goes on as an ordinary message.
+    // Text replies only accept "once" or deny. Session and persistent scopes are button-only.
+    // Only the request of the session this message goes to (the project bound now) takes the answer (T-225).
+    // A caption answers no question: the pictures beside it would vanish without a word (T-2229).
+    const mayAnswerApproval = authorizeOwnerCommand("approval.answer", channelCaller(ownerVerified, isDirect, sessionKey), {}).ok;
+    if (!forwarded && photos === undefined && mayAnswerApproval && this.approvals.answerText(sessionKey, message)) return undefined;
+
+    // An open model question: another command cancels it (with a notice) and then runs; a number picks a
+    // model and runs the held message; any other text closes it and goes on as an ordinary message below.
+    // Only the owner answers it (as with approvals above): a non-owner's text or command skips this and is
+    // handled as if no question were open, leaving the question and the owner's held message as they are.
+    if (!forwarded && mayChangeDefaultModel({ ownerVerified, isDirect, sessionKey }) && this.modelGate.isPending(convKey)) {
+      if (slash) {
+        await this.modelGate.cancel(convKey);
+      } else if (photos !== undefined) {
+        await this.modelGate.closeByMessage(convKey);
+      } else {
+        const answered = await this.modelGate.answerText(convKey, text);
+        if (answered === "picked" || answered === "consumed") return undefined;
+      }
+    }
+
+    // Owner commands (owner DM only): /grants (spec PM-13), /bypass (spec PM-14), /structure (spec WM-04),
+    // /project (D7), /skills (T-067 — approving a skill draft; before it, the text leaked into the run). `/name@<bot>` is the form Telegram fills in from its command menu; `/grantsfoo` is
+    // not `/grants`. The service decides who may run them; this adapter parses and shows.
+    if (command && isOwnerCommandName(command.name)) {
+      const caller: OwnerCommandCaller = { source: "channel-message", trust: sessionTrust, ownerVerified };
+      await this.ownerCommands.handle(command.name, command.args, { chatId, sessionKey, caller, isDirect, topicId, ownerVerified });
+      await photosLeftOut();
+      return undefined;
+    }
+
+    // A skill called by name is a command, so whether it is on is not left to the model (as the CLI's `chat.send`
+    // does it). Before the model question and the topic's project question: nothing is asked for a message that
+    // will not run. Any sender who got this far is told, as `skill_view` tells them.
+    if (slash && (await this.turnedOffSkills?.isTurnedOff(sessionKey, slash.name))) {
+      this.logger?.info("telegram.skill_turned_off", { sessionKey, name: slash.name });
+      await this.sender.replyToCommand(destinationOf(chatId, topicId), this.text.run.skillTurnedOff(slash.name));
+      await photosLeftOut();
+      return undefined;
+    }
+
+    if (photos !== undefined && !seesPhotos) {
+      await photosLeftOut();
+      if (message === "") return undefined;
+    }
+
+    const held: HeldTurn = { message, incomingMessageId, forwarded, ...(photos !== undefined && seesPhotos ? { photos } : {}) };
+    if (await this.modelGate.blocks({ chatId, topicId, convKey, sessionKey, ownerVerified, isDirect }, held)) {
+      return undefined;
+    }
+    return this.prepareRun(turn, held);
   }
 
   /** Registers the `/` menu from the channel copy's command meanings. A failure is logged and startup goes on. */
@@ -754,10 +916,15 @@ export class TelegramChannelAdapter
       isTopicMessage: msg?.is_topic_message,
       messageThreadId: msg?.message_thread_id,
     });
+    await this.tellHandlerFailed(chat.id, topicId);
+  }
+
+  /** The one line a chat gets when handling its message threw. Never throws. */
+  private async tellHandlerFailed(chatId: number, topicId: number | undefined): Promise<void> {
     try {
-      await this.sender.sendText(destinationOf(chat.id, topicId), this.text.handlerFailed);
+      await this.sender.sendText(destinationOf(chatId, topicId), this.text.handlerFailed);
     } catch (noticeErr) {
-      this.logger?.warn("telegram.update.failure_notice_failed", { chatId: chat.id, errorMessage: errorMessage(noticeErr) });
+      this.logger?.warn("telegram.update.failure_notice_failed", { chatId, errorMessage: errorMessage(noticeErr) });
     }
   }
 
@@ -834,7 +1001,69 @@ export class TelegramChannelAdapter
    */
   private async continueTurn(turn: ResolvedTurn, held: HeldTurn): Promise<void> {
     const run = await this.prepareRun(turn, held);
-    if (run) this.submitRun(run);
+    if (run) this.startReleased(run);
+  }
+
+  /**
+   * Starts a run whose message was held for a question. One with pictures takes the place right behind what is
+   * running in its conversation's line: the caller is a button press or a text's own handling, which must not wait
+   * for the download.
+   */
+  private startReleased(run: PreparedRun): void {
+    if (run.photos === undefined) {
+      this.submitRun(run);
+      return;
+    }
+    const { chatId, topicId } = run;
+    this.photoIntake.enqueueReleased(
+      { convKey: telegramConversationKey(chatId, topicId), place: destinationOf(chatId, topicId) },
+      (signal) => this.submitWithPhotos(run, signal),
+    );
+  }
+
+  /**
+   * Fetches and keeps the run's pictures, says which are missing, and starts the run with the rest. With neither a
+   * picture nor a caption left there is nothing to run. A message taken back meanwhile (`signal`) ends silently.
+   */
+  private async submitWithPhotos(run: PreparedRun, signal: AbortSignal): Promise<void> {
+    const { photos } = run;
+    if (photos === undefined) {
+      if (!signal.aborted) this.submitRun(run);
+      return;
+    }
+    const kept = await Promise.all(photos.pictures.map((sizes) => this.keepPhoto(run.sessionKey, sizes, signal)));
+    if (signal.aborted) return;
+    const pictures = kept.filter((ref) => ref !== undefined);
+    const missed = kept.length - pictures.length;
+    const lines = [
+      ...(photos.overLimit > 0 ? [this.text.photo.overLimit(photos.overLimit, MAX_TURN_PHOTOS)] : []),
+      ...(missed > 0 ? [this.text.photo.missed(missed)] : []),
+    ];
+    if (lines.length > 0) await this.sender.replyToCommand(destinationOf(run.chatId, run.topicId), lines.join("\n"));
+    if (signal.aborted) return;
+    if (pictures.length === 0) {
+      if (run.message !== "") this.submitRun(run);
+      return;
+    }
+    const mark = this.text.photo.mark(pictures.length);
+    this.submitRun({ ...run, message: run.message === "" ? mark : `${mark} ${run.message}` }, pictures);
+  }
+
+  /** One picture fetched and saved, or `undefined` when either failed (logged). */
+  private async keepPhoto(
+    sessionKey: string,
+    sizes: TurnPhotos["pictures"][number],
+    signal: AbortSignal,
+  ): Promise<TurnPictureRef | undefined> {
+    const picture = await this.photoDownloader.download(sizes, signal);
+    if (picture === undefined || signal.aborted) return undefined;
+    try {
+      if (this.turnPictures === undefined) throw new Error("no picture store is set");
+      return await this.turnPictures.save(normalizeStoreSessionKey(sessionKey), picture);
+    } catch (err) {
+      this.logger?.warn("telegram.photo.save_failed", { sessionKey, error: errorMessage(err) });
+      return undefined;
+    }
   }
 
   /**
@@ -843,10 +1072,10 @@ export class TelegramChannelAdapter
    * synchronous step: nothing is awaited between the submit and the handler's return. Awaiting `continueTurn`
    * there adds microtasks after the submit, so the run is accepted before the handler returns.
    */
-  private async prepareRun(turn: ResolvedTurn, held: HeldTurn): Promise<Parameters<TelegramChannelAdapter["submitRun"]>[0] | undefined> {
+  private async prepareRun(turn: ResolvedTurn, held: HeldTurn): Promise<PreparedRun | undefined> {
     const { scope, boundProject, sessionKey, sessionTrust } = turn;
     const { chatId, topicId, ownerVerified, isDirect } = scope;
-    const { message, incomingMessageId } = held;
+    const { message, incomingMessageId, photos, forwarded } = held;
     // Notice goes out once, on the first message that starts a real agent run. That is why it sits
     // after the early returns of the handler (injection block, confirmation reply, /project, model question).
     // `add` comes before sending so that a send failure does not re-notify on every message. A failed send is
@@ -873,6 +1102,8 @@ export class TelegramChannelAdapter
         ownerVerified,
         message,
         incomingMessageId,
+        photos,
+        forwarded,
       });
       if (taken) return undefined;
     }
@@ -885,25 +1116,19 @@ export class TelegramChannelAdapter
       await this.ownerCommands.showMissedBeforeTurn(chatId, topicId, sessionKey);
     }
 
-    return { chatId, topicId, sessionKey, message, ownerVerified, isDirect, sessionTrust, incomingMessageId };
+    return { chatId, topicId, sessionKey, message, ownerVerified, isDirect, sessionTrust, incomingMessageId, photos, forwarded };
   }
 
   /**
    * Starts an agent run in a chat: the one path for an ordinary message and for a new project's first run,
-   * so both get the same trust and rendering. The reply goes to `chatId` / `topicId`.
+   * so both get the same trust and rendering. The reply goes to `chatId` / `topicId`. `pictures` are the message's,
+   * already saved. A message the owner forwarded gets its mark here, in front of everything else in the turn, because
+   * every way to a run ends here. Not in a shared chat: nobody's words there are the owner's to begin with.
+   * A message its sender typed is recorded as such here for the same reason (T-2289).
    */
-  private submitRun(run: {
-    chatId: number;
-    topicId: number | undefined;
-    sessionKey: string;
-    message: string;
-    ownerVerified: boolean;
-    isDirect: boolean;
-    sessionTrust: ReturnType<typeof resolveSessionTrust>;
-    /** The message to react to; absent for a run no message started. */
-    incomingMessageId: number | undefined;
-  }): void {
+  private submitRun(run: PreparedRun, pictures: readonly TurnPictureRef[] = []): void {
     const { chatId, topicId, sessionKey, ownerVerified, isDirect, sessionTrust, incomingMessageId } = run;
+    const message = run.forwarded && isTrustRoot(sessionTrust.trust) ? markForwarded(run.message) : run.message;
     // Build per-run wrapped executor (injects channel context)
     const executor = this.executor;
     const wrappedExecutor: AttemptExecutor = async (input) => {
@@ -925,7 +1150,9 @@ export class TelegramChannelAdapter
 
     this.pipeline.submit({
       sessionKey,
-      message: run.message,
+      message,
+      ...(pictures.length > 0 ? { pictures } : {}),
+      ...(run.forwarded === false ? { typed: true } : {}),
       channel: TELEGRAM_CHANNEL,
       // Telegram has no attach step, so the seat enters its conversation with each message: the owner's 1:1
       // follows the owner's latest conversation, a topic keeps its own (design D9).
@@ -965,6 +1192,7 @@ export class TelegramChannelAdapter
     this.unsubscribeRuntime = null;
     // Input is cut before the first await; the runs' undelivered rest settles alongside the offset round trip, so
     // shutdown waits for the longer of the two, not their sum (T-1563).
+    this.photoIntake.stop();
     const settling = this.renderer.stopAll();
     this.polling.stop();
     this.heldRepush.stop();
@@ -1117,7 +1345,8 @@ export class TelegramChannelAdapter
   }
 
   /**
-   * `/stop` aborts the run answering now in this conversation (owner only). Messages waiting behind it
+   * `/stop` aborts the run answering now in this conversation (owner only), or takes back a photo message that has
+   * not become a run yet. Messages waiting behind it
    * still get their answers and can be stopped one by one with `/stop` again, like the CLI's ESC.
    *
    * The run comes from the run store, whichever seat started it (design D12).
@@ -1144,13 +1373,17 @@ export class TelegramChannelAdapter
     // move to another one during the wait below.
     const conversationId = this.shownConversation(sessionKey);
     const runId = this.activeRunIn(conversationId);
+    // With no run going, `/stop` takes back the first photo message still on its way (T-2229). One thing per `/stop`:
+    // an open question comes first. Decided before the wait below, during which that message could become a run.
+    const photoCancelled = runId === null && !this.modelGate.isPending(convKey) && this.photoIntake.cancelFirst(convKey);
 
     this.approvals.cancel(sessionKey);
     // An open model question closes with its own notice, which then stands for "nothing was running".
     const questionCancelled = await this.modelGate.cancel(convKey);
 
     if (runId === null) {
-      if (!questionCancelled) await reply(this.text.stop.nothingRunning);
+      if (photoCancelled) await reply(this.text.run.stopped);
+      else if (!questionCancelled) await reply(this.text.stop.nothingRunning);
       return;
     }
     // No await from here to the check. A run not started yet ends inside `abort`, so the place is noted first.
@@ -1270,4 +1503,22 @@ export class TelegramChannelAdapter
     if (target === undefined) return { ok: false, reason: "not a Telegram conversation" };
     return this.sender.sendFile(destinationOf(target.chatId, target.topicId), file);
   }
+}
+
+/** The message a photo or an album makes: pictures in the order they were sent, every caption joined in that order. */
+function photoMessage(
+  sender: Pick<InboundMessage, "chatId" | "topicId" | "ownerVerified" | "isDirect">,
+  frames: readonly PhotoFrame[],
+): InboundMessage {
+  const ordered = [...frames].sort((a, b) => a.messageId - b.messageId);
+  return {
+    ...sender,
+    text: ordered.map((frame) => frame.caption).filter((caption) => caption !== "").join("\n"),
+    incomingMessageId: ordered[0]?.messageId ?? 0,
+    forwarded: ordered.some((frame) => frame.forwarded),
+    photos: {
+      pictures: ordered.slice(0, MAX_TURN_PHOTOS).map((frame) => frame.sizes),
+      overLimit: Math.max(0, ordered.length - MAX_TURN_PHOTOS),
+    },
+  };
 }

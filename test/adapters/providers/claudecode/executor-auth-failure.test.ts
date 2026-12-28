@@ -12,7 +12,7 @@ import { ProviderConnectionError } from "../../../../src/contracts/providers/con
 import { classifyError } from "../../../../src/core/models/failover.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
 import { assistantTextLine, connectionFailedLine, failedResultLine, successResultLine } from "../../../helpers/claudecode-lines.js";
-import { claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
 import { fakeClaudeChild } from "../../../helpers/fake-claude-child.js";
 
 const NOT_LOGGED_IN = "Not logged in · Please run /login";
@@ -30,9 +30,9 @@ function run(...lines: string[]): Promise<Outcome> {
     history: [],
     turn: "hello",
     sessionKey: normalizeStoreSessionKey("project:main:test"),
-    abortSignal: new AbortController().signal,
+    abortSignal: new AbortController().signal, workingDir: "/tmp",
   };
-  const attempt = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(input);
+  const attempt = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(input);
   return Promise.resolve(attempt).then((output) => ({ output }), (error: unknown) => ({ error }));
 }
 

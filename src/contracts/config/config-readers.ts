@@ -6,6 +6,8 @@
  * instead of passing a wrong value (a number as a model name) downstream.
  */
 import { isRecord } from "../parse.js";
+import { Value } from "@sinclair/typebox/value";
+import { SkillsConfigSchema } from "./skills-config.js";
 
 /** `projects.maintenanceModel` when it is a non-empty string; otherwise `undefined` (the default model is used). */
 export function readMaintenanceModel(config: Readonly<Record<string, unknown>>): string | undefined {
@@ -46,4 +48,26 @@ export function readHistoryLimit(config: Readonly<Record<string, unknown>>): His
   if (!Object.hasOwn(config, "historyLimit")) return { kind: "unset" };
   const value = config["historyLimit"];
   return typeof value === "number" && Number.isInteger(value) && value >= 1 ? { kind: "ok", value } : { kind: "invalid" };
+}
+
+/**
+ * `skills.disabled`, the bundled skills the owner turned off. Only off names are kept, so a bundled skill added by a
+ * later build starts on. A wrong value is told apart from a missing one, because reading it as "nothing is off" would
+ * silently turn skills back on: `names` holds what can still be read of a list with foreign items, and is absent when
+ * there is no list at all.
+ */
+export type DisabledSkillsRead =
+  | { readonly kind: "unset" }
+  | { readonly kind: "ok"; readonly names: readonly string[] }
+  | { readonly kind: "invalid"; readonly names?: readonly string[] };
+
+export function readDisabledSkillNames(config: Readonly<Record<string, unknown>>): DisabledSkillsRead {
+  const skills = config["skills"];
+  if (skills === undefined) return { kind: "unset" };
+  if (!isRecord(skills)) return { kind: "invalid" };
+  const disabled = skills["disabled"];
+  if (disabled === undefined) return { kind: "unset" };
+  if (Value.Check(SkillsConfigSchema.properties.disabled, disabled)) return { kind: "ok", names: [...disabled] };
+  if (!Array.isArray(disabled)) return { kind: "invalid" };
+  return { kind: "invalid", names: (disabled as unknown[]).filter((name): name is string => typeof name === "string") };
 }

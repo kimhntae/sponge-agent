@@ -137,6 +137,29 @@ describe("T-1711 readUserTextSources — 설정 본문 판정은 Gateway·감사
     expect(JSON.stringify(readUserTextSources(dataDir, locale))).not.toContain("LEAKCHECK");
   });
 
+  it.skipIf(process.getuid?.() === 0).each(["ko", "en"] as const)(
+    "T-2329 D1 %s — 열지 못한 설정의 이유는 감사와 같은 판정·문장이다",
+    async (locale) => {
+      // A key-shaped value, joined here so the source holds no literal that looks like a secret.
+      const key = ["sk", "LEAKCHECK123"].join("-");
+      const file = writeRaw(JSON.stringify({ apiKey: key }));
+      expect(fs.readFileSync(file, "utf-8")).toContain(key);
+      fs.chmodSync(file, 0o000);
+      const judged = await readConfigFile(file);
+      if (judged.kind !== "corrupt") throw new Error(`expected corrupt, got ${judged.kind}`);
+      expect(judged.reason.kind).toBe("refused");
+      expectUnreadable(file, locale, describeCorruptReason(judged.reason, locale));
+      expect(JSON.stringify(readUserTextSources(dataDir, locale))).not.toContain("LEAKCHECK");
+    },
+  );
+
+  it("T-2329 D2 설정이 없으면 알릴 것이 없고, 그 자리가 폴더면 이유에 EISDIR 이 있다", () => {
+    expect(readUserTextSources(dataDir, "ko")).toEqual({ sources: [], unreadable: [] });
+    fs.mkdirSync(dataLayout(dataDir).configFile, { recursive: true });
+    const { unreadable } = readUserTextSources(dataDir, "ko");
+    expect(unreadable).toEqual([expect.objectContaining({ shared: true, reason: expect.stringContaining("EISDIR") })]);
+  });
+
   it("T-1711 U3 객체가 아닌 설정도 읽기만 한다", () => {
     const file = writeRaw("[]");
     const before = fileFingerprint(dataDir);

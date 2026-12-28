@@ -144,7 +144,7 @@ export const PATH_RULE_PROTECTIONS: Readonly<Record<GuardedPathRule, Protection>
     "write-covers-carved-out",
     "deleting or moving a folder that holds the guide, the bundled skills or sponge's own files",
   ),
-  "write-carved-out": pathRule("write-carved-out", "writing sponge's config, state, hooks, guide and bundled skills"),
+  "write-carved-out": pathRule("write-carved-out", "writing sponge's config, state, hooks, guide and bundled skills, or the caches in the temporary folder that the user's own tools run"),
   "write-instruction": pathRule("write-instruction", "writing instruction files in a session that may not"),
   "write-personal": pathRule("write-personal", "writing personal memory in a session that may not"),
   "write-user-skills": pathRule("write-user-skills", "writing the user skills folder"),
@@ -297,10 +297,13 @@ export const OTHER_PROTECTIONS: Readonly<Record<OtherProtectionId, Protection>> 
     stringOnly: {
       backends: ["macos-seatbelt", "linux-bwrap"],
       reason:
-        "The owner's shell has the network, and neither kernel sees which site a request is for, so only an address " +
-        "written in the command is asked about. A command that hides it goes out unasked (PM-33, accepted limit). " +
+        "The owner's shell has the network, and neither kernel sees which site a request is for, so this is an aid: " +
+        "only an address written as it is in the command is asked about. Spec PM-33 sets what is identified; any other " +
+        "request goes out unasked (PM-33, accepted limit). " +
         "`web_fetch` and schedules are asked by the same verdict on the address itself (`web-address-access.ts`).",
-      decision: "T-2040 user decision, spec PM-33 (2026-12-14)",
+      decision:
+        "T-2040 user decision, spec PM-33 (2026-12-14); T-2296 user decision (2026-12-25): an aid, and only a shape " +
+        "inside what PM-33 identifies is a defect",
     },
   },
   "privilege-raise": {

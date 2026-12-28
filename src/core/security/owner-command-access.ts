@@ -163,6 +163,7 @@ const KNOWN_COMMANDS: ReadonlySet<string> = new Set<OwnerCommandName>([
   "skills.list",
   "skills.show",
   "skills.approve",
+  "skills.switch",
   "browser.login",
   "browser.clear",
   "browser.history",

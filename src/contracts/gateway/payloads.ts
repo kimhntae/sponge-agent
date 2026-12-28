@@ -73,6 +73,17 @@ export type ProjectDeletedBlockedPayload = {
   text: string;
 };
 
+/**
+ * `chat.send` answer for a message that calls (`/name`) a bundled skill the owner turned off. No run is created, so
+ * the answer does not depend on the model; `text` is the sentence to show, in the gateway's display language.
+ */
+export type SkillTurnedOffBlockedPayload = {
+  ok: false;
+  reason: "skill-turned-off";
+  name: string;
+  text: string;
+};
+
 // ── Permission Challenge Protocol ─────────────────────────────────────────
 // Gateway → CLI: reverse req frame that asks the user for confirmation before a tool runs.
 //   req:  { type: "req", method: "confirm", id,

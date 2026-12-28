@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PassThrough } from "node:stream";
 import { SessionPicker, formatClosedAt, type SessionPickerEntry } from "../../../../../src/adapters/channels/cli/components/SessionPicker.js";
 import { cliText } from "../../../../../src/adapters/channels/cli/cli-text.js";
+import { lastScreen } from "../../../../helpers/ink-screen.js";
 
 const noop = (): void => {};
 const DOWN = "\u001B[B";
@@ -19,10 +20,7 @@ function terminal() {
   stdout.columns = 120;
   stdout.rows = 40;
   stdout.isTTY = true;
-  let last = "";
-  stdout.on("data", (chunk: Buffer) => {
-    last = chunk.toString();
-  });
+  const last = lastScreen(stdout);
   const stdin = new PassThrough() as PassThrough & {
     isTTY: boolean;
     setRawMode: (on: boolean) => void;
@@ -33,7 +31,7 @@ function terminal() {
   stdin.setRawMode = noop;
   stdin.ref = noop;
   stdin.unref = noop;
-  return { stdout, stdin, frame: () => last, press: (keys: string) => stdin.write(keys) };
+  return { stdout, stdin, frame: last, press: (keys: string) => stdin.write(keys) };
 }
 
 const SESSIONS: SessionPickerEntry[] = [

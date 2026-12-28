@@ -7,8 +7,9 @@
  * **Why a hub.** The executors are built inside the provider factories (`registrations.ts`), and only their
  * `execute` function leaves there, so the assembly holds no executor object to call. The assembly makes one hub per
  * Gateway (`entrypoints/gateway/assembly/mcp-router.ts`) and hands it to the factories; each claudecode executor
- * registers itself when built. The assembly then calls only the two methods below: the session-end list
- * (`app/agent/session-end.ts`, step `provider-sessions`) and the shutdown resource `claudecode-sessions`.
+ * registers itself when built. The assembly then calls only the methods below: the session-end list
+ * (`app/agent/session-end.ts`, step `provider-sessions`) and the shutdown resource `claudecode-sessions`
+ * (`endAll`, and `endAllNow` when that resource passes its bound).
  *
  * **Why the Gateway stopping counts as an end** (2026-12-04 user decision). Which CLI sessions belong to which sponge
  * session is kept in memory only, and so is what lets a later turn continue one. Once the Gateway is gone neither
@@ -26,8 +27,16 @@ import { errorMessage } from "../../../contracts/errors.js";
 export interface CliSessionOwner {
   /** Removes the CLI sessions this executor started for the key, and forgets them. */
   endSession(sessionKey: StoreSessionKey): Promise<void>;
-  /** Removes every CLI session this executor still tracks (the Gateway is stopping). */
+  /**
+   * Removes every CLI session this executor still tracks or is still removing (the Gateway is stopping). A CLI that does
+   * not exit by itself is killed first: running on, it could write its record again (T-2278).
+   */
   endAll(): Promise<void>;
+  /**
+   * Removes, before it returns, what a running `endAll` has not removed yet, killing the CLIs still running first: the
+   * shutdown's bound has passed and the process exits right after (T-2276, T-2278). Nothing is left to do once `endAll` is through.
+   */
+  endAllNow(): void;
 }
 
 export class ClaudeCodeSessionEnds {
@@ -50,15 +59,29 @@ export class ClaudeCodeSessionEnds {
     await this.each("shutdown", (owner) => owner.endAll());
   }
 
+  endAllNow(): void {
+    for (const owner of this.owners) {
+      try {
+        owner.endAllNow();
+      } catch (error) {
+        this.logEndFailed("shutdown", error);
+      }
+    }
+  }
+
   private async each(reason: string, call: (owner: CliSessionOwner) => Promise<void>): Promise<void> {
     await Promise.all(
       this.owners.map(async (owner) => {
         try {
           await call(owner);
         } catch (error) {
-          this.logger?.warn("claudecode.session.end_failed", { reason, error: errorMessage(error).slice(0, 300) });
+          this.logEndFailed(reason, error);
         }
       }),
     );
+  }
+
+  private logEndFailed(reason: string, error: unknown): void {
+    this.logger?.warn("claudecode.session.end_failed", { reason, error: errorMessage(error).slice(0, 300) });
   }
 }

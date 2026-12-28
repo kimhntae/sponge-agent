@@ -157,3 +157,44 @@ describe("T-1839 경로 표기·래퍼 뒤 tee 의 디스크 노드 쓰기", () 
     }
   });
 });
+
+describe("T-2298 피연산자 읽기를 옮겨도 장치 쓰기 판정은 그대로", () => {
+  it.each([
+    ["sudo tee /dev/sda", "other"],
+    ["env tee /tmp/a /dev/sda", "other"],
+    ["env tee -/dev/sda /tmp/f", undefined],
+    ["env tee /tmp/f < /dev/sda", undefined],
+  ] as const)("ELV-1 %s → %s", (command, expected) => {
+    expect(policy.classify(ctx(command, false))).toBe(expected);
+    expect(policy.classify(ctx(command, true))).toBe(expected);
+  });
+});
+
+/** run 20261226_leading-redirect-command-t2327 §5 EL (T-2327). */
+describe("T-2327 앞·사이에 온 리다이렉트 뒤의 위험 명령", () => {
+  it.each([
+    "> /tmp/x env tee /dev/sda",
+    "> /tmp/x /usr/bin/tee /dev/sda",
+    "env > /tmp/x tee /dev/sda",
+    "nice -n > /tmp/x 5 tee /dev/sda",
+    "2>&1 env tee /dev/sda",
+    "> /tmp/x ~/l/shutdown",
+  ])("EL-1 막는다: %s", (command) => {
+    expect(policy.classify(ctx(command, false))).toBe("other");
+    expect(policy.classify(ctx(command, true))).toBe("other");
+    expect(policy.check(ctx(command, true))).toBe("deny");
+  });
+
+  it.each([
+    ["EL-2", "> /tmp/x tee /dev/sda", "other"],
+    ["EL-2", "env tee /dev/sda > /tmp/x", "other"],
+    ["EL-2", "env tee > /tmp/x /dev/sda", "other"],
+    // 파일 이름은 명령이 아니다.
+    ["EL-3", "> ~/shutdown", undefined],
+    ["EL-4", "> /tmp/x env tee /tmp/f", undefined],
+    ["EL-4", "> /tmp/x env tee /tmp/f < /dev/sda", undefined],
+  ] as const)("%s %s → %s", (_id, command, expected) => {
+    expect(policy.classify(ctx(command, false))).toBe(expected);
+    expect(policy.classify(ctx(command, true))).toBe(expected);
+  });
+});

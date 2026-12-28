@@ -31,6 +31,7 @@ import {
 } from "./handlers/context-handlers.js";
 import { buildGrantHandlers } from "./handlers/grant-handlers.js";
 import type { SkillDraftAdmin } from "../../contracts/skills/draft-admin.js";
+import type { BuiltinSkillAdmin } from "../../contracts/skills/builtin-admin.js";
 import { buildBypassHandlers } from "./handlers/bypass-handlers.js";
 import type { OwnerCommandAdmin } from "../../contracts/commands/owner-commands.js";
 
@@ -51,6 +52,8 @@ export function buildGatewayMethodHandlers(options: {
   skillLoader?: SkillLoader;
   /** Enables skill.* RPCs (list, show, approve, delete, trash, restore); when not injected, they are not registered. */
   skillDraftService?: SkillDraftAdmin;
+  /** Enables `skill.setEnabled`, the `builtin` list of `skill.list`, and `chat.send`'s answer for a turned-off `/name`. */
+  builtinSkillService?: BuiltinSkillAdmin;
   /**
    * The owner commands (`grants.*`, `bypass.*`, `structure.*`, `project.*`, `browser.*`). Each group is registered
    * only when the service can serve it (`available`).
@@ -98,8 +101,8 @@ export function buildGatewayMethodHandlers(options: {
    * project's session before any run (`handlers/run-admission.ts`); when not, they do not check.
    */
   isProjectRegistered?: (projectId: string) => boolean;
-  /** Builds the `/skills new` turn for a skill name; when not injected, `skill.new` is not registered. */
-  skillNewTurn?: (name: string) => Promise<string>;
+  /** Builds the `/skills new` turn for a skill name and its optional purpose; when not injected, `skill.new` is not registered. */
+  skillNewTurn?: (name: string, purpose?: string) => Promise<string>;
 }): Record<string, MethodHandler> {
   const log = options.logger;
   const usageAggregator = options.usageAggregator;
@@ -153,6 +156,9 @@ export function buildGatewayMethodHandlers(options: {
       configPath: options.configPath,
       ...(admission ? { admission } : {}),
       ...(options.skillNewTurn ? { skillNewTurn: options.skillNewTurn } : {}),
+      ...(options.builtinSkillService
+        ? { turnedOffSkills: { admin: options.builtinSkillService, locale: options.locale } }
+        : {}),
     }),
     ...(options.sessionStore
       ? buildSessionMgmtHandlers({
@@ -172,6 +178,7 @@ export function buildGatewayMethodHandlers(options: {
           logger: log,
           locale: options.locale,
           ...(options.skillDraftService ? { draftService: options.skillDraftService } : {}),
+          ...(options.builtinSkillService ? { builtinSkills: options.builtinSkillService } : {}),
         })
       : {}),
     ...(options.sessionStore

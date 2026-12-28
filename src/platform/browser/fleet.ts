@@ -27,7 +27,7 @@
  * - **Waiting for a start** (T-2189): macOS sometimes checks Chrome's whole signature again before running its first
  *   instruction. Measured on Chrome 159 that took 12.7 to 15 seconds, against 0.3 usually, and one 15-second question
  *   gave up on a healthy Chrome and killed it. So the fleet, which holds the process, asks for the port again while
- *   Chrome is alive (`PORT_QUESTIONS`, a minute of awake time in all) and stops at once when it exits. A Chrome that
+ *   Chrome is alive (`CHROME_PORT_QUESTIONS`, a minute of awake time in all) and stops at once when it exits. A Chrome that
  *   lives without opening the port (another program took it: Chrome then listens on `::1` only) still ends there.
  *   `startMs` in `browser.started` and `browser.launch_failed` shows how long a start took.
  * - **Queue**: a project's actions run one at a time, at least `spacingMs` (2 s) apart, measured from the end of
@@ -82,6 +82,7 @@ import type { BrowserAvailability } from "./chrome-locate.js";
 import { CdpError, type CdpConnection, type CdpEvent } from "./cdp.js";
 import type { BrowserPortPool } from "./port-pool.js";
 import type { BrowserWindowKind } from "../../contracts/security/browser-grants.js";
+import { CHROME_PORT_QUESTIONS } from "../../core/browser/chrome-start.js";
 import {
   parseAttachToTarget,
   parseCreateBrowserContext,
@@ -97,8 +98,6 @@ import {
 export const BROWSER_IDLE_MS = 10 * 60 * 1000;
 export const BROWSER_SPACING_MS = 2_000;
 const CLOSE_WAIT_MS = 5_000;
-/** How many times a living Chrome is asked for its control port; each `discover` waits 15 s (T-2189). */
-const PORT_QUESTIONS = 4;
 /** How long a conversation window's new tab may stay without asking for a page before it is closed (T-1492). */
 export const NEW_TAB_WAIT_MS = 3_000;
 
@@ -121,8 +120,8 @@ export type ChromePidFiles = {
 
 export type ProcessCheck = {
   alive(pid: number): boolean;
-  /** The command line, or `undefined` when it cannot be read. */
-  command(pid: number): string | undefined;
+  /** The command line, or `undefined` when it cannot be read — then `onUnreadable` is told why. */
+  command(pid: number, onUnreadable?: (detail: string) => void): string | undefined;
   kill(pid: number): void;
 };
 
@@ -462,7 +461,10 @@ export class BrowserFleet {
         continue;
       }
       if (this.deps.processes.alive(record.pid)) {
-        const command = this.deps.processes.command(record.pid);
+        let unreadable: string | undefined;
+        const command = this.deps.processes.command(record.pid, (detail) => {
+          unreadable = detail;
+        });
         if (command !== undefined && record.profileDir === profileDir && command.includes(profileDir)) {
           this.deps.processes.kill(record.pid);
           this.deps.logger?.info("browser.leftover_closed", { projectId, pid: record.pid });
@@ -471,6 +473,7 @@ export class BrowserFleet {
             projectId,
             pid: record.pid,
             reason: command === undefined ? "command-unreadable" : "not-this-profile",
+            ...(unreadable === undefined ? {} : { detail: unreadable }),
           });
         }
       }
@@ -705,7 +708,7 @@ export class BrowserFleet {
       if (outcome.kind === "exited") throw new ChromeExitedError(port);
       const stillStarting = outcome.error instanceof ChromeNotListeningError;
       // A shutdown waits for this start (T-1491): ask nothing new once it began.
-      if (!stillStarting || question >= PORT_QUESTIONS || this.disposed) throw outcome.error;
+      if (!stillStarting || question >= CHROME_PORT_QUESTIONS || this.disposed) throw outcome.error;
     }
   }
 

@@ -31,8 +31,20 @@
  * (6 and 7) — it is not skeleton (spec WM-03), and inside the home the agent works freely (PM-02). The rules that
  * do not depend on a skeleton name (1–5) still apply, and the same name under another root or in another project
  * stays protected: this session knows only its own project's record.
+ *
+ * **Temporary zone** (T-2362): inside the zone a deletion needs no approval (spec PM-23), and nothing directly under a
+ * zone root is a project's. So rule 7 skips the zone roots — those roots only, not everything below them: an approved
+ * folder inside a zone is a root of its own and keeps its protected names. Every other rule applies in the zone too, and
+ * the zone roots stay on `writeRoots` because rules 1 and 2 refuse deleting the zone folder itself. The code caches of
+ * the zone are not this file's: the path tier refuses them as write carve-outs.
+ *
+ * **Letter case** (T-2348): the last entry of a target keeps the letters it was written with, and on a volume that
+ * ignores letter case another spelling opens the same entry. There a target that passes as written is judged once more
+ * with every name in its comparable form (`foldPathName`), by the same rules. The second verdict can only refuse. Which
+ * volume it is needs IO, so the caller says (`ignoresLetterCase`).
  */
 import path from "node:path";
+import { foldPathName } from "./folded-path.js";
 import { isWithin } from "./path-boundary.js";
 import { RESERVED_ENTRIES } from "../projects/file-contracts.js";
 import { isHeldEntryPath } from "../projects/skeleton-names.js";
@@ -89,6 +101,17 @@ const MOVABLE_CONTENT_ENTRIES: ReadonlySet<string> = new Set(
   RESERVED_ENTRIES.filter((entry) => entry.movableContents).map((entry) => entry.name),
 );
 
+type RootProtected = { readonly name: string; readonly movableContents: boolean };
+
+const ROOT_PROTECTED: readonly RootProtected[] = ROOT_PROTECTED_ENTRIES.map((name) => ({
+  name,
+  movableContents: MOVABLE_CONTENT_ENTRIES.has(name),
+}));
+const FOLDED_ROOT_PROTECTED: readonly RootProtected[] = ROOT_PROTECTED.map((entry) => ({
+  ...entry,
+  name: foldPathName(entry.name),
+}));
+
 function deny(rule: DeleteGuardRule): DeleteGuardDecision {
   return { ok: false, rule };
 }
@@ -128,6 +151,9 @@ export function criticalPathRoots(userHome: string): readonly string[] {
  *   differences such as macOS `/var` ↔ `/private/var` misjudge "the home itself" and "directly under home".
  * @param held Held skeleton names of this session's home. Unset: none held — every rule applies.
  * @param moved Whether the entry is moved, not deleted (`PathAccess.moved`). Opens `archived-content` only.
+ * @param ignoresLetterCase Whether the target's volume opens a name whatever its letter case (see the header).
+ * @param tempZones The members of `writeRoots` that are temporary zone roots (`PathGrantView.tempZones`). Unset: none —
+ *   every rule applies to every root.
  */
 export function decideDeleteTarget(
   target: string,
@@ -135,6 +161,31 @@ export function decideDeleteTarget(
   userHome: string,
   held?: HeldSkeletonEntries,
   moved = false,
+  ignoresLetterCase = false,
+  tempZones: readonly string[] = [],
+): DeleteGuardDecision {
+  const asWritten = judge(target, writeRoots, userHome, held, moved, ROOT_PROTECTED, tempZones);
+  if (!asWritten.ok || !ignoresLetterCase) return asWritten;
+  return judge(
+    foldPathName(target),
+    writeRoots.map(foldPathName),
+    foldPathName(userHome),
+    held === undefined ? undefined : { home: foldPathName(held.home), names: held.names },
+    moved,
+    FOLDED_ROOT_PROTECTED,
+    tempZones.map(foldPathName),
+  );
+}
+
+/** The rules themselves. Every name is given in one form — all as written, or all folded. */
+function judge(
+  target: string,
+  writeRoots: readonly string[],
+  userHome: string,
+  held: HeldSkeletonEntries | undefined,
+  moved: boolean,
+  protectedEntries: readonly RootProtected[],
+  tempZones: readonly string[],
 ): DeleteGuardDecision {
   const resolved = path.resolve(target);
   const roots = writeRoots.map((root) => path.resolve(root));
@@ -165,12 +216,15 @@ export function decideDeleteTarget(
   // 7. A fixed protected path directly under the root, or anything inside one. Inside a folder whose
   //    contents may be moved out (the structure review's archive) the rule is `archived-content`: what
   //    the review kept instead of deleting is not deleted by the agent either. A declared move goes on to the
-  //    other entries and roots, so being inside one archive does not open another protected path.
+  //    other entries and roots, so being inside one archive does not open another protected path. A temporary zone
+  //    root is no work root, so its direct children carry no protected name (see the header).
+  const zones = new Set(tempZones.map((zone) => path.resolve(zone)));
   for (const root of roots) {
-    for (const entry of ROOT_PROTECTED_ENTRIES) {
-      const protectedPath = path.join(root, entry);
+    if (zones.has(root)) continue;
+    for (const { name, movableContents } of protectedEntries) {
+      const protectedPath = path.join(root, name);
       if (!isWithin(resolved, protectedPath)) continue;
-      const insideMovableFolder = MOVABLE_CONTENT_ENTRIES.has(entry) && resolved !== protectedPath;
+      const insideMovableFolder = movableContents && resolved !== protectedPath;
       if (insideMovableFolder && moved) continue;
       return deny(insideMovableFolder ? "archived-content" : "protected-child");
     }

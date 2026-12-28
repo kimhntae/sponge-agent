@@ -780,3 +780,60 @@ describe("프로젝트 층은 승인 기록이 있는 폴더만 (T-1179 D1)", ()
     expect(warnings("skills.unapproved_excluded")).toHaveLength(0);
   });
 });
+
+describe("SkillLoader — 꺼진 내장 스킬 (T-2233)", () => {
+  let tmpDir: string;
+  beforeEach(() => {
+    tmpDir = makeTempDir("sponge-skill-off-");
+  });
+  afterEach(() => cleanupDir(tmpDir));
+
+  const tier = (name: "bundled" | "user" | "project") => path.join(tmpDir, name);
+  const loaderOff = (...names: string[]) =>
+    new SkillLoader({
+      approvalsFileFor: testApprovalsFileFor,
+      bundledSkillsDir: tier("bundled"),
+      userSkillsDir: tier("user"),
+      projectSkillsDir: tier("project"),
+      ...(names.length > 0 ? { disabledSkills: async () => new Set(names) } : {}),
+    });
+  const eligible = async (loader: SkillLoader) => (await loader.loadEligibleSkills()).map((s) => `${s.source}:${s.name}`).sort();
+
+  it("T-2233 L1 끈 내장은 적격 목록과 조회에서 빠진다", async () => {
+    makeSkillDir(tier("bundled"), "a", validSkillMd("a", "A"));
+    makeSkillDir(tier("bundled"), "b", validSkillMd("b", "B"));
+    expect(await eligible(loaderOff("a"))).toEqual(["bundled:b"]);
+    expect(await loaderOff("a").findEligibleSkill("a")).toBeUndefined();
+    expect(await loaderOff("a").isSkillTurnedOff("a")).toBe(true);
+    expect(await loaderOff("a").isSkillTurnedOff("b")).toBe(false);
+  });
+
+  it.each(["user", "project"] as const)("T-2233 L2 같은 이름의 %s 스킬은 끄기에 닿지 않는다", async (over) => {
+    makeSkillDir(tier("bundled"), "a", validSkillMd("a", "A"));
+    makeSkillDir(tier(over), "a", validSkillMd("a", "덮은 것"));
+    expect(await eligible(loaderOff("a"))).toEqual([`${over}:a`]);
+    expect(await loaderOff("a").isSkillTurnedOff("a")).toBe(false);
+  });
+
+  it("T-2233 L3 끈 스킬은 조건이 안 맞아도 '껐다'이고, 끄지 않은 조건 미충족은 아니다", async () => {
+    makeSkillDir(tier("bundled"), "a", validSkillMd("a", "A", ["t2233-no-such-bin"]));
+    makeSkillDir(tier("bundled"), "b", validSkillMd("b", "B", ["t2233-no-such-bin"]));
+    expect(await loaderOff("a").isSkillTurnedOff("a")).toBe(true);
+    expect(await loaderOff("a").isSkillTurnedOff("b")).toBe(false);
+  });
+
+  it("T-2233 L4 내장이 아닌 이름은 목록에 있어도 아무 일도 없다", async () => {
+    makeSkillDir(tier("user"), "c", validSkillMd("c", "C"));
+    const loader = loaderOff("c", "없는이름");
+    expect(await eligible(loader)).toEqual(["user:c"]);
+    expect(await loader.isSkillTurnedOff("c")).toBe(false);
+    expect(await loader.isSkillTurnedOff("없는이름")).toBe(false);
+  });
+
+  it("T-2233 L6 목록을 주지 않은 로더는 모두 켜진 것으로 본다", async () => {
+    makeSkillDir(tier("bundled"), "a", validSkillMd("a", "A"));
+    expect(await eligible(loaderOff())).toEqual(["bundled:a"]);
+    expect(await loaderOff().isSkillTurnedOff("a")).toBe(false);
+    expect([...(await loaderOff().withdrawnEnvNames())]).toEqual([]);
+  });
+});

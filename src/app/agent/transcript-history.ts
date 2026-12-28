@@ -2,6 +2,7 @@ import { MODEL_COPY } from "../../contracts/model-copy/catalog.js";
 import { isCompactionSeedRunId, leadingCompactionSeedLength } from "../../core/compaction/compaction-seed.js";
 import type { ContextEntry } from "../../core/compaction/types.js";
 import { cutToolResult } from "../../core/sessions/cut-tool-result.js";
+import { pastPictureText } from "../../core/sessions/past-picture.js";
 import { INJECTED_USER_RUN_ID_PREFIX, recordedLineKind } from "../../core/sessions/recorded-line.js";
 import { toolEntryText, toolOutputRef } from "../../core/sessions/tool-output-ref.js";
 import { fillTemplate } from "../../core/text/template.js";
@@ -88,7 +89,8 @@ function traceOfResult(text: string, ref: string | undefined, naming: ToolNaming
  * end, the shape it had in the turn that ran the tool, so a command's exit code and stderr are still there in the next
  * turn (T-1970). A line cut off before its tool reported a result (its `cutOff`, T-1275) shows that in place of the
  * result, so the model does not take it for a tool that printed nothing; a trace of such a line keeps it, since there
- * is no result to leave out.
+ * is no result to leave out. A result that came with a picture says the picture is not here (`pastPictureText`): it is
+ * reworded after the cut, so the offset a cut names still counts in the stored text.
  */
 function renderToolEntry(entry: ToolEntry & { readonly asTrace?: true }, view: HistoryView): string {
   const ref = view.toolOutputReadable === false ? undefined : toolOutputRef(entry);
@@ -103,7 +105,7 @@ function renderToolEntry(entry: ToolEntry & { readonly asTrace?: true }, view: H
     entry.asTrace === true && result.length > TRACE_MIN_RESULT_CHARS
       ? traceOfResult(result, ref, naming)
       : cutToolResult(result, RESULT_TRUNCATE_CHARS, ref === undefined ? undefined : { ref, naming });
-  return toolRecordLine(name, inputStr, `result: ${resultStr}`);
+  return toolRecordLine(name, inputStr, `result: ${pastPictureText(entry.toolName, result, resultStr)}`);
 }
 
 /**

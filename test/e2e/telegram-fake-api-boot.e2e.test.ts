@@ -15,6 +15,7 @@
  * 다시 쓰지 않고 Telegram 에 간 글과 화면 문장, 도구로 저장을 시도한 **뒤**의 바이트만 더한다. 되돌린 뒤 status 에서 빠지는
  * 것은 E2E-1 이 WS 응답으로 보고, 여기서는 화면 문장으로 본다(겹침).
  */
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -38,6 +39,7 @@ import { readUserTextSources } from "../../src/platform/doctor/user-text-sources
 import { FAKE_TOKEN, TELEGRAM_ERRORS } from "../helpers/fake-telegram-api.js";
 import type { Booted, Frame } from "../helpers/gateway-boot.js";
 import { DM, MODEL_REPLY, OWNER, inGroup, telegramKey, useTelegramFakeGateway, type TelegramGateway } from "../helpers/telegram-fake-gateway.js";
+import { startGateway } from "../../src/entrypoints/gateway/start.js";
 import { LOG, harness } from "../entrypoints/sponge/gateway-world.js";
 
 const gw = useTelegramFakeGateway();
@@ -75,6 +77,13 @@ function writeFile(file: string, text: string): void {
 /** 그 파일 옆에 생긴, 이름이 그 파일로 시작하는 것(`.corrupt-*`·`.rejected-*`·`.v1.bak` 등). */
 const besides = (file: string): string[] =>
   fs.readdirSync(path.dirname(file)).filter((name) => name.startsWith(path.basename(file)) && name !== path.basename(file));
+
+/** `chmod -R` without a child process: applies `change` to the folder and everything under it. */
+function chmodTree(target: string, change: (mode: number) => number): void {
+  const stat = fs.statSync(target);
+  fs.chmodSync(target, change(stat.mode & 0o7777));
+  if (stat.isDirectory()) fs.readdirSync(target).forEach((name) => chmodTree(path.join(target, name), change));
+}
 
 /**
  * 모델 요청을 붙잡아 둔다 — 기동하자마자 도는 예약 run 이 Telegram 이 붙기 전에 끝나 "받을 곳 없음" 으로 보관되는 경주를
@@ -148,6 +157,23 @@ async function doctor(dataDir: string): Promise<{ readonly out: string; readonly
     newerFormat: collectNewerFormatFiles({ layout: dataLayout(dataDir), config: { path: configPath, raw } }),
   });
   return { out: out.join(""), code };
+}
+
+/**
+ * 실제 진입점 `sponge` 를 자식 프로세스로 — 이 기동의 데이터 폴더·홈·포트는 `boot` 가 `process.env` 에 둔 것이다. 서비스 관리자는
+ * 가짜라 이 계정의 서비스에 닿지 않는다. Gateway 가 이 프로세스에서 돌므로 비동기로 띄운다.
+ */
+async function spongeCommand(...args: string[]): Promise<{ readonly out: string; readonly code: number }> {
+  const fake = path.join(process.env["HOME"]!, "fake-bin");
+  fs.mkdirSync(fake, { recursive: true });
+  for (const name of ["launchctl", "systemctl", "claude"]) fs.writeFileSync(path.join(fake, name), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
+  const env = { ...process.env, PATH: `${fake}:${process.env["PATH"] ?? ""}` };
+  const bin = path.resolve(import.meta.dirname, "../../bin/sponge.js");
+  return new Promise((resolve) => {
+    execFile(process.execPath, [bin, ...args], { env, timeout: 90_000 }, (error, stdout, stderr) => {
+      resolve({ out: `${stdout}${stderr}`, code: error === null ? 0 : typeof error.code === "number" ? error.code : -1 });
+    });
+  });
 }
 
 /** 이 글을 담은 `sendMessage` 가 소유자 1:1 로 몇 번 갔는가. */
@@ -494,4 +520,58 @@ describe("E-기동 — 기동 순간의 상태가 Telegram 과 화면에 닿는�
     expect(occurrences(restored.status, expected.split("\n")[0]!), "TG-60 8 되돌린 뒤 status 에 그 문장이 없다").toBe(0);
     expect(noticesOf(t, expected), "TG-60 7·8 알림은 한 번").toBe(1);
   });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "TG-60 9~11 대화 기록 쓰기가 실패해도 봇은 답하고 알림은 기동당 한 번, status·chat 접속 안내와 실제 `sponge doctor` 가 같은 ⚠ 줄을 낸다",
+    async () => {
+      const t = await gw.launchTelegram();
+      const replies = (): number => t.api.messages.filter((m) => m.chatId === OWNER && m.text.includes(MODEL_REPLY)).length;
+      // 먼저 한 번 대화해 대화 기록 폴더를 만든다.
+      await t.say(DM, "첫 글");
+      await t.untilFinalized(1);
+      const states = path.join(t.app.dataDir, "state", "projects");
+      const sessionDirs = fs.readdirSync(states).map((name) => path.join(states, name, "sessions")).filter((dir) => fs.existsSync(dir));
+      expect(sessionDirs, "대화 기록 폴더가 있다").not.toEqual([]);
+      for (const dir of sessionDirs) chmodTree(dir, (mode) => mode & ~0o222);
+      gw.cleanups.push(() => sessionDirs.forEach((dir) => chmodTree(dir, (mode) => mode | 0o200)));
+
+      const logFile = dataLayout(t.app.dataDir).gatewayLogFile;
+      const notices = (): string[] => t.sent(DM).filter((text) => text.startsWith("⚠️ 대화 기록 쓰기가 실패해"));
+      await t.say(DM, "막힌 뒤 글");
+      await t.untilFinalized(2);
+      await t.api.until("TG-60 9 쓰기 실패 알림", () => notices().length >= 1);
+      expect(notices(), "TG-60 9 알림 한 번").toHaveLength(1);
+      expect(notices()[0]).toContain(logFile);
+      expect(replies(), "TG-60 9 봇은 답한다").toBe(2);
+
+      const lineOf = (text: string): string | undefined => text.split("\n").find((line) => line.includes("⚠ 대화 기록 쓰기 실패"));
+      const shown = await screens(t.app);
+      const report = await spongeCommand("doctor");
+      const line = lineOf(shown.status);
+      expect(line, shown.status).toBeDefined();
+      expect(line).toContain(logFile);
+      expect(lineOf(shown.chat), "TG-60 9 chat 접속 안내에 같은 줄").toBe(line);
+      expect(report.out).toContain("실행 중인 Gateway 가 알리는 문제:");
+      expect(lineOf(report.out.slice(report.out.indexOf("실행 중인 Gateway 가 알리는 문제:"))), "TG-60 9 doctor 에 같은 줄").toBe(line);
+      expect(report.code, "TG-60 9 doctor 종료 코드 1").toBe(1);
+
+      await t.say(DM, "한 번 더");
+      await t.untilFinalized(3);
+      expect(replies(), "TG-60 10 봇은 답한다").toBe(3);
+      expect(notices(), "TG-60 10 알림은 더 오지 않는다").toHaveLength(1);
+
+      await t.app.running.shutdown({ reason: "signal", signal: "SIGTERM" });
+      await t.app.running.dispose();
+      const second = await startGateway({ exit: () => undefined, stderr: () => undefined, telegramLoopbackApiRoot: t.api.root });
+      gw.cleanups.push(async () => {
+        await second.shutdown({ reason: "signal", signal: "SIGTERM" });
+        await second.dispose();
+      });
+      await t.api.until("TG-60 11 재기동 뒤 폴링", () => t.api.isPolling());
+      await t.say(DM, "재기동 뒤 글");
+      await t.api.until("TG-60 11 답", () => replies() >= 4);
+      await t.api.until("TG-60 11 알림이 다시", () => notices().length >= 2);
+      expect(notices(), "TG-60 11 재기동 뒤 첫 글에 알림이 다시 한 번").toHaveLength(2);
+    },
+  );
 });

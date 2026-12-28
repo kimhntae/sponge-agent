@@ -13,9 +13,9 @@
 import type { ProjectOpenOutcome } from "../../../contracts/projects/project-admin.js";
 import { InlineKeyboard, type Api } from "grammy";
 import type { Locale } from "../../../contracts/config/locale.js";
-import type { OwnerCommandAdmin, OwnerCommandCaller } from "../../../contracts/commands/owner-commands.js";
+import type { OwnerCommandAdmin, OwnerCommandCaller, OwnerCommandResult } from "../../../contracts/commands/owner-commands.js";
 import type { OwnerCommandScope, ProjectCommand } from "../../../contracts/commands/owner-commands.js";
-import { parseOwnerCommand, parseSkillsCommand } from "../../../core/commands/owner-command-parse.js";
+import { parseOwnerCommand, parseSkillsCommand, type SkillsCommand } from "../../../core/commands/owner-command-parse.js";
 import { ownerCommandText, projectDeleteExclusions, type OwnerCommandText } from "../../../core/commands/owner-command-text.js";
 import { planProjectDelete } from "../../../core/commands/project-delete-plan.js";
 import { projectIdOfSessionKey } from "../../../core/routing/session-key.js";
@@ -274,7 +274,7 @@ export class TelegramOwnerCommands {
 
   /**
    * `/grants [revoke <n>]` · `/bypass [on|off]` · `/structure [apply [n,n]|reject|undo|rename <n> <path>]` · `/project ...` ·
-   * `/skills [list | show <name> | approve <name>]`.
+   * `/skills [list | show <name> | approve <name> | on <name> | off <name>]`.
    * The service answers a text that does not parse (refusal, then the not-served notice, then the usage
    * line), so a refusal never depends on what was typed after the command, and runs a parsed one.
    * Answers are sent without a parse mode and split at line boundaries (a structure plan is one
@@ -331,13 +331,7 @@ export class TelegramOwnerCommands {
       await reply(service.answerUnparsed(caller, "skills", scope).text);
       return;
     }
-    const result =
-      command.value.kind === "list"
-        ? await service.listSkills(caller, sessionKey)
-        : command.value.kind === "show"
-          ? await service.showSkill(caller, sessionKey, command.value.name)
-          : await service.approveSkill(caller, sessionKey, command.value.name);
-    await reply(result.text);
+    await reply((await runSkillsCommand(service, caller, sessionKey, command.value)).text);
   }
 
   /** `/project` switch from the picker's inline keyboard (owner only, decided by the service). */
@@ -904,5 +898,24 @@ export class TelegramOwnerCommands {
   /** The caller of a command arriving as a callback (a button press): the same trust a message would get. */
   private commandCaller(chatId: number, ownerVerified: boolean, isDirect: boolean): OwnerCommandCaller {
     return buttonCaller(this.resolveProject, chatId, ownerVerified, isDirect);
+  }
+}
+
+/** Hands a parsed `/skills` to the service, which decides whether this caller may run it. */
+function runSkillsCommand(
+  service: OwnerCommandAdmin,
+  caller: OwnerCommandCaller,
+  sessionKey: string,
+  command: SkillsCommand,
+): Promise<OwnerCommandResult> {
+  switch (command.kind) {
+    case "list":
+      return service.listSkills(caller, sessionKey);
+    case "show":
+      return service.showSkill(caller, sessionKey, command.name);
+    case "approve":
+      return service.approveSkill(caller, sessionKey, command.name);
+    case "switch":
+      return service.switchSkill(caller, sessionKey, command.name, command.enabled);
   }
 }

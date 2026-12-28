@@ -19,7 +19,7 @@ vi.mock("../../../../src/adapters/providers/claudecode/cli-session-files.js", ()
 
 import { spawn } from "node:child_process";
 import { discardCliSessionFiles } from "../../../../src/adapters/providers/claudecode/cli-session-files.js";
-import { stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, stubMcp } from "../../../helpers/claudecode-mcp.js";
 
 const mockSpawn = vi.mocked(spawn);
 const mockDiscard = vi.mocked(discardCliSessionFiles);
@@ -154,6 +154,7 @@ const resumeOf = (i: number) => argAfter(spawned[i]!.args, "--resume");
 
 const newExecutor = (logger?: InMemoryStructuredLogger, dir: string | null = PROJECTS) =>
   new ClaudeCodeAttemptExecutor({
+    childFilesDir: CHILD_FILES_DIR,
     mcp: stubMcp(),
     locale: "ko",
     ...(logger ? { logger } : {}),
@@ -250,7 +251,7 @@ describe("ClaudeCodeAttemptExecutor — 그림이 간 CLI 세션 지우기 (T-18
     await vi.advanceTimersByTimeAsync(200);
     await run;
     expect(mockDiscard).toHaveBeenCalledTimes(1);
-    expect(events).toEqual(["discard"]);
+    expect(events).toEqual(["close", "discard"]);
   });
 
   it.each([

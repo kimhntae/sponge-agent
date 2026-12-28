@@ -14,7 +14,7 @@ import type { CliRenderer, RunEndSummary } from "./renderer.js";
 import type { ReplEventEmitter, ReplEvents } from "./components/repl-events.js";
 import { SlashCommandHandler, type SkillCatalogEntry } from "./slash-handler.js";
 import type { UsageScreenModel } from "./usage-screen.js";
-import type { SkillPickerEntry } from "./components/SkillPicker.js";
+import type { BuiltinPickerEntry, SkillPickerEntry } from "./components/SkillPicker.js";
 import type { SessionPickerEntry } from "./components/SessionPicker.js";
 import type { ConversationIndicators, ProjectPrompt } from "./components/repl-reducer.js";
 import type { ConversationChange } from "./ws-repl-client.js";
@@ -112,6 +112,7 @@ export class InkRenderer implements CliRenderer {
         onShellAbort={opts.onShellAbort}
         onExit={leave}
         slashHandler={new SlashCommandHandler(this.text.slash)}
+        forgetFrame={() => this.app.clear()}
         model={opts.model}
         version={opts.version}
         locale={opts.locale}
@@ -123,7 +124,11 @@ export class InkRenderer implements CliRenderer {
       // as distinct keys (Kitty keyboard protocol). Ink asks the terminal and turns the protocol on only where it
       // answers; elsewhere Enter-only behavior stays. Ink 8 reads the answer through the same input path as the keys,
       // so keys typed while it asks reach the input once (T-1952 needed its own probe on Ink 7; T-1954 removed it).
-      { kittyKeyboard: { mode: "auto" } },
+      // Ink rewrites the whole live area for a one-character change unless `incrementalRendering` is on, and tmux does
+      // not hold back the synchronized-output markers Ink sends, so the erased moment showed once per second while the
+      // elapsed time ticked under an approval window (T-2375). With it on, only changed lines are written; whatever
+      // clears the screen around Ink must also call `clear()` (`forgetFrame` above).
+      { kittyKeyboard: { mode: "auto" }, incrementalRendering: true },
     );
     // Ink takes Ctrl+C itself and only closes the screen, in every state (draft, run, open dialog); the input box never
     // sees the key. The Gateway connection would then keep the process alive, so the end of the screen ends the window.
@@ -223,6 +228,11 @@ export class InkRenderer implements CliRenderer {
   /** Bare `/skills` (no argument) — the CLI entry narrows the `skill.list` response and passes it in. */
   showSkillPicker(skills: SkillPickerEntry[]): void {
     this.emitter.emit("skillsReceived", skills);
+  }
+
+  /** `/skills on|off` took effect: the open skill picker, if any, shows the new state of that row. */
+  updateSkillPicker(skill: BuiltinPickerEntry): void {
+    this.emitter.emit("skillSwitched", skill);
   }
 
   /** `/resume` — opens the picker of conversations closed with `/clear` (newest first). */
@@ -381,6 +391,7 @@ type InkOnlyRendering = Pick<
   | "onModelSet"
   | "onDefaultModelMismatchBlocked"
   | "showSkillPicker"
+  | "updateSkillPicker"
   | "showSessionPicker"
   | "showProjectPrompt"
   | "restoreSession"

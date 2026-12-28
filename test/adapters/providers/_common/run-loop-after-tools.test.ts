@@ -53,6 +53,7 @@ async function runWith(script: Array<ToolLoopTurn | Error>, line: string | undef
     submitToolResults: (_results, trailingText) => {
       trailing.push(trailingText);
     },
+    replaceTurn: () => undefined,
     withdrawToolResults: () => {},
   });
   return { trailing, output };

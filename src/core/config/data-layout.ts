@@ -25,6 +25,8 @@
  *             archive/<name>-<stamp>/  home/ · state/ · shared/ — a deleted project's folders, moved here as-is
  *             cli-work/  oneshot/ · web-search/ — the fixed, empty working folders of the Claude Code CLI calls that
  *                        have no project (T-1884)
+ *             cli-files/  what a running `claude` is started with: MCP config, long system prompt (T-2366). Emptied at start
+ *             sandbox-files/  what a Linux shell's sandbox is started with: the seccomp filter (T-2367). Emptied at start
  *   logs/     gateway.log · gateway-boot.log · daemon.log · cli.log (every `sponge chat` window appends to it, and so does a `sponge` command with a record)
  *   run/      gateway.pid
  *   shared/   the zone every project reads (spec PM-18, PM-19)
@@ -122,6 +124,12 @@ export type ProjectStateLayout = {
    * day folders past 7 days. Only a screenshot the user asked to keep goes to the home folder.
    */
   readonly browserStepsDir: string;
+  /**
+   * The pictures the user attached to a turn (T-2229), in one folder per UTC day like `browserStepsDir`
+   * (`<YYYY-MM-DD>/<HH-MM-SS-mmm>-<8 hex>.<jpg|png>`, `core/sessions/turn-picture-id.ts`). Sealed with the rest of the
+   * state folder, so no agent tool reads another conversation's pictures. The transcript holds only their ids.
+   */
+  readonly turnPicturesDir: string;
 };
 
 /**
@@ -195,6 +203,18 @@ export type DataLayout = {
   readonly oneshotCliWorkDir: string;
   /** The same for the claude-native web search (`--tools WebSearch` only, so it writes nothing there either). */
   readonly webSearchCliWorkDir: string;
+  /**
+   * Where the claudecode executor writes the files a `claude` process reads at its start. In the state folder because
+   * `claude` obeys them outside the kernel boundary, so no session may write there (spec PM-35, T-2366). Rules of the
+   * folder: `adapters/providers/claudecode/child-files.ts`.
+   */
+  readonly cliFilesDir: string;
+  /**
+   * Where `platform/sandbox/spawn-sandboxed.ts` puts the files a Linux shell's sandbox is started with. In the state
+   * folder for the same reason as `cliFilesDir`: a session that could write there could change another shell's boundary
+   * (spec PM-35, T-2367).
+   */
+  readonly sandboxFilesDir: string;
   /** Folder inspected by the file permission audit (`platform/security/fs-audit.ts`). */
   readonly auditStateDir: string;
   readonly auditSessionsDir: string;
@@ -298,6 +318,7 @@ export function dataLayout(dataDir: string): DataLayout {
       webGrantsFile: path.join(dir, "web-grants.json"),
       browserVisitsFile: path.join(dir, "browser-visits.jsonl"),
       browserStepsDir: path.join(dir, "browser-steps"),
+      turnPicturesDir: path.join(dir, "turn-pictures"),
     };
   };
   return {
@@ -325,6 +346,8 @@ export function dataLayout(dataDir: string): DataLayout {
     projectsDir,
     oneshotCliWorkDir: path.join(stateDir, "cli-work", "oneshot"),
     webSearchCliWorkDir: path.join(stateDir, "cli-work", "web-search"),
+    cliFilesDir: path.join(stateDir, "cli-files"),
+    sandboxFilesDir: path.join(stateDir, "sandbox-files"),
     auditStateDir: stateDir,
     auditSessionsDir: projectStatesDir,
     projectHome,

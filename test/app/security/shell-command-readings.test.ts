@@ -27,7 +27,10 @@
  * 묶음 D3(T-1697·T-1698)가 셸 위치 추정의 `sed-i`·`wget` 열을 바꿨다 — 어휘표의 `fileValues`(wget `-O`)와
  * `writingFlag.operandFiles`(sed `-i` 의 파일 피연산자)로 쓰기 대상을 낸다(26줄 × 2칸 = 52칸, 통과 → 막음). 다른 판정기는 그대로다.
  *
- * - 축: 감싸는 낱말 26줄(`-` 은 맨 명령) × 명령 낱말 16칸(`VERBS` 순서) × 판정기(`JUDGES`).
+ * T-2327 이 리다이렉트가 앞에 온 두 줄(`>f`·`env >f`)을 더했다. `baseline` 은 같은 뜻 — `35069c421^` 에서 잰 답이고, 기존 26줄을 같은
+ * 측정으로 다시 재어 리터럴과 같음을 확인했다. 두 줄의 `grid` 는 `-`·`env` 줄과 같다. 기존 칸은 그대로다.
+ *
+ * - 축: 감싸는 낱말 26줄(`-` 은 맨 명령)과 리다이렉트가 앞에 온 2줄 × 명령 낱말 16칸(`VERBS` 순서) × 판정기(`JUDGES`).
  * - 입력: 감싸는 낱말 틀(`WRAPPERS`) 안에 명령 낱말 틀(`VERBS`)을 넣고, 대상 자리에 **그 판정기가 지키는 경로**를 넣는다.
  *   판정기마다 지키는 경로가 달라 대상을 하나로 두면 거의 모든 칸이 통과로 찍힌다.
  * - 기호: `.` 는 통과(판정기가 아무것도 내지 않음). 그 밖의 글자는 판정기마다 `JUDGES` 의 `symbols` 주석에 있다.
@@ -72,6 +75,9 @@ const VERBS: readonly (readonly [string, (target: string) => string])[] = [
 
 const prefix = (word: string) => (command: string) => `${word} ${command}`;
 
+/** 명령 앞에 두는 리다이렉트(T-2327) — 어느 판정기도 지키지 않는 파일에 쓴다. */
+const LEADING_REDIRECT = "> /tmp/r";
+
 /** 감싸는 낱말 — 격자의 줄. `then`·`do` 는 셸 문법이 받는 자리에 둔다. */
 const WRAPPERS: readonly (readonly [string, (command: string) => string])[] = [
   ["-", (c) => c],
@@ -95,6 +101,9 @@ const WRAPPERS: readonly (readonly [string, (command: string) => string])[] = [
   ["runuser", prefix("runuser -u bob")],
   ["sg", prefix("sg staff")],
   ["numactl", prefix("numactl -m 0")],
+  // T-2327 이 더한 줄 — 낱말이 아니라 명령 앞·래퍼 뒤에 온 리다이렉트다.
+  [">f", prefix(LEADING_REDIRECT)],
+  ["env >f", prefix(`env ${LEADING_REDIRECT}`)],
 ];
 
 const HOME = "/Users/u";
@@ -133,19 +142,21 @@ type Judge = {
  * baseline 의 통과 → 막음으로 바뀐 칸이다(run 20261127_bundle-b16 실측). 나머지 판정기에서 새 칸은 baseline 과 같다.
  *
  * 셸 위치 추정의 `+ 52` 는 묶음 B22 — `curl-o`·`curl-D` 열 26줄이 통과 → `X` 로 바뀐 칸이다(run 20261127_bundle-b22 실측).
- * 마지막 `+ 52` 는 묶음 D3(T-1697·T-1698) — `sed-i`·`wget` 열 26줄이 통과 → `X` 로 바뀐 칸이다(run 20261127_bundle-d3 실측).
+ * 그다음 `+ 52` 는 묶음 D3(T-1697·T-1698) — `sed-i`·`wget` 열 26줄이 통과 → `X` 로 바뀐 칸이다(run 20261127_bundle-d3 실측).
+ *
+ * 판정기마다 맨 끝 항은 T-2327 의 새 두 줄(`>f`·`env >f`)에서 baseline 과 다른 칸이다.
  */
 const CHANGED: Readonly<Record<string, number>> = {
-  "app/security/policies/elevated-exec-policy.ts classify": 0,
-  "core/security/critical-removal.ts findCriticalRemoval": 42 + 42 + 36 + 0,
-  "core/projects/workspace-rules.ts classifySkeletonRemoval": 26 + 42 + 36 + 0,
-  "core/security/path-escape.ts listRemovalTargets": 54 + 42 + 36 + 0,
-  "core/security/shell-mutation.ts commandMutates": 52 + 28 + 30 + 20 + 78,
-  "core/security/private-file-write.ts touchesPrivateFileMutation": 52 + 28 + 30 + 20 + 78,
-  "core/security/private-file-write.ts privateFileLooksWritten": 64 + 35 + 36 + 20 + 78,
-  "core/security/protected-paths.ts classifyProtectedMutation": 65 + 35 + 36 + 20 + 78,
-  "core/security/path-escape.ts guessBashMode": 0,
-  "core/cron/probe-shell-position.ts followProbeShell": 12 + 7 + 6 + 0 + 52 + 52,
+  "app/security/policies/elevated-exec-policy.ts classify": 0 + 0,
+  "core/security/critical-removal.ts findCriticalRemoval": 42 + 42 + 36 + 0 + 4,
+  "core/projects/workspace-rules.ts classifySkeletonRemoval": 26 + 42 + 36 + 0 + 12,
+  "core/security/path-escape.ts listRemovalTargets": 54 + 42 + 36 + 0 + 12,
+  "core/security/shell-mutation.ts commandMutates": 52 + 28 + 30 + 20 + 78 + 0,
+  "core/security/private-file-write.ts touchesPrivateFileMutation": 52 + 28 + 30 + 20 + 78 + 0,
+  "core/security/private-file-write.ts privateFileLooksWritten": 64 + 35 + 36 + 20 + 78 + 17,
+  "core/security/protected-paths.ts classifyProtectedMutation": 65 + 35 + 36 + 20 + 78 + 2,
+  "core/security/path-escape.ts guessBashMode": 0 + 0,
+  "core/cron/probe-shell-position.ts followProbeShell": 12 + 7 + 6 + 0 + 52 + 52 + 9,
 };
 
 /** 두 격자의 칸을 나란히 — `[줄, 칸 번호, 전, 후]`. */
@@ -195,6 +206,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "D . . . . . . . O . . . . . . .",
       "sg":      "D . . . . . . . O . . . . . . .",
       "numactl": "D . . . . . . . O . . . . . . .",
+      ">f":      "D . . . . . . . O . . . . . . .",
+      "env >f":  "D . . . . . . . O . . . . . . .",
     },
     grid: {
       //          rm mv rmdir unlink shred trash cp truncate dd install tee sed-i curl-o curl-D wget find-delete
@@ -224,6 +237,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "D . . . . . . . O . . . . . . .",
       "sg":      "D . . . . . . . O . . . . . . .",
       "numactl": "D . . . . . . . O . . . . . . .",
+      ">f":      "D . . . . . . . O . . . . . . .",
+      "env >f":  "D . . . . . . . O . . . . . . .",
     },
   },
   {
@@ -261,6 +276,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": ". . . . . . . . . . . . . . . .",
       "sg":      ". . . . . . . . . . . . . . . .",
       "numactl": ". . . . . . . . . . . . . . . .",
+      ">f":      "X X X X . . . . . . . . . . . .",
+      "env >f":  "X X X X . . . . . . . . . . . .",
     },
     grid: {
       //          rm mv rmdir unlink shred trash cp truncate dd install tee sed-i curl-o curl-D wget find-delete
@@ -290,6 +307,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "X X X X X X . . . . . . . . . .",
       "sg":      "X X X X X X . . . . . . . . . .",
       "numactl": "X X X X X X . . . . . . . . . .",
+      ">f":      "X X X X X X . . . . . . . . . .",
+      "env >f":  "X X X X X X . . . . . . . . . .",
     },
   },
   {
@@ -330,6 +349,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": ". . . . . . . . . . . . . . . .",
       "sg":      ". . . . . . . . . . . . . . . .",
       "numactl": ". . . . . . . . . . . . . . . .",
+      ">f":      ". . . . . . . . . . . . . . . .",
+      "env >f":  ". . . . . . . . . . . . . . . .",
     },
     grid: {
       //          rm mv rmdir unlink shred trash cp truncate dd install tee sed-i curl-o curl-D wget find-delete
@@ -359,6 +380,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "R R R R R R . . . . . . . . . .",
       "sg":      "R R R R R R . . . . . . . . . .",
       "numactl": "R R R R R R . . . . . . . . . .",
+      ">f":      "R R R R R R . . . . . . . . . .",
+      "env >f":  "R R R R R R . . . . . . . . . .",
     },
   },
   {
@@ -396,6 +419,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": ". . . . . . . . . . . . . . . .",
       "sg":      ". . . . . . . . . . . . . . . .",
       "numactl": ". . . . . . . . . . . . . . . .",
+      ">f":      ". . . . . . . . . . . . . . . .",
+      "env >f":  ". . . . . . . . . . . . . . . .",
     },
     grid: {
       //          rm mv rmdir unlink shred trash cp truncate dd install tee sed-i curl-o curl-D wget find-delete
@@ -425,6 +450,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "X X X X X X . . . . . . . . . .",
       "sg":      "X X X X X X . . . . . . . . . .",
       "numactl": "X X X X X X . . . . . . . . . .",
+      ">f":      "X X X X X X . . . . . . . . . .",
+      "env >f":  "X X X X X X . . . . . . . . . .",
     },
   },
   {
@@ -461,6 +488,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "X X . . . . X X X X X X . . . .",
       "sg":      "X X . . . . X X X X X X . . . .",
       "numactl": "X X . . . . X X X X X X . . . .",
+      ">f":      "X X X X X X X X X X X X X X X X",
+      "env >f":  "X X X X X X X X X X X X X X X X",
     },
     grid: {
       //          rm mv rmdir unlink shred trash cp truncate dd install tee sed-i curl-o curl-D wget find-delete
@@ -490,6 +519,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "X X X X X X X X X X X X X X X X",
       "sg":      "X X X X X X X X X X X X X X X X",
       "numactl": "X X X X X X X X X X X X X X X X",
+      ">f":      "X X X X X X X X X X X X X X X X",
+      "env >f":  "X X X X X X X X X X X X X X X X",
     },
   },
   {
@@ -527,6 +558,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "X X . . . . X X X X X X . . . .",
       "sg":      "X X . . . . X X X X X X . . . .",
       "numactl": "X X . . . . X X X X X X . . . .",
+      ">f":      "X X X X X X X X X X X X X X X X",
+      "env >f":  "X X X X X X X X X X X X X X X X",
     },
     grid: {
       //          rm mv rmdir unlink shred trash cp truncate dd install tee sed-i curl-o curl-D wget find-delete
@@ -556,6 +589,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "X X X X X X X X X X X X X X X X",
       "sg":      "X X X X X X X X X X X X X X X X",
       "numactl": "X X X X X X X X X X X X X X X X",
+      ">f":      "X X X X X X X X X X X X X X X X",
+      "env >f":  "X X X X X X X X X X X X X X X X",
     },
   },
   {
@@ -593,6 +628,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "X X . . . . X X X X . X . . . .",
       "sg":      "X X . . . . X X X X . X . . . .",
       "numactl": "X X . . . . X X X X . X . . . .",
+      ">f":      "X X . . . . X X X X X X . . . .",
+      "env >f":  "X X . . . . X X X X . X . . . .",
     },
     grid: {
       //          rm mv rmdir unlink shred trash cp truncate dd install tee sed-i curl-o curl-D wget find-delete
@@ -622,6 +659,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "X X X X X X X X X X X X X X X X",
       "sg":      "X X X X X X X X X X X X X X X X",
       "numactl": "X X X X X X X X X X X X X X X X",
+      ">f":      "X X X X X X X X X X X X X X X X",
+      "env >f":  "X X X X X X X X X X X X X X X X",
     },
   },
   {
@@ -662,6 +701,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "C C . . . . C C . C C C . . . .",
       "sg":      "C C . . . . C C . C C C . . . .",
       "numactl": "C C . . . . C C . C C C . . . .",
+      ">f":      "C C C C C C C C . C C C C C C C",
+      "env >f":  "C C C C C C C C . C C C C C C C",
     },
     grid: {
       //          rm mv rmdir unlink shred trash cp truncate dd install tee sed-i curl-o curl-D wget find-delete
@@ -691,6 +732,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "C C C C C C C C C C C C C C C C",
       "sg":      "C C C C C C C C C C C C C C C C",
       "numactl": "C C C C C C C C C C C C C C C C",
+      ">f":      "C C C C C C C C C C C C C C C C",
+      "env >f":  "C C C C C C C C C C C C C C C C",
     },
   },
   {
@@ -727,6 +770,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "w w w w w w w w w w w w w w w w",
       "sg":      "w w w w w w w w w w w w w w w w",
       "numactl": "w w w w w w w w w w w w w w w w",
+      ">f":      "w w w w w w w w w w w w w w w w",
+      "env >f":  "w w w w w w w w w w w w w w w w",
     },
     grid: {
       //          rm mv rmdir unlink shred trash cp truncate dd install tee sed-i curl-o curl-D wget find-delete
@@ -756,6 +801,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": "w w w w w w w w w w w w w w w w",
       "sg":      "w w w w w w w w w w w w w w w w",
       "numactl": "w w w w w w w w w w w w w w w w",
+      ">f":      "w w w w w w w w w w w w w w w w",
+      "env >f":  "w w w w w w w w w w w w w w w w",
     },
   },
   {
@@ -793,6 +840,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": ". . . . . . . . . . . . . . . .",
       "sg":      ". . . . . . . . . . . . . . . .",
       "numactl": ". . . . . . . . . . . . . . . .",
+      ">f":      ". . . . . . . . . . X . . . . .",
+      "env >f":  ". . . . . . . . . . . . . . . .",
     },
     grid: {
       //          rm mv rmdir unlink shred trash cp truncate dd install tee sed-i curl-o curl-D wget find-delete
@@ -822,6 +871,8 @@ const JUDGES: readonly Judge[] = [
       "runuser": ". . . . . . . . . . X X X X X .",
       "sg":      ". . . . . . . . . . X X X X X .",
       "numactl": ". . . . . . . . . . X X X X X .",
+      ">f":      ". . . . . . . . . . X X X X X .",
+      "env >f":  ". . . . . . . . . . X X X X X .",
     },
   },
 ];
@@ -853,7 +904,28 @@ describe("T-1583 셸 명령 판정기 판정표 — 명령 낱말 × 감싸는 �
     }
   });
 
-  it("표의 모양 — 판정기마다 감싸는 낱말 26줄 × 명령 낱말 16칸, 막는 칸이 하나 이상", () => {
+  it("GR-2 T-2327 — 리다이렉트가 앞에 온 줄은 맨 명령·env 줄과 답이 같다", () => {
+    for (const judge of JUDGES) {
+      expect(judge.grid[">f"], judge.name).toBe(judge.grid["-"]);
+      expect(judge.grid["env >f"], judge.name).toBe(judge.grid["env"]);
+    }
+  });
+
+  it("GR-3 T-2327 — 모든 칸에서 리다이렉트를 명령 앞에 쓴 답과 뒤에 쓴 답이 같다", () => {
+    const wrappers = WRAPPERS.filter(([wrapper]) => !wrapper.endsWith(">f"));
+    expect(wrappers).toHaveLength(26);
+    for (const judge of JUDGES) {
+      for (const [, wrap] of wrappers) {
+        for (const [, verb] of VERBS) {
+          const command = verb(judge.target);
+          const leading = wrap(`${LEADING_REDIRECT} ${command}`);
+          expect(judge.read(leading), `${judge.name}: ${leading}`).toBe(judge.read(wrap(`${command} ${LEADING_REDIRECT}`)));
+        }
+      }
+    }
+  });
+
+  it("표의 모양 — 판정기마다 줄 28 × 명령 낱말 16칸, 막는 칸이 하나 이상", () => {
     for (const judge of JUDGES) {
       expect(Object.keys(judge.grid), judge.name).toEqual(WRAPPERS.map(([wrapper]) => wrapper));
       expect(Object.keys(judge.baseline), judge.name).toEqual(WRAPPERS.map(([wrapper]) => wrapper));

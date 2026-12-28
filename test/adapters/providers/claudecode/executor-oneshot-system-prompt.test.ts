@@ -15,7 +15,7 @@ import messages from "../../../../src/contracts/model-copy/messages.json" with {
 vi.mock("node:child_process", () => ({ spawn: vi.fn() }));
 
 import { spawn } from "node:child_process";
-import { claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
 
 const ONESHOT = messages.claudecodeOneshot.systemPrompt;
 const mockSpawn = vi.mocked(spawn);
@@ -80,6 +80,7 @@ afterEach(() => {
 
 function newExecutor(warm: boolean) {
   return new ClaudeCodeAttemptExecutor({
+    childFilesDir: CHILD_FILES_DIR,
     mcp: stubMcp(),
     locale: "ko",
     cliProjectsDir: tmp,

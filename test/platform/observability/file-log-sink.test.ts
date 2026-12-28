@@ -1,9 +1,9 @@
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, existsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, readFileSync, existsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FileLogSink } from "../../../src/platform/observability/file-log-sink.js";
-import type { LogEntry } from "../../../src/platform/observability/structured-logger.js";
+import { SinkStructuredLogger, type LogEntry, type LogLevel } from "../../../src/platform/observability/structured-logger.js";
 import { WriteFailureCount } from "../../../src/platform/observability/write-failure-count.js";
 
 let dir: string;
@@ -261,5 +261,71 @@ describe("FileLogSink — 건넨 쓰기 실패 수 (T-1824)", () => {
     expect(failures.count()).toBe(2);
     expect(sink.getWriteErrorCount()).toBe(2);
     expect(first).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("FileLogSink — 로거와 함께 (T-2264)", () => {
+  const LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
+  const lines = (): LogEntry[] => readFileSync(logPath, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line) as LogEntry);
+
+  it.each(LEVELS)("LV-1 minLevel %s — accepts 가 기준 이상인지와 실제로 적었는지와 같다", (minLevel) => {
+    for (const level of LEVELS) {
+      rmSync(logPath, { force: true });
+      const sink = new FileLogSink({ path: logPath, minLevel });
+      sink.write(makeEntry({ level }));
+      const expected = LEVELS.indexOf(level) >= LEVELS.indexOf(minLevel);
+      expect(sink.accepts(level), level).toBe(expected);
+      expect(existsSync(logPath), level).toBe(expected);
+    }
+  });
+
+  it("LV-5 로거로 네 레벨을 적으면 info 이상 세 줄이 남는다", () => {
+    const logger = new SinkStructuredLogger({ sink: new FileLogSink({ path: logPath }) });
+    for (const level of LEVELS) logger.log(level, "e");
+    expect(lines().map((entry) => entry.level)).toEqual(["info", "warn", "error"]);
+  });
+
+  it("FS-1 Error 의 내용이 파일에 남고 키·토큰은 남지 않는다", () => {
+    const key = "sk" + "-" + "a".repeat(24);
+    const token = `123456789:${"bC3-x".repeat(7)}`;
+    const logger = new SinkStructuredLogger({ sink: new FileLogSink({ path: logPath }) });
+    logger.error("e", { error: new Error(`401 ${key}`, { cause: new Error(`GET /file/bot${token}/a.jpg`) }) });
+    expect(lines()).toHaveLength(1);
+    expect(lines()[0]!["error"]).toMatchObject({
+      message: "401 [REDACTED:openai_api_key]",
+      cause: { message: "GET /file/bot[REDACTED:telegram_bot_token]/a.jpg" },
+    });
+    const text = readFileSync(logPath, "utf8");
+    expect(text).not.toContain(key);
+    expect(text).not.toContain(token);
+  });
+
+  it("FS-2 줄로 적을 수 없는 cause 도 던지지 않고 한 줄씩 남는다", () => {
+    const logger = new SinkStructuredLogger({ sink: new FileLogSink({ path: logPath }) });
+    const looped = new Error("순환");
+    looped.cause = looped;
+    const cyclic: Record<string, unknown> = {};
+    cyclic["self"] = cyclic;
+    const errors = [looped, ...[() => 1, 10n, cyclic].map((cause) => new Error("m", { cause }))];
+    for (const error of errors) expect(() => logger.error("e", { error })).not.toThrow();
+    expect(lines()).toHaveLength(4);
+  });
+});
+
+describe("데이터 폴더를 처음 만드는 자리 — 로그 파일 (T-2337)", () => {
+  const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
+  let umask: number;
+  beforeEach(() => {
+    umask = process.umask();
+  });
+  afterEach(() => {
+    process.umask(umask);
+  });
+
+  it.each([0o022, 0o002])("SA-14·SA-15 umask %o — 만든 폴더는 700, 있던 폴더는 그대로", (mask) => {
+    process.umask(mask);
+    chmodSync(dir, 0o755);
+    new FileLogSink({ path: path.join(dir, "data", "logs", "gateway.log") });
+    expect([dir, path.join(dir, "data"), path.join(dir, "data", "logs")].map(mode)).toEqual(["755", "700", "700"]);
   });
 });

@@ -146,3 +146,16 @@ describe("decideNextAttempt — 연결 실패 network (T-1973)", () => {
     });
   });
 });
+
+describe("decideNextAttempt — 답에서 잡힌 키 모양 (T-2267)", () => {
+  it.each([
+    ["후보 하나에 시도가 남음", { attempt: 1, candidateCount: 1, remainingProviders: [] }],
+    ["같은 공급자 후보만 남음", { attempt: 1, candidateCount: 3, remainingProviders: ["anthropic", "anthropic"] }],
+    ["다른 공급자 후보가 남음", { attempt: 1, candidateCount: 3, remainingProviders: ["anthropic", "google"] }],
+    ["마지막 시도", { attempt: 3, candidateCount: 3, remainingProviders: [] }],
+  ])("K3 %s — 바로 끝낸다", (_label, rest) => {
+    expect(
+      decideNextAttempt({ failoverReason: "credential_in_answer", maxAttempts: 3, failedProvider: "anthropic", ...rest }),
+    ).toEqual({ action: "finish_error", reason: "credential_in_answer" });
+  });
+});

@@ -142,6 +142,19 @@ function markersOn(m: Mounted, prefix: string): string[] {
   return m.screen.all().flatMap((row) => line.exec(row)?.[1] ?? []);
 }
 const linesWith = (m: Mounted, part: string): number => m.screen.all().filter((row) => row.includes(part)).length;
+/**
+ * Waits until the approval window takes Enter. The guard starts when the window mounts, so the wait starts once its title is on the
+ * terminal: counted from the request, a window drawn late under load would still be inside the guard and drop the Enter.
+ */
+async function windowTakesEnter(m: Mounted): Promise<void> {
+  await vi.waitFor(() => expect(linesWith(m, text.outsideTitle)).toBeGreaterThan(0), { timeout: 10_000 });
+  await sleep(ENTER_GUARD_MS + 200);
+}
+/** Presses Enter once and waits for its answer, so a dropped Enter fails here and not as a line left on the screen. */
+async function pressEnter(m: Mounted): Promise<void> {
+  m.press("\r");
+  await vi.waitFor(() => expect(m.onRespondPermission).toHaveBeenCalledTimes(1), { timeout: 5_000 });
+}
 const pathLines = (m: Mounted): string[] =>
   m.screen.all().flatMap((row) => /^│ \[\S+\] (\/out\/p\d\d\.txt)/u.exec(row)?.[1] ?? []);
 
@@ -172,7 +185,7 @@ describe("ReplApp — 터미널보다 긴 화면이 스크롤백에 겹쳐 쌓�
     const m = (current = mount(23));
     m.start();
     m.emitter.emit("permissionChallenge", "req-1", PATH_WINDOW);
-    await sleep(400);
+    await windowTakesEnter(m);
     const title = `${text.outsideTitle} — bash`;
     expect(linesWith(m, title)).toBe(1);
     expect(pathLines(m)).toEqual(PATHS);
@@ -182,7 +195,7 @@ describe("ReplApp — 터미널보다 긴 화면이 스크롤백에 겹쳐 쌓�
     const before = m.screen.all().length;
     await sleep(1500);
     expect(m.screen.all().length).toBe(before);
-    m.press("\r");
+    await pressEnter(m);
     await sleep(200);
     await m.end();
     expect(linesWith(m, title)).toBe(0);
@@ -194,10 +207,10 @@ describe("ReplApp — 터미널보다 긴 화면이 스크롤백에 겹쳐 쌓�
     const m = (current = mount(23));
     m.start();
     m.emitter.emit("permissionChallenge", "req-1", PATH_WINDOW);
-    await sleep(ENTER_GUARD_MS + 200);
+    await windowTakesEnter(m);
     m.press("\u001b[B");
-    await sleep(100);
-    m.press("\r");
+    await vi.waitFor(() => expect(linesWith(m, `▶ ${text.scope.session}`)).toBe(1), { timeout: 5_000 });
+    await pressEnter(m);
     await sleep(1500);
     expect(m.onRespondPermission.mock.calls).toEqual([["req-1", "session"]]);
   });
@@ -239,10 +252,10 @@ describe("ReplApp — 터미널보다 긴 화면이 스크롤백에 겹쳐 쌓�
     m.start();
     await m.stream(all.slice(0, 40));
     m.emitter.emit("permissionChallenge", "req-1", PATH_WINDOW);
-    await sleep(ENTER_GUARD_MS + 200);
+    await windowTakesEnter(m);
     expect(pathLines(m)).toEqual(PATHS);
     expect(markersOn(m, "M")).toEqual(all.slice(0, 40));
-    m.press("\r");
+    await pressEnter(m);
     await sleep(200);
     expect(pathLines(m)).toEqual([]);
     expect(m.redraws()).toBe(1);
@@ -259,8 +272,8 @@ describe("ReplApp — 터미널보다 긴 화면이 스크롤백에 겹쳐 쌓�
     m.start();
     await m.stream(["M00"]);
     m.emitter.emit("permissionChallenge", "req-1", SHORT_WINDOW);
-    await sleep(ENTER_GUARD_MS + 200);
-    m.press("\r");
+    await windowTakesEnter(m);
+    await pressEnter(m);
     await sleep(100);
     await m.end();
     expect(markersOn(m, "M")).toEqual(["M00"]);
@@ -411,9 +424,9 @@ describe("ReplApp — 터미널보다 긴 화면이 스크롤백에 겹쳐 쌓�
     m.start();
     await m.streamText(paragraphs("P", 14));
     m.emitter.emit("permissionChallenge", "req-1", SHORT_WINDOW);
-    await sleep(ENTER_GUARD_MS + 200);
+    await windowTakesEnter(m);
     expect(linesWith(m, text.outsideTitle)).toBe(1);
-    m.press("\r");
+    await pressEnter(m);
     await sleep(200);
     await m.streamText(code("C", 45));
     await m.end();

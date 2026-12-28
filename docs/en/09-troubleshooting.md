@@ -214,7 +214,7 @@ rm -rf ~/.sponge/
 
 ### Response cut off midway / error response
 
-For model API errors, fallback to the next candidate model happens automatically. When it moves on, `<model> failed (<reason>) → trying the next candidate` is shown; when every candidate fails, `All N candidates failed — last: …`. If the run ended because the network is down, `Could not connect to the network — …` is shown instead of a model name. If it ended because authentication failed, the provider name and what to do are shown — for a provider that uses an API key, enter the key again in `sponge setup`; for Claude Code, run `claude` in a terminal and log in again. The original error from the provider is kept in the Gateway log.
+For model API errors, fallback to the next candidate model happens automatically. When it moves on, `<model> failed (<reason>) → trying the next candidate` is shown; when every candidate fails, `All N candidates failed — last: …`. If the run ended because the network is down, `Could not connect to the network — …` is shown instead of a model name. If it ended because authentication failed, the provider name and what to do are shown — for a provider that uses an API key, enter the key again in `sponge setup`; for Claude Code, run `claude` in a terminal and log in again. The original error from the provider is kept in the Gateway log. If text that looks like an API key or token is found in the answer, the answer stops and `Stopped here because the answer contained text shaped like a key (<pattern name>)` is shown — it does not move on to another model, and that text is not shown.
 When `sponge chat` runs without a terminal (a pipe, etc.) it cannot take back text it already printed, so if a candidate wrote part of an answer before the switch, the next candidate's answer follows a line break and the line `Answering again with the next model`.
 The candidates are the model in use for this run (the one picked with `/model`, or the default model) first, followed by the rest of the model list, up to 3. How the default model is decided and the `models` settings → [01-installation.md](01-installation.md#choosing-the-model)
 
@@ -231,11 +231,14 @@ Behavior by error type (`classifyError` classifies automatically):
 | `context_overflow` | Context exceeded | Retry after compaction — with several candidates, fails at once without fallback |
 | `format` | 400, response parse error | Fall back to the next candidate — fails at once if all remaining candidates are the same provider |
 | `not_found` | 404 — no model or endpoint by that name | Fall back to the next candidate |
+| `credential_in_answer` | The model's answer contains text shaped like an API key or token | Fails at once without fallback |
 | `unknown` | Other | Fall back to the next candidate |
+
+When a run stops with `credential_in_answer`, text that arrived earlier is not taken back. If a key comes split over several chunks, its first part may already be on screen.
 
 Even without an error, an empty answer or a cut-off one (the stream did not finish) moves on to the next candidate, as long as that attempt did not use a tool. No cooldown is applied in this case. If a tool already ran, the run does not move on, because the same side effect could repeat; it ends with that answer.
 
-A failed model gets a cooldown — a fixed 5 hours for `billing`, and for any other reason 1 min → 5 min → 25 min → 60 min (cap) by the number of consecutive failures. `network` gets no cooldown (the model is not at fault). A cooldown does not turn the model off; it moves it later in the candidate order for the next run, and a model you picked yourself with `/model` is still tried first during its cooldown.
+A failed model gets a cooldown — a fixed 5 hours for `billing`, and for any other reason 1 min → 5 min → 25 min → 60 min (cap) by the number of consecutive failures. `network` and `credential_in_answer` get no cooldown (the model is not at fault). A cooldown does not turn the model off; it moves it later in the candidate order for the next run, and a model you picked yourself with `/model` is still tried first during its cooldown.
 
 Check the detailed cause in the log:
 
@@ -435,6 +438,7 @@ Sponge records every event as a JSON structured log in `~/.sponge/logs/gateway.l
 (the same whether started with `pnpm gateway` or `sponge chat` — the gateway that `sponge chat` starts in the background
 also writes to this file). When the file exceeds 10MB it rotates automatically to `gateway.log.1` and `.2`, and
 at most 3 files (about 30MB) are kept. By default, the `debug` level is not recorded.
+Values shaped like an API key or token (in an error text, for example) are written masked, as in `[REDACTED:openai_api_key]`. A secret with no known shape is not masked, so look through the log before sending it to someone.
 
 The `sponge chat` window side (connection errors, rejected requests, etc.) logs to `~/.sponge/logs/cli.log` in the same folder — several windows append to the one file, and each line a window writes carries a `windowKey` naming it.
 The `build.identity_unreadable` warning that a `sponge` command such as `sponge chat` or `sponge gateway status` records when it cannot read its own [build identity](03-gateway.md) goes into this file too — that line has no `windowKey`, and nothing about it appears on the command's screen.

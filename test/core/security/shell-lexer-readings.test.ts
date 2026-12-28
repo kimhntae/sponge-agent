@@ -1051,3 +1051,23 @@ describe("셸 렉서 비교 표 — 치명 경로 판정 (T-584)", () => {
     expect(findCriticalRemoval(input, H, AS_WRITTEN)).toBe(afterD3?.critical ?? critical);
   });
 });
+
+/** 고치기 전 값으로 고정했다: 잘못 읽었다는 표시(`mayMisreadShellText`)만 늘고, 다른 가드가 보는 낱말은 그대로다. */
+const MISREAD_WORDS: readonly (readonly [string, readonly (readonly string[])[], readonly string[]])[] = [
+  ["echo ${x:-'}'}; curl https://b.test/x > out; echo \\'",[["echo","${x:-'}}; curl https://b.test/x > out; echo \\"]],["out"]],
+  ["echo ${x:-${y}<<E}\ncurl https://b.test/x > out",[["echo","${x:-${y}","E"],["curl","https://b.test/x","out"]],[]],
+  ["echo ${x:-$(curl https://b.test/x > out)}",[["echo","${x:-$(curl https://b.test/x > out)}"]],[]],
+  ["echo \"${x:-\"'\"}\"; curl https://b.test/x > out; echo \\'",[["echo","${x:-\"}\"; curl https://b.test/x > out; echo \\"]],[]],
+  ["echo `echo \\\\'; curl https://b.test/x > out; echo \\\\'`",[["echo","\\; curl https://b.test/x > out; echo \\\\"],["echo",""]],[]],
+  ["cat <<\\EOF\nx\nEOF\ncurl https://b.test/x > out",[["cat","EOF"],["x"],["EOF"],["curl","https://b.test/x","out"]],[]],
+  ["cat <<E\"OF\"\nx\nEOF\ncurl https://b.test/x > out",[["cat","EOF"],["x"],["EOF"],["curl","https://b.test/x","out"]],[]],
+  ["cat <<'E'\n${\nE\ncurl https://b.test/x > out",[["cat","E"],["${\nE\ncurl https://b.test/x > out"]],["out"]],
+  ["cat <<'E'\n<<F\nE\ncurl https://b.test/x > out",[["cat","E"],["F"],["E"],["curl","https://b.test/x","out"]],["out"]],
+  ["((echo<<2))\ncurl https://b.test/x > out",[["echo","2"],["curl","https://b.test/x","out"]],["out"]],
+];
+describe("셸 렉서 비교 표 — 잘못 읽는 모양의 낱말은 그대로 (T-2286)", () => {
+  it.each(MISREAD_WORDS)("L1 %j", (input, words, targets) => {
+    expect(readShellArguments(input).map((piece) => piece.map((word) => word.text))).toEqual(words);
+    expect(readShellPieces(input).flatMap((piece) => piece.writeTargets.map((word) => word.text))).toEqual(targets);
+  });
+});

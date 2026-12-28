@@ -49,7 +49,7 @@ describe("실시간 목록에서 고른 모델의 컨텍스트 창 (T-2111)", ()
 
   // Google's own default equals its built-in windows, so the setting makes the two tell apart.
   it.each([
-    ["google", "gemini-3.5-flash", "gemini-3.5-unknown"],
+    ["google", "gemini-3.5-flash-lite", "gemini-3.5-unknown"],
     ["anthropic", "claude-sonnet-5-5", "claude-unknown-x"],
   ] as const)("C11 %s 도 같다 — 내장 모델 %s 는 내장 목록에서 골랐을 때와 같은 창", async (id, known, unknown) => {
     const builtIn = staticProfilesOf(id).find((p) => p.model === known)!;

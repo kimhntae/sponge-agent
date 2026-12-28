@@ -382,7 +382,7 @@ export class ProjectStore {
    * folders are **not** made here — a project that shares nothing has none.
    */
   ensureSharedZone(): void {
-    fs.mkdirSync(this.layout.sharedDir, { recursive: true });
+    fs.mkdirSync(this.layout.sharedDir, { recursive: true, mode: 0o700 });
   }
 
   /**
@@ -472,8 +472,12 @@ export class ProjectStore {
     if (!validated.ok) return { ok: false, reason: validated.reason };
 
     const dir = this.projectDir(params.name);
-    fs.mkdirSync(path.join(dir, ...DAILY_LOG_DIR), { recursive: true });
-    fs.mkdirSync(path.join(dir, "skills"), { recursive: true });
+    // `projects/` and the data folder above it are owner-only; this may be what first makes them.
+    fs.mkdirSync(path.join(dir, ...DAILY_LOG_DIR), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.join(dir, "skills"), { recursive: true, mode: 0o700 });
+    // Conversations are kept under here, so it is owner-only like the state folder above it. Made before the manifest,
+    // whose write would otherwise create it with the process umask. An older, wider one is narrowed at Gateway start.
+    fs.mkdirSync(this.layout.projectStatesDir, { recursive: true, mode: 0o700 });
     this.saveManifest(params.name, manifest);
     fs.writeFileSync(
       path.join(dir, "PROJECT.md"),

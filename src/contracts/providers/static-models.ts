@@ -45,13 +45,11 @@ export const STATIC_MODELS: { readonly [K in ProviderId]: readonly StaticModel[]
     { model: "gpt-6.3-astra", contextWindow: 1_050_000 },
   ],
   google: [
-    { model: "gemini-2.5-flash", contextWindow: 1_048_576 },
-    { model: "gemini-2.5-pro", contextWindow: 1_048_576 },
-    { model: "gemini-2.5-flash-lite", contextWindow: 1_048_576 },
-    { model: "gemini-3.5-flash", contextWindow: 1_048_576 },
-    { model: "gemini-3.1-pro-preview", contextWindow: 1_048_576 },
-    { model: "gemini-3.1-flash-lite", contextWindow: 1_048_576 },
-    { model: "gemini-3-flash-preview", contextWindow: 1_048_576 },
+    // The models Google recommends (2026-12-24), all with function calling, cheapest first.
+    { model: "gemini-3.5-flash-lite", contextWindow: 1_048_576 },
+    { model: "gemini-helium", contextWindow: 1_048_576 },
+    { model: "gemini-4-neon", contextWindow: 1_048_576 },
+    { model: "gemini-4-carbon", contextWindow: 1_048_576 },
   ],
   claudecode: [
     // claudecode uses aliases only. The CLI resolves `sonnet` (the `cc-` prefix removed) to the latest

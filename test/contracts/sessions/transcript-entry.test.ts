@@ -132,3 +132,32 @@ describe("대화 기록 줄 판 (T-1737)", () => {
     expect(TRANSCRIPT_LINE_VERSION).toBe(1);
   });
 });
+
+describe("parseTranscriptEntry — 사용자 줄의 pictures (T-2229)", () => {
+  it("T-2229 C1 pictures 가 없는 옛 줄은 통과하고 없는 채다", () => {
+    const parsed = parseTranscriptEntry({ role: "user", text: "안녕", runId: "r1" });
+    expect(parsed.ok && !("pictures" in parsed.value)).toBe(true);
+  });
+
+  it("T-2229 C2 id 가 글자인 목록만 통과하고 나머지는 throw 없이 실패한다", () => {
+    const line = (pictures: unknown) => parseTranscriptEntry({ role: "user", text: "x", runId: "r1", pictures });
+    expect(line([{ id: "a" }])).toMatchObject({ ok: true, value: { pictures: [{ id: "a" }] } });
+    expect(line([{ id: 3 }]).ok).toBe(false);
+    expect(line("x").ok).toBe(false);
+  });
+});
+
+describe("parseTranscriptEntry — 사용자 줄의 typed (T-2289)", () => {
+  it.each([{ channel: "telegram" }, {}])("Y1 typed 가 없는 옛 줄은 통과하고 없는 채다 %j", (channel) => {
+    const line = { role: "user", text: "안녕", runId: "r1", ...channel };
+    const parsed = parseTranscriptEntry(line);
+    expect(parsed).toEqual({ ok: true, value: line });
+    expect(parsed.ok && "typed" in parsed.value).toBe(false);
+  });
+
+  it("Y2 typed: true 는 값이 남고, 줄 판은 그대로 1", () => {
+    const line = { role: "user", text: "안녕", runId: "r1", channel: "telegram", typed: true };
+    expect(parseTranscriptEntry(line)).toEqual({ ok: true, value: line });
+    expect(TRANSCRIPT_LINE_VERSION).toBe(1);
+  });
+});

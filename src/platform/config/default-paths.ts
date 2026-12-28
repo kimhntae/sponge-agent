@@ -38,6 +38,27 @@ export function getDefaultClaudeCodeProjectsDir(): string {
   return resolveClaudeCodeProjectsDir(process.env, os.homedir());
 }
 
+/**
+ * Where the Claude Code CLI keeps its temporary files, one folder per session below one per working folder (T-2232). The
+ * rule is the CLI's documented one (`CLAUDE_CODE_TMPDIR`, code.claude.com/docs/en/env-vars): the variable when set and
+ * not blank, otherwise `/tmp` on macOS — not `$TMPDIR` — and the system's temp folder elsewhere; below it
+ * `claude-<uid>`, or `claude` on Windows. The claudecode provider removes the CLI's copies of the user's pictures from
+ * here. The CLI child inherits the same environment, so both sides resolve the same folder.
+ */
+export function resolveClaudeCodeTempDir(
+  env: Readonly<Record<string, string | undefined>>,
+  system: { readonly platform: NodeJS.Platform; readonly tmpdir: string; readonly uid: number | undefined },
+): string {
+  const configured = env["CLAUDE_CODE_TMPDIR"]?.trim();
+  const root = configured ? configured : system.platform === "darwin" ? "/tmp" : system.tmpdir;
+  return path.join(root, system.platform === "win32" || system.uid === undefined ? "claude" : `claude-${String(system.uid)}`);
+}
+
+/** `resolveClaudeCodeTempDir` for this process. */
+export function getDefaultClaudeCodeTempDir(): string {
+  return resolveClaudeCodeTempDir(process.env, { platform: process.platform, tmpdir: os.tmpdir(), uid: process.getuid?.() });
+}
+
 /** Layout of the default data folder. The path rules originate in `core/config/data-layout.ts`. */
 export function getDefaultDataLayout(): DataLayout {
   return dataLayout(getDefaultDataDir());

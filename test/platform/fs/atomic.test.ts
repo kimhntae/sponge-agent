@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -39,6 +39,31 @@ describe("writeFileAtomic", () => {
     writeFileAtomic(target, "first");
     writeFileAtomic(target, "second");
     expect(readFileSync(target, "utf-8")).toBe("second");
+  });
+});
+
+describe("writeFileAtomic — 새로 만드는 폴더는 소유자 전용 (T-2337)", () => {
+  const mode = (p: string) => statSync(p).mode & 0o777;
+  let umask: number;
+  beforeEach(() => {
+    umask = process.umask();
+  });
+  afterEach(() => {
+    process.umask(umask);
+  });
+
+  it.each([0o022, 0o002])("SA-13·SA-15 umask %o — 만든 폴더는 모두 700, 있던 폴더는 그대로", (mask) => {
+    process.umask(mask);
+    chmodSync(dir, 0o755);
+    writeFileAtomic(path.join(dir, "a", "b", "out.json"), "x");
+    expect([dir, path.join(dir, "a"), path.join(dir, "a", "b")].map(mode)).toEqual([0o755, 0o700, 0o700]);
+  });
+
+  it("SA-16 파일 권한은 달라지지 않는다", () => {
+    process.umask(0o022);
+    writeFileAtomic(path.join(dir, "a", "plain"), "x");
+    writeFileAtomic(path.join(dir, "a", "given"), "x", { mode: 0o600 });
+    expect([mode(path.join(dir, "a", "plain")), mode(path.join(dir, "a", "given"))]).toEqual([0o644, 0o600]);
   });
 });
 

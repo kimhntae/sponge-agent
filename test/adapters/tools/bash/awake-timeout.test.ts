@@ -4,8 +4,13 @@
  * 가짜 타이머는 테스트가 `fire()` 를 불러야만 시간 초과가 난다 — 벽시계가 흘러도 `fire()` 를 안 부르면
  * 시간 초과가 없다는 것으로 "잠든 구간을 뺀다"를 판정한다. 실제 잠듦 감지는 wake-signal.test.ts 몫이다.
  */
+import { existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { afterEach, describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
+import { PersistentShell } from "../../../../src/adapters/tools/bash/persistent-shell.js";
+import { cleanupDir, makeTempDir } from "../../../helpers/temp-dir.js";
 import type { AwakeTimer } from "../../../../src/platform/clock/wake-signal.js";
 import { PersistentShellManager } from "../../../../src/adapters/tools/bash/persistent-shell-manager.js";
 import { runOneShot } from "../../../../src/adapters/tools/bash/one-shot.js";
@@ -69,6 +74,76 @@ describe("T-1278 상시 셸 — 명령 시간 초과는 주입된 AwakeTimer", (
     mgr = new PersistentShellManager({ spawnSandboxed: passThroughSpawner(), workingDir: tmpdir() });
     const shell = mgr.getOrCreate("s1", { kernel: FAKE_KERNEL });
     await expect(shell.execute("sleep 5", 100, never)).rejects.toThrow("timed out after 100ms");
+  });
+});
+
+/**
+ * 프로필 뒤에 환경을 바로잡는 시작 단계 — 비밀 해제와 `exports` 가 한 단계다 (T-2345). `exports` 가 없던 때(전)와 있을 때가
+ * 같은 단계 수로 뜨고 같은 모양으로 실패하는지 두 경우에 같은 단언으로 본다.
+ */
+describe("T-2345 환경을 바로잡는 시작 단계의 수와 실패", () => {
+  let home: string;
+  let shell: PersistentShell | undefined;
+  beforeEach(() => {
+    home = makeTempDir("sponge-startup-step-");
+  });
+  afterEach(async () => {
+    await shell?.dispose();
+    shell = undefined;
+    cleanupDir(home);
+  });
+
+  const OWN = { TMPDIR: "/own", TSX_DISABLE_CACHE: "1" };
+  const start = (profile: string, exports?: Readonly<Record<string, string>>) => {
+    writeFileSync(join(home, ".bash_profile"), `${profile}\n`);
+    const { timer, armed } = fakeAwakeTimer();
+    const logger = new InMemoryStructuredLogger();
+    shell = new PersistentShell({
+      kernel: FAKE_KERNEL,
+      spawnSandboxed: passThroughSpawner(),
+      workingDir: tmpdir(),
+      env: { PATH: "/usr/bin:/bin", HOME: home },
+      clearSecretsAfterStartup: ["OPENAI_API_KEY"],
+      awakeTimer: timer,
+      logger,
+      ...(exports ? { exports } : {}),
+    });
+    return { shell, armed, failed: () => logger.snapshot().filter((e) => e.event.startsWith("bash.env.")).map((e) => e.event) };
+  };
+
+  for (const [name, exports] of [["exports 없음(전)", undefined], ["exports 있음", OWN]] as const) {
+    it(`${name} — 시작 단계는 하나다`, async () => {
+      const { shell: s, armed } = start("", exports);
+      await s.execute("true", 7_000, never);
+      expect(armed.map((a) => a.ms)).toEqual([30_000, 7_000]);
+    });
+
+    it(`${name} — 단계가 시간을 넘기면 셸을 끝내고, 기다리던 명령과 다음 명령이 돌지 않고 오류로 끝난다`, async () => {
+      const { shell: s, armed, failed } = start("sleep 30", exports);
+      const mark = join(home, "ran");
+      const waiting = expect(s.execute(`touch '${mark}'`, 7_000, never)).rejects.toThrow("PersistentShell is not alive");
+      await expect.poll(() => armed.length, { timeout: 10_000 }).toBe(1);
+      armed[0]!.fire();
+      await waiting;
+      expect(s.alive).toBe(false);
+      await expect(s.execute(`touch '${mark}'`, 7_000, never)).rejects.toThrow("PersistentShell is not alive");
+      expect(existsSync(mark)).toBe(false);
+      expect(failed()).toEqual(["bash.env.clear_failed"]);
+      expect(armed).toHaveLength(1);
+    });
+
+    it(`${name} — 프로필이 셸을 끝내도 같은 모양으로 실패한다`, async () => {
+      const { shell: s, failed } = start("exit 3", exports);
+      await expect(s.execute("echo hi", 7_000, never)).rejects.toThrow();
+      expect(s.alive).toBe(false);
+      expect(failed()).toEqual(["bash.env.clear_failed"]);
+    });
+  }
+
+  it("프로필이 한 변수를 readonly 로 묶어도 비밀은 지워지고 나머지 변수는 들어가며 첫 명령이 돈다", async () => {
+    const { shell: s } = start("export OPENAI_API_KEY=prof; readonly TMPDIR=/profile; export TSX_DISABLE_CACHE=0", OWN);
+    const out = await s.execute(`echo "\${OPENAI_API_KEY-unset} $TSX_DISABLE_CACHE"`, 7_000, never);
+    expect(out).toMatchObject({ stdout: "unset 1\n", stderr: "", exitCode: 0 });
   });
 });
 

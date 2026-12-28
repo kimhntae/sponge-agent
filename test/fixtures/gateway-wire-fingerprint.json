@@ -1,7 +1,7 @@
 {
   "protocol": 47,
   "scheme": 3,
-  "fingerprint": "ede14a97388542f1f3641a46967d862d150be38c4baa7338aa76b8ebb2dcc24a",
+  "fingerprint": "00a144003acb5574b8ab3f72a34f0a1b1b5489ee0fea7986eea09e06d4980659",
   "decls": [
     "src/contracts/channels/adapter.ts#ChannelHealth",
     "src/contracts/channels/local-channel.ts#LOCAL_BINDING_PREFIX",
@@ -17,6 +17,7 @@
     "src/contracts/gateway/admin-params.ts#ProjectDeleteParams",
     "src/contracts/gateway/admin-params.ts#ProjectNewParams",
     "src/contracts/gateway/admin-params.ts#SkillParams",
+    "src/contracts/gateway/admin-params.ts#SkillSetEnabledParams",
     "src/contracts/gateway/client-hello.ts#ConnectClient",
     "src/contracts/gateway/client-hello.ts#ConnectParams",
     "src/contracts/gateway/command-responses.ts#ContextEntry",
@@ -119,6 +120,7 @@
     "src/contracts/gateway/payloads.ts#SessionInitOkSchema",
     "src/contracts/gateway/payloads.ts#SessionInitResult",
     "src/contracts/gateway/payloads.ts#SessionsPreviewPayload",
+    "src/contracts/gateway/payloads.ts#SkillTurnedOffBlockedPayload",
     "src/contracts/gateway/payloads.ts#StatusNoticeSchema",
     "src/contracts/gateway/payloads.ts#StoreWriteErrorsSchema",
     "src/contracts/gateway/payloads.ts#SystemJobStatus",

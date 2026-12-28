@@ -62,6 +62,12 @@ describe("슬래시 명령 응답 문구 — ko·en 두 벌", () => {
     expect(shape(en.context.usage)).toBe(shape(ko.context.usage));
     expect(shape(en.skills.usage)).toBe(shape(ko.skills.usage));
     expect(shape(en.skills.usageNew)).toBe(shape(ko.skills.usageNew));
+    // T-2321 — 이름 뒤 글은 목적으로 전달되므로 사용법에 보이고, "전달되지 않았다"는 문구는 없다.
+    for (const text of [ko, en]) {
+      expect(text.skills.usage).toContain("new <name> [purpose]");
+      expect(text.skills.usageNew).toContain("new <skill-name> [purpose]");
+      expect(text.skills).not.toHaveProperty("draftTextNotSent");
+    }
   });
 });
 

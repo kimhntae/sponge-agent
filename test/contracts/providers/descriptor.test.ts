@@ -182,7 +182,7 @@ describe("T-130 기술자 칸", () => {
     }
     expect(byId("anthropic").fallbackModel).toBe("claude-sonnet-5-6");
     expect(byId("openai").fallbackModel).toBe("gpt-6-luna");
-    expect(byId("google").fallbackModel).toBe("gemini-2.5-flash-lite");
+    expect(byId("google").fallbackModel).toBe("gemini-3.5-flash-lite");
     expect(byId("claudecode").fallbackModel).toBeNull();
     for (const id of ["anthropic", "openai", "google"]) {
       expect(byId(id).defaultContextWindow).toBe(t130.contextDefaults[id]);
@@ -200,12 +200,11 @@ describe("T-130 기술자 칸", () => {
       source: String.raw`AIza[0-9A-Za-z_-]{30,}|(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))AQ\.[A-Za-z0-9_-]{30,}`,
       flags: "",
     });
-    expect(keyShape("openai")).toEqual({
-      name: "openai_api_key",
-      source:
-        "sk-(?:[A-Za-z0-9]{20,}|(?:proj|svcacct|admin)-(?=[A-Za-z0-9_-]{0,200}[A-Z])(?=[A-Za-z0-9_-]{0,200}[0-9])[A-Za-z0-9_-]{40,})",
-      flags: "",
-    });
+    // SK-5: 키 모양은 그대로이고 앞에 왼쪽 경계만 붙었다(T-2264).
+    const openaiKey =
+      "sk-(?:[A-Za-z0-9]{20,}|(?:proj|svcacct|admin)-(?=[A-Za-z0-9_-]{0,200}[A-Z])(?=[A-Za-z0-9_-]{0,200}[0-9])[A-Za-z0-9_-]{40,})";
+    const leftBoundary = String.raw`(?:(?<![A-Za-z0-9])|(?<=\\[nrt]|\\u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2}|%[0-9A-Fa-f]{2}|\[(?:[0-9;?]{1,20}[A-Za-z]|[HJKm])))`;
+    expect(keyShape("openai")).toEqual({ name: "openai_api_key", source: leftBoundary + openaiKey, flags: "" });
   });
 
   it("C-02 setupLabel·keyHint·keyLabel 이 기준값 화면 라벨과 같다", () => {
@@ -362,5 +361,24 @@ describe("T-138 로컬 모델 서버 기술자", () => {
 describe("T-2057 출력 한도를 빼도 되는 업체", () => {
   it("T-2057 C22 공식 문서로 확인한 ollama 하나뿐이다", () => {
     expect(PROVIDER_DESCRIPTORS.filter((d) => d.outputLimitOmittable === true).map((d) => d.id)).toEqual(["ollama"]);
+  });
+});
+
+describe("T-2229 U5 사용자 사진을 받는 provider", () => {
+  it("anthropic wire 의 다른 서버(minimax·kimi-coding)를 뺀 모두다 (T-2230)", () => {
+    expect(PROVIDER_DESCRIPTORS.filter((d) => d.takesTurnPictures).map((d) => d.id)).toEqual([
+      "claudecode", "anthropic", "openai", "google",
+      "openrouter", "deepseek", "groq", "together", "fireworks", "ollama", "lmstudio", "vllm",
+    ]);
+  });
+});
+
+describe("T-2330 여러 업체가 쓰는 키 모양", () => {
+  it("WG-20 sharedShape 는 openai 만이고, 키 모양의 이름은 키 env 이름과 짝이 맞는다", () => {
+    expect(PROVIDER_DESCRIPTORS.filter((d) => d.keyPattern?.sharedShape === true).map((d) => d.id)).toEqual(["openai"]);
+    // The security audit names a key in a provider's field from the env name, so the two must agree.
+    for (const d of PROVIDER_DESCRIPTORS) {
+      if (d.keyPattern) expect(d.keyPattern.name, d.id).toBe(d.keyEnvName?.toLowerCase());
+    }
   });
 });

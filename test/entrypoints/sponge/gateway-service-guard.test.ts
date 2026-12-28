@@ -39,8 +39,7 @@ function spec(env: Record<string, string>, home: string): DaemonSpec {
   return {
     label: "com.sponge.gateway",
     nodePath: "/node",
-    loaderPath: "/loader",
-    entryPath: "/gateway.ts",
+    entryPath: "/sponge/bin/sponge.js",
     workingDir,
     env: { PATH: "/usr/bin", ...env },
     logPath: path.join(workingDir, "logs", "daemon.log"),

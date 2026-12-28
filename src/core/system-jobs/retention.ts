@@ -26,6 +26,9 @@
  * - browser step days (T-1868) — one folder per UTC day of the browser's step log. The age is the end of the day the
  *   name gives (the next UTC midnight), so a folder goes only when every picture in it is past the age; the name, not
  *   the mtime, because copying a folder changes its mtime. A name that is not a real date is kept.
+ * - turn picture days (T-2231) — the pictures the user attached to a turn, one folder per UTC day of the same shape
+ *   (`core/sessions/turn-picture-id.ts`), aged the same way. The transcript keeps the reference, so `picture_view`
+ *   can say a picture is gone instead of not knowing it.
  *
  * One rule has no age:
  * - skeleton points (T-1749) — one folder per session, named by a digest of its key. A point goes when its session
@@ -44,7 +47,7 @@ export type RetentionTarget = RetentionRule["target"];
 
 export type AgeRetentionRule = {
   readonly id: string;
-  readonly target: "snapshots" | "quarantine" | "run-history" | "browser-steps";
+  readonly target: "snapshots" | "quarantine" | "run-history" | "browser-steps" | "turn-pictures";
   readonly maxAgeDays: number;
   /** Snapshots only: at most this many copies of each managed file are kept (the age limit still applies). */
   readonly keepNewestPerSource?: number;
@@ -58,9 +61,13 @@ export type SkeletonPointRetentionRule = {
 
 export type RetentionRule = AgeRetentionRule | SkeletonPointRetentionRule;
 
+/** How long a picture the user attached is kept, in days (T-2231). `picture_view` tells the model the same number. */
+export const TURN_PICTURE_MAX_AGE_DAYS = 7;
+
 /**
  * The retention rules (set 2026-10-25; skeleton points 2026-11-29; browser steps 2026-12-04 — 7 days: a day is too short
- * to look back at yesterday's scheduled run, 30 would pile up logged-in pages and disk). Transcripts are deliberately
+ * to look back at yesterday's scheduled run, 30 would pile up logged-in pages and disk; turn pictures 2026-12-24, the
+ * same 7 days). Transcripts are deliberately
  * absent: they are the user's conversations.
  */
 export const RETENTION_RULES: readonly RetentionRule[] = [
@@ -69,6 +76,7 @@ export const RETENTION_RULES: readonly RetentionRule[] = [
   { id: "run-history", target: "run-history", maxAgeDays: 90 },
   { id: "skeleton-points", target: "skeleton-points" },
   { id: "browser-steps", target: "browser-steps", maxAgeDays: 7 },
+  { id: "turn-pictures", target: "turn-pictures", maxAgeDays: TURN_PICTURE_MAX_AGE_DAYS },
 ];
 
 export type RetentionFileEntry = { readonly name: string; readonly mtimeMs: number };

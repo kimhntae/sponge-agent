@@ -60,6 +60,7 @@ async function runTurns(turns: (turn: number) => TurnSpec) {
       calls += 1;
       return turnOf(turns(turn));
     },
+    replaceTurn: () => undefined,
     withdrawToolResults: () => undefined,
     submitToolResults: (executed) => {
       h.submitted.push(executed);

@@ -680,4 +680,60 @@ describe("브라우저 단계 로그 날짜 폴더 (T-1868)", () => {
     await stepJob().run(ctx, signal());
     await expect(stepJob().run(ctx, signal())).resolves.toMatchObject({ outcome: "nothing" });
   });
+
+  // T-2231 — 사용자가 보낸 사진의 날짜 폴더.
+  const shots = (project: string, name: string) => path.join(layout.projectState(project).turnPicturesDir, name);
+
+  it("RJ1·RJ6 7일 지난 사진 폴더만 지우고, 두 번째 실행은 할 일이 없다 (T-2231)", async () => {
+    write(path.join(shots("alpha", "2026-11-20"), "10-00-00-000-00000000.jpg"), "a");
+    write(path.join(shots("alpha", "2026-11-20"), "10-00-01-000-00000000.png"), "b");
+    write(path.join(shots("alpha", "2026-12-10"), "10-00-00-000-00000000.jpg"), "c");
+    write(path.join(shots("alpha", "keep-me"), "x.jpg"), "d");
+    const result = await stepJob().run(ctx, signal());
+    expect(fs.readdirSync(layout.projectState("alpha").turnPicturesDir).sort()).toEqual(["2026-12-10", "keep-me"]);
+    expect(result).toMatchObject({ outcome: "done", summary: "delete: 0 files · 0 history lines · 1 picture days" });
+    expect(events("system_jobs.retention.removed")).toEqual([
+      expect.objectContaining({ rule: "turn-pictures", projectId: "alpha", count: 1, files: [path.join("projects", "alpha", "turn-pictures", "2026-11-20")] }),
+    ]);
+    await expect(stepJob().run(ctx, signal())).resolves.toMatchObject({ outcome: "nothing", summary: "delete: 0 files · 0 history lines" });
+    expect(logger.snapshot().filter((e) => e.level === "warn")).toEqual([]);
+  });
+
+  it("RJ3 화면 기록과 사진의 수가 섞이지 않는다 (T-2231)", async () => {
+    write(path.join(day("alpha", "2026-11-20"), "x.jpg"), "x");
+    for (const name of ["2026-11-20", "2026-11-21"]) write(path.join(shots("alpha", name), "x.jpg"), "x");
+    const result = await stepJob().run(ctx, signal());
+    expect(String((result as { summary?: string }).summary)).toContain(" · 1 browser step days · 2 picture days");
+  });
+
+  it("WM-03 WM-04 RJ4 집·보관본·목록에 없는 상태 폴더의 사진은 그대로 (T-2231)", async () => {
+    const kept = [
+      path.join(layout.projectHome("alpha"), "turn-pictures", "2020-01-01", "x.jpg"),
+      path.join(layout.archiveDir, "gone-1", "state", "turn-pictures", "2020-01-01", "x.jpg"),
+      path.join(shots("moving", "2020-01-01"), "x.jpg"),
+    ];
+    for (const file of kept) write(file, "x", 400 * DAY);
+    await stepJob(["alpha"]).run(ctx, signal());
+    for (const file of kept) expect(fs.existsSync(file), file).toBe(true);
+  });
+
+  it("RJ5·RJ6 state 밖으로 가는 링크는 따라가지 않고, 한 폴더의 실패가 나머지를 막지 않는다 (T-2231)", async () => {
+    const outside = path.join(dataDir, "elsewhere-pictures");
+    write(path.join(outside, "2020-01-01", "x.jpg"), "x");
+    fs.mkdirSync(layout.projectState("linked").dir, { recursive: true });
+    fs.symlinkSync(outside, layout.projectState("linked").turnPicturesDir);
+    for (const name of ["2020-01-01", "2020-01-02"]) write(path.join(shots("fine", name), "x.jpg"), "x");
+    const real = createRetentionFiles();
+    const files = {
+      ...real,
+      removeFolder: (folder: string) => {
+        if (folder.endsWith("2020-01-01")) throw new Error("busy");
+        real.removeFolder(folder);
+      },
+    };
+    const result = await stepJob(["linked", "fine"], { files }).run(ctx, signal());
+    expect(fs.existsSync(path.join(outside, "2020-01-01", "x.jpg"))).toBe(true);
+    expect(fs.readdirSync(layout.projectState("fine").turnPicturesDir)).toEqual(["2020-01-01"]);
+    expect(String((result as { summary?: string }).summary)).toContain(" · 1 picture days");
+  });
 });

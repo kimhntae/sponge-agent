@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { startCpuTimer } from "./cpu-time.js";
 
 const cpuMs = (from: NodeJS.CpuUsage): number => {
@@ -20,9 +20,22 @@ describe("startCpuTimer (T-2145)", () => {
     expect(timed).toBeLessThanOrEqual(cpuMs(outer));
   });
 
-  it("잠든 시간은 세지 않는다", async () => {
-    const used = startCpuTimer();
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(used()).toBeLessThan(250);
+  // The CPU reading and the clocks are injected (T-2318): a real sleep cannot be bounded, because `process.cpuUsage`
+  // also counts what other threads of this process (GC, thread pool) burn meanwhile.
+  it("잠든 시간은 세지 않는다", () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "hrtime"] });
+    let now = { user: 1_000_000, system: 200_000 };
+    const cpuUsage = vi
+      .spyOn(process, "cpuUsage")
+      .mockImplementation((from) => (from ? { user: now.user - from.user, system: now.system - from.system } : now));
+    try {
+      const used = startCpuTimer();
+      vi.advanceTimersByTime(60_000);
+      now = { user: 1_007_000, system: 203_000 };
+      expect(used()).toBe(10);
+    } finally {
+      cpuUsage.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

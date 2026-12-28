@@ -30,6 +30,8 @@ export interface MessagesRequest {
 export interface ToolCall {
   name: string;
   input: Record<string, unknown>;
+  /** 그 세션의 도구 목록에 없어도 부른다 — 숨긴 도구를 이름으로 부르는 모델을 흉내 낸다. */
+  readonly evenIfHidden?: true;
 }
 
 export type ScriptedClient = Awaited<ReturnType<typeof connectClient>>;
@@ -59,7 +61,7 @@ function sse(events: Array<Record<string, unknown>>): Response {
   return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
 }
 
-function modelReply(call: ToolCall | undefined, requestCount: number, text = "끝"): Response {
+function modelReply(call: ToolCall | undefined, requestCount: number, text = "끝", stop = "end_turn"): Response {
   const block = call
     ? { type: "tool_use", id: `toolu_${String(requestCount)}`, name: call.name, input: {} }
     : { type: "text", text: "" };
@@ -83,7 +85,7 @@ function modelReply(call: ToolCall | undefined, requestCount: number, text = "�
     { type: "content_block_start", index: 0, content_block: block },
     { type: "content_block_delta", index: 0, delta },
     { type: "content_block_stop", index: 0 },
-    { type: "message_delta", delta: { stop_reason: call ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } },
+    { type: "message_delta", delta: { stop_reason: call ? "tool_use" : stop, stop_sequence: null }, usage: { output_tokens: 1 } },
     { type: "message_stop" },
   ]);
 }
@@ -125,6 +127,8 @@ export interface ScriptedGateway {
   queue(script: ToolCall[]): void;
   /** 다음 글 답 한 번을 `"끝"` 대신 이 글로 한다. */
   replyWith(text: string): void;
+  /** 다음 글 답 한 번을 안전 거부로 끝낸다. */
+  refuseNext(): void;
   /** 대본에 실은 도구 호출 중 아직 나가지 않은 것. */
   pending(): readonly ToolCall[];
   /** 이 테스트에서 대역이 받은 요청 전부 — WS를 거치지 않는 run(기동 때 발화한 예약 등)이 모델에 보낸 것을 본다. */
@@ -133,7 +137,7 @@ export interface ScriptedGateway {
 
 export function useScriptedGateway(): ScriptedGateway {
   /** 다음 모델 응답에 실을 도구 호출(없으면 글로 답한다)과, 대역이 받은 요청 본문 전부. */
-  const model = { script: [] as ToolCall[], texts: [] as string[], requests: [] as MessagesRequest[] };
+  const model = { script: [] as ToolCall[], texts: [] as Array<{ text: string; stop?: string }>, requests: [] as MessagesRequest[] };
   const cleanups: Array<() => void | Promise<void>> = [];
   /** 이 테스트에서 띄운 앱 — 완료하지 못한 run 의 기록을 여기서 찾는다(`run` 은 클라이언트만 받는다). */
   const apps: Booted[] = [];
@@ -148,9 +152,10 @@ export function useScriptedGateway(): ScriptedGateway {
         const request = JSON.parse(init.body) as MessagesRequest;
         model.requests.push(request);
         const next = model.script[0];
-        const offered = next !== undefined && (request.tools ?? []).some((tool) => tool.name === next.name);
+        const offered = next !== undefined && (next.evenIfHidden === true || (request.tools ?? []).some((tool) => tool.name === next.name));
         if (offered) return modelReply(model.script.shift(), model.requests.length);
-        return modelReply(undefined, model.requests.length, model.texts.shift());
+        const reply = model.texts.shift();
+        return modelReply(undefined, model.requests.length, reply?.text, reply?.stop);
       }
       return new Response(
         JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }),
@@ -217,7 +222,8 @@ export function useScriptedGateway(): ScriptedGateway {
       assertBashBackend(script);
       model.script.push(...script);
     },
-    replyWith: (text) => void model.texts.push(text),
+    replyWith: (text) => void model.texts.push({ text }),
+    refuseNext: () => void model.texts.push({ text: "", stop: "refusal" }),
     pending: () => model.script,
     requests: () => model.requests,
   };

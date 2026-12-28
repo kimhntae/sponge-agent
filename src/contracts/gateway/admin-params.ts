@@ -7,7 +7,8 @@
  * (`ParsedParams`) — no casts or `typeof` checks remain in handlers.
  *
  * ⚠️ **Strictness differs per method group, intentionally preserved as current behavior.**
- *  - `skill.*` — does not reject. Missing or wrongly shaped values are read as "absent".
+ *  - `skill.*` — does not reject. Missing or wrongly shaped values are read as "absent". The one exception is
+ *    `skill.setEnabled`: a misread `enabled` would switch a skill the wrong way.
  *  - `project.*` — only the name is strict. Other fields are read as "absent" when wrong; an absent
  *    `confirmed` never deletes (T-2058).
  *  - `context.*` — `sessionKey` must be a string. Only `context.inspect` rejects an empty string.
@@ -63,6 +64,22 @@ export function readSkillParams(params: unknown): SkillParams {
     toUser: fields["toUser"] === true,
     entry: typeof entry === "string" ? entry.trim() : "",
   };
+}
+
+export type SkillSetEnabledParams = {
+  /** If absent, the handler uses the default session key. */
+  readonly sessionKey: string | undefined;
+  readonly name: string;
+  readonly enabled: boolean;
+};
+
+export function parseSkillSetEnabledParams(params: unknown): ParsedParams<SkillSetEnabledParams> {
+  const fields = fieldsOf(params);
+  const name = trimmedOrUndefined(fields["name"]);
+  const enabled = fields["enabled"];
+  if (name === undefined) return fail("skill.setEnabled requires name");
+  if (typeof enabled !== "boolean") return fail("skill.setEnabled requires enabled (true or false)");
+  return ok({ sessionKey: trimmedOrUndefined(fields["sessionKey"]), name, enabled });
 }
 
 // ── project.* ─────────────────────────────────────────────────────────────────

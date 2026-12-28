@@ -1372,3 +1372,30 @@ describe("replReducer — 입력창 채움과 스킬 목록의 처음 값 (T-210
     expect(replReducer(initialState(), { type: "SKILL_CATALOG_SET", skills: [] }).skillCatalog).toEqual([]);
   });
 });
+
+describe("replReducer — 내장 스킬 행 갱신 (T-2234)", () => {
+  const rows = [
+    { name: "weather", tier: "active" as const },
+    { name: "weather", tier: "builtin" as const, enabled: true },
+    { name: "notion", tier: "builtin" as const, enabled: true },
+  ];
+  const off = { name: "weather", tier: "builtin" as const, enabled: false };
+  const open = () => replReducer(makeState(), { type: "SKILL_PICKER_OPEN", skills: rows });
+
+  it("T-2234 D1 같은 이름의 내장 행만 갈아 끼운다", () => {
+    expect(skillPickerOf(replReducer(open(), { type: "SKILL_PICKER_SWITCHED", skill: off }))).toEqual([rows[0], off, rows[2]]);
+  });
+
+  it("T-2234 D2·D3 닫힌 피커는 열지 않고, 없는 내장 이름은 그대로 둔다", () => {
+    const closed = makeState();
+    expect(replReducer(closed, { type: "SKILL_PICKER_SWITCHED", skill: off })).toBe(closed);
+    const opened = replReducer(makeState(), { type: "SKILL_PICKER_OPEN", skills: rows.slice(0, 1) });
+    expect(replReducer(opened, { type: "SKILL_PICKER_SWITCHED", skill: off })).toBe(opened);
+  });
+
+  it("T-2234 D4 내장 행의 Enter 는 `/이름 ` 을 채운다", () => {
+    const picked = replReducer(open(), { type: "SKILL_PICKER_PICK", name: "notion", tier: "builtin" });
+    expect(skillPickerOf(picked)).toBeNull();
+    expect(picked.inputPrefill?.text).toBe("/notion ");
+  });
+});

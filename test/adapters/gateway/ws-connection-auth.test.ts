@@ -48,8 +48,8 @@ function handshake(conn: InMemoryWsConnection, providedToken?: string): void {
  * 동기 응답이지만 정상 핸들러(system.ping)는 Promise 체인으로 응답하므로
  * 마이크로태스크·타이머를 flush한 뒤 outbox를 읽는다.
  */
-async function call(conn: InMemoryWsConnection, method: string): Promise<Frame> {
-  conn.receive({ type: "req", id: `req-${method}`, method, params: {} });
+async function call(conn: InMemoryWsConnection, method: string, params: Frame = {}): Promise<Frame> {
+  conn.receive({ type: "req", id: `req-${method}`, method, params });
   await new Promise((res) => setTimeout(res, 0));
   const frames = conn.drainOutbox();
   return frames[0] as Frame;
@@ -416,5 +416,17 @@ describe("InMemoryWsConnection — 미인증 연결은 아무 push 도 받지 �
     expect(mismatchDetails(gateway, false, SECRET)["activity"]).toEqual({ activeRuns: 2, clients: 0 });
     expect(mismatchDetails(gateway, false, "wrong-token")).toEqual({ expectedProtocol: DEFAULT_PROTOCOL_VERSION });
     expect(mismatchDetails(gateway, false)).toEqual({ expectedProtocol: DEFAULT_PROTOCOL_VERSION });
+  });
+});
+
+describe("skill.setEnabled 도 같은 게이트를 지난다 (T-2233)", () => {
+  it("T-2233 A9 비-loopback·토큰 없음이면 FORBIDDEN 이고 loopback 은 게이트를 지난다", async () => {
+    const remote = makeConnection({ remoteTrusted: false });
+    handshake(remote);
+    const params = { name: "weather", enabled: false };
+    expect(errorCode(await call(remote, "skill.setEnabled", params))).toBe(ErrorCodes.FORBIDDEN);
+    const local = makeConnection({ remoteTrusted: true });
+    handshake(local);
+    expect(errorCode(await call(local, "skill.setEnabled", params))).not.toBe(ErrorCodes.FORBIDDEN);
   });
 });

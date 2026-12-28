@@ -89,10 +89,9 @@ export function collectChannelHealth(channels: ReadonlyMap<string, ChannelAdapte
 export const CHANNEL_STOP_TIMEOUT_MS = 2_000;
 /**
  * Upper bound for waiting on the cleanup of one resident resource that sets no bound of its own. Resources
- * run in parallel, so the longest bound is the worst case for all of them together. Persistent-shell cleanup
- * takes at worst the 200ms `exit` wait plus signals, and closing an MCP server can wait for open connections
- * to finish, so a bound is needed. Channel stops (2s), the drain (0.5s + 1s) and this still fit within the
- * overall bound.
+ * run in parallel, so the longest bound is the worst case for all of them together. Closing an MCP server can
+ * wait for open connections to finish, so a bound is needed. Channel stops (2s), the drain (0.5s + 1s) and
+ * this still fit within the overall bound.
  */
 export const RESOURCE_DISPOSE_TIMEOUT_MS = 1_000;
 /**
@@ -104,6 +103,19 @@ export const RESOURCE_DISPOSE_TIMEOUT_MS = 1_000;
  * so it adds nothing to the sum.
  */
 export const BROWSER_DISPOSE_TIMEOUT_MS = 1_400;
+
+/**
+ * The persistent shells' own bound (T-2287). Ending what a shell started first reads the process table, which may take
+ * up to a second (`PROCESS_TABLE_TIMEOUT_MS`), and only then sends the signals — under the shared bound the process
+ * could exit before them. The rest is for seeing the processes gone. As long as the browsers' bound above, so the
+ * worst case of all resources together stays the same.
+ */
+export const SHELLS_DISPOSE_TIMEOUT_MS = 1_400;
+
+/** The shutdown resource of the persistent shells: what they started ends with the Gateway (spec PM-34). */
+export function shellManagerShutdownResource(manager: { disposeAll(): Promise<void> }): ShutdownResource {
+  return { name: "shell-manager", dispose: () => manager.disposeAll(), timeoutMs: SHELLS_DISPOSE_TIMEOUT_MS };
+}
 
 /**
  * The shutdown resource of the project browsers: every Chrome closes with the gateway (T-046 D11), under its own
@@ -121,8 +133,10 @@ export function browserShutdownResource(
 }
 
 /**
- * The shutdown bound of the claudecode CLI sessions' removal: each executor waits at most a second for its CLI to exit,
- * then removes the files. A stopping Gateway counts as the end of every session it tracked (T-1878).
+ * The shutdown bound of the claudecode CLI sessions' removal: each executor waits at most a second for its CLIs to exit,
+ * kills the ones still running and waits up to half a second more (T-2278), then removes the files. A stopping Gateway counts as the end of every session it tracked (T-1878). What is still there
+ * when the bound passes is removed at once (`endAllNow`, T-2276): the ids are known to this process only, so a record
+ * left behind would stay for good.
  */
 export const CLAUDECODE_SESSIONS_DISPOSE_TIMEOUT_MS = 2_000;
 
@@ -130,11 +144,12 @@ export const CLAUDECODE_SESSIONS_DISPOSE_TIMEOUT_MS = 2_000;
  * The shutdown resource that removes every claudecode CLI session the executors still track (T-1878). Harmless when
  * called twice: the first call empties the lists.
  */
-export function claudeCodeSessionsShutdownResource(sessions: Pick<ClaudeCodeSessionEnds, "endAll">): ShutdownResource {
+export function claudeCodeSessionsShutdownResource(sessions: Pick<ClaudeCodeSessionEnds, "endAll" | "endAllNow">): ShutdownResource {
   return {
     name: "claudecode-sessions",
     dispose: () => sessions.endAll(),
     timeoutMs: CLAUDECODE_SESSIONS_DISPOSE_TIMEOUT_MS,
+    forceDispose: () => sessions.endAllNow(),
   };
 }
 
@@ -220,7 +235,7 @@ export function assembleGatewayCore(
   deps: Pick<Foundation, "env" | "logger" | "getLogWriteErrors" | "gatewayPidPath" | "usageAggregator" | "locale" | "configPath" | "dataLayoutPaths"> &
     Pick<
       State,
-      "prompts" | "runtime" | "sessionStore" | "projectStore" | "projectIsLive" | "deliverMissed" | "skillDraftService" | "skillLoader" | "transcriptWriter" | "profileStore" | "structureReviewService" | "structureReverted"
+      "prompts" | "runtime" | "sessionStore" | "projectStore" | "projectIsLive" | "deliverMissed" | "skillDraftService" | "builtinSkillService" | "skillLoader" | "transcriptWriter" | "profileStore" | "structureReviewService" | "structureReverted"
     > &
     Pick<ChannelsAndCron, "channels" | "cronScheduler" | "userCronJobs"> &
     Pick<SessionExecutorAssembly, "sessionExecutor" | "projectContextService"> &
@@ -263,6 +278,7 @@ export function assembleGatewayCore(
     projectIsLive,
     deliverMissed,
     skillDraftService,
+    builtinSkillService,
     structureReviewService,
     skillLoader,
     channels,
@@ -349,6 +365,8 @@ export function assembleGatewayCore(
     projects: projectStore,
     // `/skills` in a chat: the same draft service the `skill.*` RPC calls.
     skills: skillDraftService,
+    // `/skills on|off` in a chat: the switch `skill.setEnabled` saves for the CLI.
+    builtinSkills: builtinSkillService,
     // `/browser login|clear|history` (spec PM-27, T-1471): the user's own login window and erasing the login state.
     ...(browser ? { browserLogin: browser.login, browserVisits: browser.visits } : {}),
     // A creation gives the project its system jobs, starting from its creation time.
@@ -421,6 +439,7 @@ export function assembleGatewayCore(
     sessionStore,
     skillLoader,
     skillDraftService,
+    builtinSkillService,
     // `context.inspect` (CLI /usage): diagnostics receive only instrumentation results, not the body.
     contextParts: projectContextService,
     getSessionToolContext: (sessionKey, signal) => sessionExecutor.getSessionToolContext(sessionKey, signal),

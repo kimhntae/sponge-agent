@@ -15,6 +15,7 @@ import type { SetupEnvironment } from "../../../../../../src/core/setup/run-mode
 import { prefillFromRaw } from "../../../../../helpers/wizard-prefill.js";
 import { telegramSetupDescriptor } from "../../../../../../src/adapters/channels/telegram/setup-descriptor.js";
 import { IDLE_CLAIM_PAUSE } from "../../../../../helpers/setup-gateway-port.js";
+import { lastScreen } from "../../../../../helpers/ink-screen.js";
 
 const noop = () => {};
 const ORDER = ["claudecode", "anthropic", "openai", "google"] as const;
@@ -190,10 +191,7 @@ function fakeTerminal() {
   stdout.columns = 100;
   stdout.rows = 40;
   stdout.isTTY = true;
-  let last = "";
-  stdout.on("data", (chunk: Buffer) => {
-    last = chunk.toString();
-  });
+  const last = lastScreen(stdout);
   const stdin = new PassThrough() as PassThrough & {
     isTTY: boolean;
     setRawMode: (on: boolean) => void;
@@ -204,7 +202,7 @@ function fakeTerminal() {
   stdin.setRawMode = noop;
   stdin.ref = noop;
   stdin.unref = noop;
-  return { stdout, stdin, frame: () => last, press: (keys: string) => stdin.write(keys) };
+  return { stdout, stdin, frame: last, press: (keys: string) => stdin.write(keys) };
 }
 
 const env: SetupEnvironment = { installed: false, gatewayRunning: false, service: { available: true } };

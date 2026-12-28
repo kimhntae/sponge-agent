@@ -5,19 +5,80 @@ import { renderLaunchdPlist, renderSystemdUnit, type DaemonSpec } from "../../..
 const base: DaemonSpec = {
   label: "com.sponge.gateway",
   nodePath: "/usr/local/bin/node",
-  loaderPath: "/opt/sponge/node_modules/tsx/dist/loader.mjs",
-  entryPath: "/opt/sponge/src/entrypoints/gateway/index.ts",
+  entryPath: "/opt/sponge/bin/sponge.js",
   workingDir: "/Users/u/.sponge",
   env: { SPONGE_DATA_DIR: "/Users/u/.sponge", PORT: "3000", PATH: "/usr/local/bin:/usr/bin" },
   logPath: "/Users/u/.sponge/logs/daemon.log",
 };
+
+/** 래퍼를 거치기 전(T-2304 이전)의 정의 — 렌더러가 바뀌어도 따라 바뀌지 않게 글자 그대로 둔다. */
+const LOADER_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.sponge.gateway</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/node</string>
+    <string>--import</string>
+    <string>/opt/sponge/node_modules/tsx/dist/loader.mjs</string>
+    <string>/opt/sponge/src/entrypoints/gateway/index.ts</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/u/.sponge</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>SPONGE_DATA_DIR</key>
+    <string>/Users/u/.sponge</string>
+    <key>PORT</key>
+    <string>3000</string>
+    <key>SPONGE_GATEWAY_SERVICE</key>
+    <string>1</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>60</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/u/.sponge/logs/daemon.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/u/.sponge/logs/daemon.log</string>
+</dict>
+</plist>
+`;
+const LOADER_UNIT = `[Unit]
+Description=Sponge Gateway
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart="/usr/local/bin/node" "--import" "/opt/sponge/node_modules/tsx/dist/loader.mjs" "/opt/sponge/src/entrypoints/gateway/index.ts"
+WorkingDirectory=/Users/u/.sponge
+Environment="SPONGE_DATA_DIR=/Users/u/.sponge"
+Environment="PORT=3000"
+Environment="SPONGE_GATEWAY_SERVICE=1"
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=78
+StandardOutput=append:/Users/u/.sponge/logs/daemon.log
+StandardError=append:/Users/u/.sponge/logs/daemon.log
+
+[Install]
+WantedBy=default.target
+`;
 
 /** 렌더러의 이스케이프를 건드리는 spec 변형들. */
 const variants: Array<[string, DaemonSpec]> = [
   ["기본", base],
   ["공백 든 경로", { ...base, nodePath: "/Users/u/My Apps/node", workingDir: "/Users/u/My Data/.sponge" }],
   ["XML 특수문자 경로", { ...base, entryPath: `/opt/a&b<c>"d'/gateway.ts`, logPath: "/tmp/a&b/daemon.log" }],
-  ["한글 경로", { ...base, loaderPath: "/Users/u/문서/sponge/loader.mjs", workingDir: "/Users/u/문서/.sponge" }],
+  ["한글 경로", { ...base, entryPath: "/Users/u/문서/sponge/bin/sponge.js", workingDir: "/Users/u/문서/.sponge" }],
   ["env 값에 % $ \\", { ...base, env: { PATH: "/a%b:/c$d:/e\\f", PORT: "3000" }, nodePath: "/opt/$HOME/n%de" }],
   ["env 없음", { ...base, env: {} }],
   ["큰따옴표·지정자 모양", { ...base, entryPath: '/opt/"q"/%h/gateway.ts', logPath: "/tmp/%h/log" }],
@@ -60,6 +121,23 @@ describe("definitionIsCurrent — 옛 정의·낯선 파일 (F4~F8)", () => {
     const old = renderSystemdUnit(base).replace("RestartPreventExitStatus=78\n", "");
     expect(old).not.toContain("RestartPreventExitStatus");
     expect(definitionIsCurrent("systemd", old)).toBe(false);
+  });
+
+  it.each([
+    ["launchd", LOADER_PLIST],
+    ["systemd", LOADER_UNIT],
+  ] as const)("PM-35 F9 %s: 로더를 직접 부르는 옛 정의는 최신이 아니고, 폴더와 포트는 그대로 읽힌다 (T-2304)", (backend, text) => {
+    expect(definitionIsCurrent(backend, text)).toBe(false);
+    const read = readDefinitionSpec(backend, text);
+    expect(read.workingDir).toBe("/Users/u/.sponge");
+    expect(read.env).toMatchObject({ SPONGE_DATA_DIR: "/Users/u/.sponge", PORT: "3000" });
+    // 실행 줄만 지금 것으로 바꾸면 최신이다 — 낡음의 이유가 다른 줄이 아니라 실행 줄이다.
+    const render = backend === "launchd" ? renderLaunchdPlist : renderSystemdUnit;
+    const now = text
+      .replace(/ {4}<string>--import<\/string>\n.*loader\.mjs<\/string>\n.*index\.ts<\/string>\n/, "    <string>/opt/sponge/bin/sponge.js</string>\n    <string>gateway</string>\n    <string>run</string>\n")
+      .replace(/"--import" .*index\.ts"/, '"/opt/sponge/bin/sponge.js" "gateway" "run"');
+    expect(render({ ...base, env: { SPONGE_DATA_DIR: "/Users/u/.sponge", PORT: "3000" } })).toBe(now);
+    expect(definitionIsCurrent(backend, now)).toBe(true);
   });
 
   it("F6 낯선 텍스트는 던지지 않고 최신이 아니다", () => {

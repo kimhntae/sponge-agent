@@ -2,12 +2,13 @@
  * T-1573 — `sponge chat` 창의 배선을 **실제 조립**으로 본다: 실제 Gateway(`scripted-gateway` — 모델만 대역) 에 실제
  * `WsReplClient` 를 진입점과 같은 순서로 붙이고(`connect` → 첫 `session.init`), 창의 조립은 진입점이 쓰는 그
  * `assembleCliRepl`·`createWindowKey` 다. 렌더러만 호출을 순서대로 기록하는 대역이다 — 그래서 창 전체의 Ink 프레임
- * (다시 그리기에 줄이 지워지는지)은 여기서 보지 않는다(TC-CHAT-32·36·46 에 남는다). 조립이 렌더러에 넘긴 값을 실제 Ink
+ * (다시 그리기에 줄이 지워지는지)은 여기서 보지 않는다(`cli-window-screen.e2e.test.ts` 가 본다). 조립이 렌더러에 넘긴 값을 실제 Ink
  * 컴포넌트로 그린 프레임은 맨 아래 절이 본다(T-1684 — 이 풀에서 ink 를 불러오는 우회는 `vitest.e2e.config.ts` 머리 주석).
  *
  * 예전에는 이 배선을 사람이 tmux 창 둘로 봤다(TC-SLASH-09·TC-CHAT-45 — 이 파일로 옮기고 폐기).
  */
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { render } from "ink";
@@ -18,10 +19,12 @@ import { assembleCliRepl, createWindowKey, type CliRendererHandlers } from "../.
 import { WsReplClient } from "../../src/adapters/channels/cli/ws-repl-client.js";
 import type { SelectedCliRenderer } from "../../src/adapters/channels/cli/ink-renderer.js";
 import type { ProjectPrompt } from "../../src/adapters/channels/cli/components/repl-reducer.js";
+import { commandText } from "../../src/entrypoints/cli/command-text.js";
 import { cliText } from "../../src/adapters/channels/cli/cli-text.js";
 import { ownerCommandText } from "../../src/core/commands/owner-command-text.js";
 import { parseProjectListEntries } from "../../src/contracts/gateway/payloads.js";
 import { dataLayout } from "../../src/core/config/data-layout.js";
+import { COMPACTION_SEED_USER_TEXT, isCompactionSeedRunId } from "../../src/core/compaction/compaction-seed.js";
 import { storeSessionKey, CLI_MAIN_SESSION_REST } from "../../src/core/routing/session-key.js";
 import { InMemoryStructuredLogger } from "../../src/platform/observability/structured-logger.js";
 import { startGateway } from "../../src/entrypoints/gateway/start.js";
@@ -238,7 +241,7 @@ describe("CLI 창 조립 — 확인한 요청만 프로젝트를 지운다 (T-20
   });
 });
 
-describe("CLI 창 조립 — 전환 뒤 화면 (TC-CHAT-32·36·46 의 배선)", () => {
+describe("CLI 창 조립 — 전환 뒤 화면 (옛 TC-CHAT-32·36·46 의 배선)", () => {
   it("CHAT-32 /project use — 다른 프로젝트는 그 최근 턴으로 다시 그린 뒤 안내, 빈 프로젝트는 비운 뒤 안내, 같은 이름·없는 이름은 다시 그리지 않는다", async () => {
     const { app, client: shell } = await scripted.launch();
     await newProject(shell, "beta");
@@ -400,6 +403,101 @@ describe("CLI 창 조립 — 첫 접속의 지난 대화 (T-2190)", () => {
   });
 });
 
+describe("CLI 창 조립 — 압축한 대화의 이어가기 줄 (T-2295)", () => {
+  type Drawn = { type: string; text?: string };
+  const alpha = keyOf("alpha");
+  const restores = (window: Window): Call[] => window.calls.filter((call) => call.method === "restoreSession");
+  const seedLinesIn = (window: Window): Drawn[] =>
+    (restores(window).at(-1)!.args[0] as Drawn[]).filter((entry) => entry.type === "user" && entry.text === COMPACTION_SEED_USER_TEXT);
+
+  /** The last redraw holds the summary and no line the user did not type. */
+  function expectHidden(window: Window): void {
+    const drawn = restores(window).at(-1)!.args[0] as Drawn[];
+    expect(drawn.some((entry) => entry.type === "assistant" && entry.text?.includes("요약"))).toBe(true);
+    expect(seedLinesIn(window)).toEqual([]);
+  }
+
+  /** Runs `act` and waits for the redraw it causes, so an earlier redraw is not read again. */
+  async function redrawn(window: Window, act: () => unknown): Promise<void> {
+    const before = restores(window).length;
+    await act();
+    await vi.waitFor(() => expect(restores(window).length).toBeGreaterThan(before));
+  }
+
+  async function compacted() {
+    const { app, client: shell } = await scripted.launch();
+    await scripted.run(shell, alpha, [], { message: "압축 전 질문" });
+    scripted.replyWith("요약");
+    const response = await shell.request("sessions.compact", { sessionKey: alpha });
+    expect(failureOf(response)).toBeUndefined();
+    expect(response["payload"]).toMatchObject({ compacted: true });
+    return { app, shell };
+  }
+
+  it("E1·E2 재기동 없이 연 새 창도, Gateway 를 다시 띄운 뒤 연 창도 이어가기 줄 없이 요약을 그린다", async () => {
+    const { app } = await compacted();
+    expectHidden(await openWindow(app));
+
+    await app.running.shutdown({ reason: "signal", signal: "SIGTERM" });
+    await app.running.dispose();
+    const second = await startGateway({ exit: () => undefined, stderr: () => undefined });
+    scripted.cleanups.push(async () => {
+      await second.shutdown({ reason: "signal", signal: "SIGTERM" });
+      await second.dispose();
+    });
+    expectHidden(await openWindow(app));
+  });
+
+  it("E3 프로젝트를 갔다 와도, 다른 창의 /resume 을 따라가도, 이 창에서 /resume 해도 보이지 않는다", async () => {
+    const { app, shell } = await compacted();
+    await newProject(shell, "beta");
+    await scripted.run(shell, keyOf("beta"));
+    await shell.request("session.init", { sessionKey: alpha, cwd: "/tmp" });
+    const window = await openWindow(app);
+    if (window.client.currentSessionKey() !== alpha) await redrawn(window, () => window.handlers.onProjectCommand?.("use alpha"));
+
+    await redrawn(window, () => window.handlers.onProjectCommand?.("use beta"));
+    await redrawn(window, () => window.handlers.onProjectCommand?.("use alpha"));
+    expectHidden(window);
+
+    const session = (await shell.request("sessions.get", { sessionKey: alpha }))["payload"] as { session: { sessionId: string } };
+    const { sessionId } = session.session;
+    expect(failureOf(await shell.request("sessions.reset", { sessionKey: alpha }))).toBeUndefined();
+    await redrawn(window, () => shell.request("sessions.resume", { sessionKey: alpha, sessionId }));
+    expect(restores(window).at(-1)!.args[1]).toBe("elsewhere");
+    expectHidden(window);
+
+    expect(failureOf(await shell.request("sessions.reset", { sessionKey: alpha }))).toBeUndefined();
+    await redrawn(window, () => window.handlers.onResumeSession?.(sessionId));
+    expect(restores(window).at(-1)!.args[1]).toBeUndefined();
+    expectHidden(window);
+  });
+
+  it("E4 사용자가 같은 문장을 직접 보냈으면 그 줄 하나만 보인다", async () => {
+    const { app, shell } = await compacted();
+    await scripted.run(shell, alpha, [], { message: COMPACTION_SEED_USER_TEXT });
+    expect(seedLinesIn(await openWindow(app))).toHaveLength(1);
+  });
+
+  it("E5 전송 줄·대화 기록 파일·다음 모델 요청에는 이어가기 줄이 그대로 있다", async () => {
+    const { app, shell } = await compacted();
+    const init = await shell.request("session.init", { sessionKey: alpha, cwd: "/tmp", wantsRecent: true });
+    const recent = (init["payload"] as { recent: Array<{ role: string; text?: string; runId: string }> }).recent;
+    const seed = recent.find((line) => line.role === "user" && line.text === COMPACTION_SEED_USER_TEXT);
+    expect(isCompactionSeedRunId(seed?.runId)).toBe(true);
+
+    const requests = await scripted.run(shell, alpha);
+    expect(JSON.stringify(requests.at(-1)?.messages)).toContain(COMPACTION_SEED_USER_TEXT);
+
+    const { transcriptsDir } = dataLayout(app.dataDir).projectState("alpha");
+    await vi.waitFor(() => {
+      const record = readdirSync(transcriptsDir).filter((name) => name.endsWith(".jsonl"))
+        .map((name) => readFileSync(join(transcriptsDir, name), "utf8")).join("\n");
+      expect(record).toContain(COMPACTION_SEED_USER_TEXT);
+    });
+  });
+});
+
 /** A terminal stand-in for Ink: stdout keeps every write, stdin is a TTY that never types. */
 function fakeTerminal() {
   const writes: string[] = [];
@@ -489,5 +587,37 @@ describe("CLI 창 조립 — Ink 로 그린 프레임 (T-1684)", () => {
     expect(second).toHaveLength(1);
     expect(second![0]).toMatch(/\bgamma\b/);
     expect(second![0]).not.toMatch(/\balpha\b/);
+  });
+});
+
+describe("CLI 창 조립 — /skills 피커의 내장 스킬 (T-2234)", () => {
+  type Row = { tier: string; name: string; enabled?: boolean };
+
+  it("T-2234 E1 내장이 피커에 실리고 off·on 답이 피커 갱신으로 간다, web-access 를 끄면 경고 한 번", async () => {
+    const { app } = await scripted.launch();
+    const window = await openWindow(app);
+    const rows = (method: string): unknown[] => window.calls.filter((c) => c.method === method).map((c) => c.args[0]);
+    const openPicker = async (): Promise<Row[]> => {
+      const before = rows("showSkillPicker").length;
+      window.handlers.onSkillCommand?.("");
+      await vi.waitFor(() => expect(rows("showSkillPicker").length).toBe(before + 1));
+      return rows("showSkillPicker").at(-1) as Row[];
+    };
+
+    const weather = (await openPicker()).find((r) => r.tier === "builtin" && r.name === "weather");
+    expect(weather?.enabled).toBe(true);
+
+    for (const enabled of [false, true]) {
+      const before = rows("updateSkillPicker").length;
+      window.handlers.onSkillCommand?.(`${enabled ? "on" : "off"} weather`);
+      await vi.waitFor(() => expect(rows("updateSkillPicker").length).toBe(before + 1));
+      expect(rows("updateSkillPicker").at(-1)).toMatchObject({ tier: "builtin", name: "weather", enabled });
+      expect((await openPicker()).find((r) => r.tier === "builtin" && r.name === "weather")?.enabled).toBe(enabled);
+    }
+
+    const caution = commandText("ko").skills.cautionWebAccess;
+    window.handlers.onSkillCommand?.("off web-access");
+    await vi.waitFor(() => expect(window.lines().join("\n")).toContain(caution));
+    expect(window.lines().join("\n").split(caution)).toHaveLength(2);
   });
 });

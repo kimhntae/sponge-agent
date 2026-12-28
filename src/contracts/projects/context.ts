@@ -24,7 +24,7 @@ export type OutputReach = "owner-only" | "third-party";
  * Kept apart from `OutputReach`: leakage (who sees) and contamination (who feeds) are different risks.
  *
  * - `"live-owner"`: The owner feeds input **right now**. It is the **only trust root**, and
- *   it is the only input exempt from injection scanning.
+ *   it is the only input exempt from injection scanning (a message the owner forwarded is still scanned).
  * - `"deferred-owner"`: An instruction the owner registered earlier is re-injected after a time gap (cron).
  *   Owner input that passed scanning when created, but it is **not a trust root**: a bypassed
  *   injection from an earlier turn cannot be ruled out, so it keeps being scanned.

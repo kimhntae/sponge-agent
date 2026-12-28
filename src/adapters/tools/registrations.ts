@@ -27,6 +27,7 @@ import type { CronDryRunPort } from "../../contracts/cron/dry-run.js";
 import type { DeclaredFileMoves } from "../../contracts/projects/declared-moves.js";
 import type { ProjectDistillPort } from "../../contracts/projects/distill.js";
 import type { OpenCreatedProject } from "../../contracts/projects/project-admin.js";
+import type { TurnPictureStore } from "../../contracts/sessions/turn-picture.js";
 import type { UserProfileStorePort, UserProfileVerifier } from "../../contracts/projects/user-profile.js";
 import type { OwnerCommandAdmin } from "../../contracts/commands/owner-commands.js";
 import type { BrowserGrantPort, BrowserPressScopes } from "../../contracts/security/browser-grants.js";
@@ -60,6 +61,7 @@ import { createUserProfileTool } from "./projects/user-profile-tool.js";
 import { createProjectAdminTools } from "./projects/project-admin-tools.js";
 import { createBrowserTools } from "./browser/browser-tools.js";
 import type { BrowserWindows } from "./browser/browser-windows.js";
+import { createPictureViewTool, type PictureViewToolDeps } from "./sessions/picture-view-tool.js";
 import { createToolOutputTool, type ToolOutputToolDeps } from "./sessions/tool-output-tool.js";
 import { createSkillTools } from "./skills/index.js";
 import type { ToolSession } from "./session-handle.js";
@@ -135,10 +137,16 @@ export type ToolEnvironment = {
   /** `system_jobs_history` (T-174 D7) — the owner's direct conversation only (`OWNER_RECORDS_DENY_RULES`). */
   systemJobHistory?: SystemJobHistoryReader;
   /**
-   * `tool_output` (T-1152): reads one conversation's whole record (`TranscriptWriter.loadAll`), bound to the
+   * `tool_output` (T-1152): reads one conversation's whole record (`JsonlTranscriptWriter.loadWhole`), bound to the
    * conversation of the session's current run. Every session trust sees it.
    */
-  conversationRecords?: ToolOutputToolDeps["load"];
+  conversationRecords?: PictureViewToolDeps["load"];
+  /**
+   * `picture_view` (T-2231): the saved pictures of the turns, read by the session's project. Registered only together
+   * with `conversationRecords`, which says which pictures belong to the conversation. The owner's direct conversation
+   * only (`OWNER_RECORDS_DENY_RULES`).
+   */
+  turnPictures?: Pick<TurnPictureStore, "read">;
   /**
    * `user_profile_update` (spec PM-20), `live-owner` only, and the tool checks the session's trust again itself —
    * the one line independent of the policy table. Bypass state is deliberately not passed on: the approval window
@@ -222,8 +230,8 @@ export const TOOL_REGISTRATIONS: readonly ToolRegistration[] = [
           workingDir,
           sessionKey: session.key,
           getSessionKernel: shell.kernel,
-          // Keys this session's enabled skills need stay in the shell env; sponge's other secrets do not. The same
-          // skill set the session sees (its own project's skills, never another project's).
+          // Keys this session's enabled skills need stay in the shell env; sponge's other secrets do not, and neither
+          // do the keys of a bundled skill the owner turned off. The same skill set the session sees (its own project's skills, never another project's).
           ...(skillLoader
             ? {
                 getSkillEnvNames: async (): Promise<ReadonlySet<string>> => {
@@ -232,6 +240,8 @@ export const TOOL_REGISTRATIONS: readonly ToolRegistration[] = [
                   );
                   return new Set(skills.flatMap((skill) => skill.metadata.sponge?.requires?.env ?? []));
                 },
+                getWithdrawnEnvNames: () =>
+                  skillLoader.withdrawnEnvNames(session.skillsRoot ? { projectSkillsDir: session.skillsRoot } : undefined),
               }
             : {}),
           ...(authorize ? { authorizeAddresses: authorize } : {}),
@@ -423,9 +433,29 @@ export const TOOL_REGISTRATIONS: readonly ToolRegistration[] = [
   {
     // The cut-history reader; the conversation comes from the run, never from the model.
     group: "tool-output",
+    register: (env, session) => {
+      const read = env.conversationRecords;
+      if (!read) return [];
+      // It resolves a reference against the lines that are there; whether all were read is not its question.
+      const load: ToolOutputToolDeps["load"] = async (sessionKey, sessionId) => (await read(sessionKey, sessionId)).entries;
+      return [createToolOutputTool({ load, getConversation: session.getConversation })];
+    },
+  },
+  {
+    // The pictures the user sent; which ones may open is the current run's conversation record, never the model's word.
+    group: "picture-view",
     register: (env, session) =>
-      env.conversationRecords
-        ? [createToolOutputTool({ load: env.conversationRecords, getConversation: session.getConversation })]
+      env.conversationRecords && env.turnPictures
+        ? [
+            createPictureViewTool({
+              load: env.conversationRecords,
+              read: env.turnPictures.read,
+              getConversation: session.getConversation,
+              getTrust: session.getTrust,
+              timeZone: processTimeZone(),
+              ...withLogger(env),
+            }),
+          ]
         : [],
   },
   {

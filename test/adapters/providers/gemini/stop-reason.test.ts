@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { FinishReason } from "@google/generative-ai";
+import { FinishReason } from "@google/genai";
 import { endOfTurn, type GeminiFinishReason } from "../../../../src/adapters/providers/gemini/stop-reason.js";
 import type { ToolLoopCall, TurnEnd } from "../../../../src/adapters/providers/_common/run-loop.js";
 
@@ -28,10 +28,24 @@ const TABLE = {
   SPII: cut("refusal"),
   MALFORMED_FUNCTION_CALL: cut("incomplete-stream"), // GE4
   OTHER: cut("incomplete-stream"),
+  // F1 새 SDK 가 더한 값 (T-2109)
+  IMAGE_SAFETY: cut("refusal"),
+  IMAGE_PROHIBITED_CONTENT: cut("refusal"),
+  IMAGE_RECITATION: cut("refusal"),
+  MODEL_ARMOR: cut("refusal"),
+  ESCALATION: cut("refusal"),
+  PUP_LIMITED_DISABLED: cut("refusal"),
+  CONTINUATION: cut("output-limit"),
+  UNEXPECTED_TOOL_CALL: cut("incomplete-stream"),
+  TOO_MANY_TOOL_CALLS: cut("incomplete-stream"),
+  MISSING_THOUGHT_SIGNATURE: cut("incomplete-stream"),
+  MALFORMED_RESPONSE: cut("incomplete-stream"),
+  IMAGE_OTHER: cut("incomplete-stream"),
+  NO_IMAGE: cut("incomplete-stream"),
   FINISH_REASON_UNSPECIFIED: cut("incomplete-stream"),
 } satisfies Record<GeminiFinishReason, Expect>;
 
-describe("gemini endOfTurn (T-1226)", () => {
+describe("gemini endOfTurn (T-1226 · F1)", () => {
   it.each(Object.entries(TABLE))("GE %s — 호출 0·2", (wire, expected) => {
     expect(endOfTurn(wire as GeminiFinishReason, [])).toEqual(expected.none);
     expect(endOfTurn(wire as GeminiFinishReason, two)).toEqual(expected.some);

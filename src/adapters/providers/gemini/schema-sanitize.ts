@@ -2,11 +2,9 @@
  * adapters/providers/gemini/schema-sanitize.ts
  *
  * Sanitizes sponge tool schemas (TypeBox, including `additionalProperties: false`) before they are
- * passed to Gemini's `FunctionDeclarationSchema`.
+ * passed to Gemini as a function declaration's `parameters`.
  *
- * **Why this is needed**: The Gemini SDK's Schema type (`@google/generative-ai`
- * `dist/types/function-calling.d.ts`) is a closed set of fields allowing only `type`, `properties`,
- * `description`, `required`, `nullable`, `format`, `enum`, `items`, `minItems`, and `maxItems`.
+ * **Why this is needed**: `parameters` takes the `Schema` type of the Gemini API, a closed subset of OpenAPI.
  * It has no `additionalProperties`, and the Google server rejects it as an unknown field with
  * `400 Bad Request`.
  * All sponge tool schemas are defined with `Type.Object(..., { additionalProperties: false })`, so
@@ -17,6 +15,9 @@
  * way (`Unknown name "const"`). A union whose members are all `const` of one primitive type is folded
  * into `{ type, enum }`; a lone `const` becomes a one-value `enum`. Any other `anyOf` is left as-is so
  * its meaning is never changed silently.
+ *
+ * **Limit**: the SDK (`@google/genai`) converts this schema once more and throws, before any request, on a node with
+ * both `type` and `anyOf`. No sponge tool has one; `executor-wire.test.ts` sends every built-in tool through the SDK.
  */
 import { isRecord } from "../../../contracts/parse.js";
 

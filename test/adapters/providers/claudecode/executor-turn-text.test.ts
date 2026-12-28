@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { ClaudeCodeAttemptExecutor } from "../../../../src/adapters/providers/claudecode/executor.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
-import { stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, stubMcp } from "../../../helpers/claudecode-mcp.js";
 
 vi.mock("node:child_process", () => ({ spawn: vi.fn() }));
 vi.mock("node:fs/promises", () => ({
@@ -37,9 +37,9 @@ async function run(...lines: object[]) {
     return child as unknown as ReturnType<typeof spawn>;
   });
   const chunks: string[] = [];
-  const output = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute({
+  const output = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute({
     runId: "r1", sessionId: "s1", attempt: 1, provider: "claudecode", model: "cc-sonnet", history: [], turn: "hi",
-    sessionKey: normalizeStoreSessionKey("project:main:test"), abortSignal: new AbortController().signal,
+    sessionKey: normalizeStoreSessionKey("project:main:test"), abortSignal: new AbortController().signal, workingDir: "/tmp",
     onChunk: (text) => chunks.push(text),
   });
   expect(output.assistantText).toBe(chunks.join(""));

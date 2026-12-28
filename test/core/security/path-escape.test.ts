@@ -79,6 +79,47 @@ describe("guessBashMode — T-B64", () => {
   });
 });
 
+/** T-2275 — `readlink` 는 링크가 가리키는 곳을 출력할 뿐이라 읽기다. 쓰기가 섞인 줄과 다른 명령은 그대로 쓰기다. */
+describe("guessBashMode — readlink (T-2275)", () => {
+  it.each([
+    "readlink /o/x",
+    "readlink -f /o/x",
+    "readlink -n /o/x",
+    "/usr/bin/readlink /o/x",
+    "readlink /o/x; ls /o",
+    "readlink /o/x | head",
+  ])("B1 %j → read", (command) => {
+    expect(guessBashMode(command, READONLY_COMMANDS)).toBe("read");
+  });
+
+  it.each([
+    "readlink /o/x > /o/y",
+    "readlink /o/x >> /o/y",
+    "readlink /o/x | tee /o/y",
+    "readlink /o/x; rm /o/x",
+    "readlink /o/x && rm /o/x",
+    "readlink /o/x\nrm /o/x",
+    "readlink $(rm /o/x)",
+    "readlink `rm /o/x`",
+    "sudo readlink /o/x",
+    "nice readlink /o/x",
+  ])("B2 %j → write", (command) => {
+    expect(guessBashMode(command, READONLY_COMMANDS)).toBe("write");
+  });
+
+  it.each([
+    "stat /o/x",
+    "realpath /o/x",
+    "file /o/x",
+    "diff /o/x /o/y",
+    "sort /o/x",
+    "readlinkx /o/x",
+    "greadlink /o/x",
+  ])("B3 %j → write", (command) => {
+    expect(guessBashMode(command, READONLY_COMMANDS)).toBe("write");
+  });
+});
+
 /**
  * T-293 — `;`·`|`·`&&` 로 이은 읽기 명령은 읽기다(명세 PM-21·PM-22 가 이어 붙인 읽기에서도 지켜지게).
  * 하나라도 애매하면 지금처럼 쓰기로 떨어진다 — 쓰기를 읽기로 푸는 모양을 먼저 고정한다(R-1).
@@ -681,5 +722,62 @@ describe("T-1909 쓰기 추정·쓰기 대상 불변", () => {
 
   it("T-1909 W-5 grep 은 여전히 읽기로 추정된다", () => {
     expect(guessBashMode("grep -n '/foo/' x.md", READONLY_COMMANDS)).toBe("read");
+  });
+});
+
+describe("listRemovalTargets — 다시 읽어도 같은 글인 낱말에서 끝난다 (T-2303)", () => {
+  const params = { homeDir: "/h" };
+  const FLAGS = [{}, { entryOnly: true }, { followingOnly: true }, { sourcesOnly: true }, { destinationsOnly: true }];
+  const targets = (command: string) => listRemovalTargets(command, params);
+
+  it.each([
+    ['rm "${x:-a b}"', "rm $X"],
+    ["rm ${a b}", "rm $X"],
+    ["rm ${x:-/a b}", "rm $X"],
+    ['rm "${a b"', "rm $X"],
+    ["mv ${x:-/a b} /opt/k", "mv $X /opt/k"],
+    ["mv /opt/k ${x:-/a b}", "mv /opt/k $X"],
+  ])("A1 %j 는 던지지 않고 %j 와 같다", (command, variable) => {
+    for (const flags of FLAGS) {
+      expect(listRemovalTargets(command, { ...params, ...flags })).toEqual(
+        listRemovalTargets(variable, { ...params, ...flags }),
+      );
+    }
+    expect(targets(command)).not.toContain("/a");
+  });
+
+  it.each([
+    "rm ${a b} /opt/k",
+    "rm /opt/k ${a b}",
+    'rm "p ${x:-/a b} q" /opt/k',
+    "rm ${a b}; rm /opt/k",
+    "bash -c 'rm ${a b} /opt/k'",
+  ])("A2 %j — 옆 대상은 남는다", (command) => {
+    expect(targets(command)).toEqual(["/opt/k"]);
+  });
+
+  it("A2 중괄호 갈래 옆의 대상도 남는다", () => {
+    expect(targets("rm {${a b},/opt/k}")).toContain("/opt/k");
+  });
+
+  it("A3 다시 읽어 나오던 대상은 그대로다", () => {
+    expect(targets('rm "/opt/a b"')).toEqual(["/opt/a b", "/opt/a"]);
+    expect(targets(`bash -c "bash -c 'rm /opt/k'"`)).toContain("/opt/k");
+    expect(targets("bash -c 'rm -rf /tmp'")).toContain("/tmp");
+  });
+
+  it("A4 여러 모양을 이어도, 깊이 겹쳐도, 되풀이해도 끝난다", () => {
+    const parts = [
+      "${a b}", '"${x:-a b}"', "'${a b}'", "${x:-${y:-a b}}", '"${a b} ${c d}"', "$(echo a b)", "`echo a b`",
+      "$((1 + 2))", '"${a b', "a\\ b",
+    ];
+    const words = [...parts, ...parts.flatMap((a) => parts.map((b) => a + b))];
+    const nested = "${x:-".repeat(50) + "a b" + "}".repeat(50);
+    const commands = [
+      ...words.flatMap((word) => [`rm ${word}`, `mv ${word} /opt/k`, `bash -c 'rm ${word}'`]),
+      `rm ${nested}`,
+      `rm ${'"${x:-a b}" '.repeat(200)}`,
+    ];
+    for (const command of commands) expect(Array.isArray(targets(command)), command).toBe(true);
   });
 });

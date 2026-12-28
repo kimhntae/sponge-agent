@@ -6,10 +6,13 @@ import { PathGrantStore } from "../../../src/app/security/path-grant-store.js";
 import { resolvePathBoundary, type ResolvedPathBoundary } from "../../../src/app/security/sandbox-resolver.js";
 import { PathBoundaryPolicy } from "../../../src/app/security/policies/path-boundary-policy.js";
 import { DEFAULT_SANDBOX_CONFIG } from "../../../src/contracts/config/sandbox-config.js";
+import type { InputTrust } from "../../../src/contracts/projects/context.js";
 import type { RequestPathApproval } from "../../../src/contracts/security/approval.js";
 import type { PolicyContext } from "../../../src/contracts/security/tool-policy.js";
 import { declarePathsFor } from "../../../src/adapters/tools/path-declarations.js";
 import { toAbsolute } from "../../../src/adapters/tools/fs/shared.js";
+import { buildBwrapPlan, describeBwrapUnsupported } from "../../../src/core/security/bwrap-plan.js";
+import { effectiveAccess } from "../../helpers/bwrap-effect.js";
 import { dataLayout, type DataLayout } from "../../../src/core/config/data-layout.js";
 import { InMemoryStructuredLogger } from "../../../src/platform/observability/structured-logger.js";
 import { ProjectStore } from "../../../src/platform/projects/store.js";
@@ -36,12 +39,15 @@ let home: string;
 
 const SESSION = "project:daily:cli";
 
-function boundary(opts: { bypassOn?: boolean; grants?: PathGrantStore } = {}): ResolvedPathBoundary {
+function boundary(
+  opts: { bypassOn?: boolean; grants?: PathGrantStore; trust?: InputTrust; tempZoneRoots?: string[] } = {},
+): ResolvedPathBoundary {
   return resolvePathBoundary({
     config: DEFAULT_SANDBOX_CONFIG,
     homeDir: HOME,
     spongeDataDir: DATA,
-    trust: "live-owner",
+    trust: opts.trust ?? "live-owner",
+    ...(opts.tempZoneRoots ? { tempZoneRoots: opts.tempZoneRoots } : {}),
     gatewayPort: null,
     guideDir: null,
     bundledSkillsDir: null,
@@ -219,6 +225,86 @@ describe("PM-06 봉인 구역 — 새 배치", () => {
   it("PM-10 다른 프로젝트의 폴더는 여전히 닿지 않는다", () => {
     expect(fileVerdict(read(path.join(store.projectDir("other"), "memory.md")))).toBe("deny");
     expect(fileVerdict(write(path.join(store.projectDir("other"), "memory.md")))).toBe("deny");
+  });
+});
+
+describe.each([
+  { what: "T-2366 claude 가 읽을 파일의 폴더", key: "cliFilesDir", names: ["sponge-mcp-a.json", "sponge-sp-b.txt"] },
+  { what: "T-2367 리눅스 셸 격리가 읽을 파일의 폴더", key: "sandboxFilesDir", names: ["sponge-bwrap-a/seccomp.bpf", "sponge-bwrap-b/x"] },
+] as const)("PM-35 PM-06 $what — 임시 구역이 열려 있어도 닫혀 있다", ({ key, names }) => {
+  let dir: string;
+  let zone: string;
+  let files: string[];
+  beforeEach(() => {
+    dir = layout[key];
+    zone = path.join(tmp, "zone");
+    files = names.map((name) => path.join(dir, name));
+    for (const file of [...files, path.join(zone, "evil")]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "x", "utf-8");
+    }
+  });
+  const expectClosed = (b: ResolvedPathBoundary): void => {
+    for (const file of files) {
+      expect(fileVerdict(read(file), b), file).toBe("deny");
+      expect(fileVerdict(write(file), b), file).toBe("deny");
+      expect(fileVerdict({ path: file, mode: "delete" }, b), file).toBe("deny");
+    }
+    const { writePaths, denyWritePaths } = b.spec;
+    const covers = (outer: string, inner: string): boolean => inner === outer || inner.startsWith(`${outer}${path.sep}`);
+    expect(writePaths.filter((p) => covers(p, dir) || covers(dir, p))).toEqual([]);
+    expect(denyWritePaths.some((p) => covers(p, dir))).toBe(true);
+  };
+
+  it("B2·B4 파일 도구의 읽기·쓰기·삭제가 어느 신뢰에서도, bypass 로도 거부된다", () => {
+    const tempZoneRoots = [zone];
+    // 구역이 실제로 켜져 있어야 뜻이 있다.
+    expect(fileVerdict(write(path.join(zone, "evil")), boundary({ tempZoneRoots }))).toBe("allow");
+    for (const trust of ["live-owner", "deferred-owner", "third-party"] as const) expectClosed(boundary({ trust, tempZoneRoots }));
+    expectClosed(boundary({ bypassOn: true, tempZoneRoots }));
+  });
+
+  it("B4 영구 쓰기 승인이 기록돼 있어도 열리지 않는다", () => {
+    const grants = new PathGrantStore({ notApplied: () => [], manifests: store, logger: new InMemoryStructuredLogger() });
+    grants.add(normalizeStoreSessionKey(SESSION), [{ path: dir, mode: "write" }], "persistent", "cli");
+    expectClosed(boundary({ grants, tempZoneRoots: [zone] }));
+  });
+
+  it("B3 bash 의 읽기·쓰기·삭제·이동이 묻지 않고 거부된다 — 폴더째 옮기기 포함", async () => {
+    const b = boundary({ tempZoneRoots: [zone] });
+    for (const file of files) {
+      for (const command of [
+        `cat ${file}`, `echo x > ${file}`, `rm ${file}`, `mv ${file} ${zone}/x`,
+        `mv ${dir} ${zone}/d`, `cp ${zone}/evil ${file}`,
+      ]) {
+        expect(await bashVerdict(command, b), command).toEqual({ verdict: "deny", asked: 0 });
+      }
+    }
+  });
+
+  it("B5 임시 구역의 링크를 거쳐도 거부된다", () => {
+    const b = boundary({ tempZoneRoots: [zone] });
+    fs.symlinkSync(dir, path.join(zone, "link"));
+    const via = toAbsolute(home, path.join(zone, "link", names[0]), HOME);
+    expect(fileVerdict(read(via), b)).toBe("deny");
+    expect(fileVerdict(write(via), b)).toBe("deny");
+  });
+});
+
+describe("PM-35 T-2367 리눅스 마운트 계획", () => {
+  it.each(["live-owner", "deferred-owner", "third-party"] as const)("P4 %s 셸에는 보조 폴더가 있는 자리의 이름도 나오지 않는다", (trust) => {
+    const auxDir = path.join(layout.sandboxFilesDir, "sponge-bwrap-x");
+    fs.mkdirSync(auxDir, { recursive: true });
+    const planned = buildBwrapPlan(boundary({ trust }).spec, {
+      arch: "x64",
+      auxDir,
+      pathKind: (p) => (fs.existsSync(p) ? (fs.statSync(p).isDirectory() ? "dir" : "file") : "missing"),
+      listDir: (dir) =>
+        fs.readdirSync(dir, { withFileTypes: true }).map((entry) => ({ name: entry.name, kind: entry.isDirectory() ? "dir" : "file" })),
+    });
+    if (!planned.ok) throw new Error(describeBwrapUnsupported(planned.error));
+    expect(planned.plan.args.filter((arg) => arg.includes(layout.sandboxFilesDir))).toEqual([]);
+    expect(effectiveAccess(planned.plan.args, path.join(auxDir, "seccomp.bpf"))).toEqual({ read: false, write: false });
   });
 });
 

@@ -3,26 +3,24 @@
  *
  * Recognizes a Gemini request whose connection failed before any response came (T-1982).
  *
- * The SDK (`@google/generative-ai` 0.24.1) drops the error `fetch` threw: what is left is its base class and the
- * sentence below, with no `cause` and no code. Both must match exactly, because the neighbors are close: an HTTP error
- * and an abort are subclasses of the same class, and an address that cannot be parsed has the same sentence with
- * another ending. No part of the sentence can hold model output. Measured 2026-12-13: a refused connection, a failed
- * name lookup, a failed TLS handshake and a connection closed before the response all end this way.
+ * The SDK (`@google/genai` 3.12.0) lets the error of Node's `fetch` through as it is: a `TypeError` that says
+ * "fetch failed", with the reason in `cause`. An HTTP error is the SDK's `ApiError` with a `status`, an abort is an
+ * `AbortError`, and an address that cannot be parsed is a `TypeError` with another sentence. `core/models/failover.ts`
+ * reads network codes down the `cause` chain, but not undici's own (`UND_ERR_SOCKET`, a connection closed before the
+ * response), so the sentence decides here and the code only goes into the message for the log.
  *
- * A stream that breaks after the response began is left as it is: the SDK says "Error reading from the stream" for
- * every reading error, so a cut connection cannot be told from a broken response.
+ * The executor asks only about opening the stream. One that breaks after the response began says "terminated" and is
+ * left as it is: part of the answer did arrive.
  *
  * Limit: a server that accepts the connection and never answers until Node gives up also reads as "fetch failed".
- *
- * The class is read by name, as `core/models/failover.ts` does for the other SDKs.
  */
 import { ProviderConnectionError } from "../../../contracts/providers/connection-failure.js";
 
-const FETCH_FAILED = /^\[GoogleGenerativeAI Error\]: Error fetching from \S+: fetch failed$/;
+const FETCH_FAILED = "fetch failed";
 
 /** The error as a `ProviderConnectionError` when the request never got a response; any other value comes back as is. */
 export function asConnectionFailure(error: unknown): unknown {
-  if (!(error instanceof Error) || error.constructor.name !== "GoogleGenerativeAIError") return error;
-  if ((error as { status?: unknown }).status !== undefined) return error;
-  return FETCH_FAILED.test(error.message) ? new ProviderConnectionError(error.message) : error;
+  if (!(error instanceof TypeError) || error.message !== FETCH_FAILED || "status" in error) return error;
+  const code = (error.cause as { code?: unknown } | undefined)?.code;
+  return new ProviderConnectionError(typeof code === "string" ? `${FETCH_FAILED} (${code})` : FETCH_FAILED);
 }

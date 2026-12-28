@@ -28,12 +28,17 @@ import { UsageAggregator } from "../../../platform/observability/usage.js";
 import { createWakeSignal } from "../../../platform/clock/wake-signal.js";
 import { createNetworkSignal } from "../../../platform/network/network-signal.js";
 import { getDefaultDataLayout } from "../../../platform/config/default-paths.js";
+import { narrowToOwner } from "../../../platform/fs/owner-only-dir.js";
+import { isNotFound } from "../../../platform/fs/errors.js";
+import { errorMessage, hasErrorCode } from "../../../contracts/errors.js";
 import {
   describeCorruptConfigStart,
   describeCorruptReason,
   readConfigSnapshot,
   type ConfigCorruptReason,
 } from "../../../platform/config/config-file.js";
+import { readDeveloperTools } from "../../../platform/process/developer-tools.js";
+import { agentTempDir } from "../../../platform/sandbox/agent-temp-dir.js";
 import { localeFromConfig, type OsLocaleDeps } from "../../../platform/locale/os-locale.js";
 import { parseInjectionScanConfig } from "../../../contracts/config/wizard-config.js";
 import { configIssuePath } from "../../../contracts/config/provider-channel-config.js";
@@ -112,6 +117,31 @@ export async function assembleFoundation(
   for (const dir of [dataLayoutPaths.oneshotCliWorkDir, dataLayoutPaths.webSearchCliWorkDir]) {
     await mkdir(dir, { recursive: true, mode: 0o700 });
   }
+  // The one place that narrows sponge's own folders. sponge makes them owner-only; older builds made them with the
+  // process umask (755), so the ones already there are narrowed here, before any later piece reads them. A missing one
+  // is not made. A failure does not stop the start: the folder still works, and the security audit keeps warning about
+  // it. The exception is something other than a folder where every project's conversations go: no project could be
+  // stored, so the start is refused. That folder comes last, so a refusal leaves the others narrowed.
+  for (const dir of [
+    dataLayoutPaths.root,
+    dataLayoutPaths.configDir,
+    dataLayoutPaths.stateDir,
+    dataLayoutPaths.projectsDir,
+    dataLayoutPaths.sharedDir,
+    dataLayoutPaths.projectStatesDir,
+  ]) {
+    try {
+      await narrowToOwner(dir);
+    } catch (err) {
+      if (isNotFound(err)) continue;
+      if (dir === dataLayoutPaths.projectStatesDir && hasErrorCode(err, "ENOTDIR")) throw err;
+      logger.warn("data.dir_not_narrowed", {
+        path: dir,
+        error: errorMessage(err),
+        message: "Other users' access to this sponge folder could not be removed; the Gateway starts anyway.",
+      });
+    }
+  }
 
   // Built only from a config that read cleanly (or no file): never from a corrupt one read as `{}`.
   const env = await loadEnv(configSnapshot.raw);
@@ -174,6 +204,11 @@ export async function assembleFoundation(
   // is already a realpath (declare-paths-realpath), so it must be normalized here too. Otherwise symlink
   // differences like macOS `/var` vs `/private/var` make the home folder or its direct children misjudged.
   const userHome = realpathOrSelf(homedir());
+  // macOS only: the developer tool cache no session may write, and the folder of the real `git` for the agent's shells.
+  // Read once here; the session executor takes the first value and the shell manager the second.
+  const developerTools = await readDeveloperTools({ logger });
+  // The agents' own `$TMPDIR` (T-2345). The session executor judges with it and the shell manager starts shells with it.
+  const agentTemp = agentTempDir({ dataDir: dataLayoutPaths.root, logger });
   // Shutdown `release` and the pid-file write after the port is claimed see the same path; this is path
   // math, no IO.
   const gatewayPidPath = dataLayoutPaths.gatewayPidFile;
@@ -207,6 +242,8 @@ export async function assembleFoundation(
     locale,
     injectionScan,
     gatewayWorkingDir,
+    developerTools,
+    agentTemp,
     gatewayPidPath,
     toolPolicy,
     skeletonNamesCell,

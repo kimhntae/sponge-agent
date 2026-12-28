@@ -64,11 +64,12 @@ if (process.env["SPONGE_WRITE_SANDBOX_BASELINE"] === "1") {
 const baseline = JSON.parse(fs.readFileSync(FIXTURE, "utf8")) as Record<string, Shape>;
 
 describe("샌드박스 프로파일 — 규칙 줄은 고정값과 같다", () => {
-  it("고정값이 옵션 조합 전부를 담고, 조합들이 주석의 아홉 자리를 다 지난다", () => {
+  it("고정값이 옵션 조합 전부를 담고, 조합들이 주석의 열 자리를 다 지난다", () => {
     expect(Object.keys(baseline).sort()).toEqual(Object.keys(SPECS).sort());
     const comments = new Set(Object.values(SPECS).flatMap((spec) => buildSeatbeltProfile(spec).split("\n").filter((line) => line.startsWith(";"))));
     // 2026-11-09 T-1167: 이전 기대값은 8 — 모든 프로필에 키체인 주석 한 줄이 더해졌다.
-    expect(comments.size).toBe(9);
+    // 2026-12-27 T-2360: 이전 기대값은 9 — 네트워크가 있는 모든 프로필에 unix 소켓 주석 한 줄이 더해졌다.
+    expect(comments.size).toBe(10);
   });
 
   it.each(Object.keys(SPECS))("SB-1 %s — 주석을 뺀 줄이 바이트까지 같다", (name) => {

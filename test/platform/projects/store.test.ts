@@ -21,6 +21,7 @@ import { REQUIRED_PROJECT_MD_HEADINGS } from "../../../src/platform/projects/tem
 import { lintProject } from "../../../src/core/projects/lint.js";
 import { InMemoryStructuredLogger } from "../../../src/platform/observability/structured-logger.js";
 import { findJsonSyntaxPosition } from "../../../src/core/text/json-syntax-error.js";
+import { checkFsPermissions } from "../../../src/platform/security/fs-audit.js";
 import { BROKEN_JSON_WITH_MARK, JSON_MARK, withQuotingJsonParser } from "../../helpers/broken-json.js";
 
 let dataDir: string;
@@ -1983,5 +1984,59 @@ describe("T-1725 레지스트리·manifest 의 parse 이유는 위치만", () =>
     expect(updated).toStrictEqual(expected);
     expect(JSON.stringify([loaded, updated, logger.snapshot()])).not.toContain(JSON_MARK);
     expect(readFileSync(file, "utf-8")).toBe(content);
+  });
+});
+
+describe("ProjectStore — 프로젝트 상태 폴더의 권한 (T-2330)", () => {
+  // The usual umask, whatever the runner has: under 077 the folder would be owner-only by itself.
+  let umask: number;
+  beforeEach(() => {
+    umask = process.umask(0o022);
+  });
+  afterEach(() => {
+    process.umask(umask);
+  });
+
+  const statesDir = () => path.join(dataDir, "state", "projects");
+  const mode = () => statSync(statesDir()).mode & 0o777;
+
+  it("WG-40 프로젝트를 만들면 state/projects 가 소유자 전용이다", () => {
+    expect(store.createProject({ name: "one", tone: "calm" }).ok).toBe(true);
+    expect(mode()).toBe(0o700);
+    expect(store.createProject({ name: "two", tone: "calm" }).ok).toBe(true);
+    expect(mode()).toBe(0o700);
+  });
+
+  it("WG-41 그 폴더에는 권한 경고가 없고, 755 로 넓히면 경고가 있다", async () => {
+    store.createProject({ name: "one", tone: "calm" });
+    const warnings = async () => {
+      const paths = { stateDir: path.join(dataDir, "state"), configPath: path.join(dataDir, "none.json"), sessionsDir: statesDir() };
+      return (await checkFsPermissions(paths, "en")).filter((f) => f.checkId === "fs.sessions-dir-permissions");
+    };
+    expect(await warnings()).toHaveLength(0);
+    chmodSync(statesDir(), 0o755);
+    expect(await warnings()).toHaveLength(1);
+  });
+});
+
+describe("데이터 폴더를 처음 만드는 자리 — 프로젝트·공유 구역 (T-2337)", () => {
+  const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
+  let umask: number;
+  beforeEach(() => {
+    umask = process.umask();
+  });
+  afterEach(() => {
+    process.umask(umask);
+  });
+
+  it.each([0o022, 0o002])("SA-14·SA-15 umask %o — 만든 폴더는 700, 있던 폴더는 그대로", (mask) => {
+    process.umask(mask);
+    chmodSync(dataDir, 0o755);
+    const made = path.join(dataDir, "by-project");
+    expect(new ProjectStore({ dataDir: made }).createProject({ name: "one", tone: "calm" }).ok).toBe(true);
+    expect([dataDir, made, path.join(made, "projects"), path.join(made, "state")].map(mode)).toEqual(["755", "700", "700", "700"]);
+    const zone = path.join(dataDir, "by-zone");
+    new ProjectStore({ dataDir: zone }).ensureSharedZone();
+    expect([zone, path.join(zone, "shared")].map(mode)).toEqual(["700", "700"]);
   });
 });

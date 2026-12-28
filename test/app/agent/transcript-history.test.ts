@@ -1946,3 +1946,94 @@ describe("historyWindowFor — 예약은 지난 실행을 최근 몇 건만 싣�
     expect(cut([...seedPair, ...turns(12)], 20, 5)).toEqual([...seedPair, ...turns(6, 6)]);
   });
 });
+
+describe("지난 턴의 그림 결과 (T-1951)", () => {
+  type ToolLine = Extract<TranscriptEntry, { role: "tool" }>;
+  const SAID = MODEL_COPY.results.browser;
+  const PAST = MODEL_COPY.messages.pastPicture;
+  const REF = "2a0a6e23#1";
+  const shot = (result: string = SAID.screenshotShown, over: Partial<ToolLine> = {}): ToolLine => ({
+    role: "tool", toolName: "browser_screenshot", input: {}, result, runId: RUN_X, callNo: 1, ...over,
+  });
+  const turn = (runId: string, ...lines: ToolLine[]): TranscriptEntry[] => [
+    { role: "user", text: "찍어 줘", runId }, ...lines.map((line) => ({ ...line, runId })), { role: "assistant", text: "ok", runId },
+  ];
+  const render = (entries: readonly HistoryLine[], view: HistoryView = {}): string => toolLinesOf(buildHistoryMessages(entries, null, view)[0]);
+  const times = (text: string, part: string): number => text.split(part).length - 1;
+  const picked = fillTemplate(SAID.imagesPicked, { labels: "3, 2.2" });
+  const pastPicked = fillTemplate(PAST.imagesPicked, { labels: "3, 2.2" });
+  const filler = "Not shown.\n".repeat(200);
+  /** 문장이 앞 900자 안인 결과와 빠진 가운데인 결과. */
+  const inHead = `${picked}\n${filler}`;
+  const inGap = `${filler.slice(0, 1099)}\n${picked}\n${filler}`;
+  const TRACE = (total: number): string => renderToolNames(fillTemplate(MODEL_COPY.messages.toolHistory.trace, { total, ref: REF }), bareToolName);
+
+  it("H1 뒤따른다는 말 대신 지난 문장과 안내가 실린다 — 이름 표기가 달라도 같다", () => {
+    const outcome = `→ result: ${PAST.screenshotShown} ${PAST.note}]`;
+    expect(render(turn(RUN_X, shot()))).toBe(`[tool use: browser_screenshot({}) ${outcome}`);
+    expect(render(turn(RUN_X, shot()), { toolName: spongeMcpToolName })).toBe(`[tool use: ${spongeMcpToolName("browser_screenshot")}({}) ${outcome}`);
+  });
+
+  it("H2 긴 결과도 안내가 끝에 한 번 있고, 빠진 자리 표시는 저장된 원문 기준이다", () => {
+    for (const result of [inHead, inGap]) {
+      const text = render(turn(RUN_X, shot(result)));
+      const expected = cutResult(result, REF).replace(picked, pastPicked);
+      expect(text).toBe(`[tool use: browser_screenshot({}) → result: ${expected} ${PAST.note}]`);
+      expect(times(text, PAST.note)).toBe(1);
+    }
+    expect(render(turn(RUN_X, shot(inHead)))).toContain(pastPicked);
+  });
+
+  it("H3 표시의 참조와 offset 으로 읽으면 원문이 이어지고, 저장된 글은 원래 문장이다", () => {
+    for (const result of [inHead, inGap]) {
+      const entries = turn(RUN_X, shot(result));
+      const gap = /ref (\S+), offset (\d+)\]/.exec(render(entries))!;
+      const stored = toolEntryText(findToolEntry(entries, parseToolOutputRef(gap[1]!)!)!, "result");
+      expect(stored).toBe(result);
+      expect(result.slice(0, 900) + stored.slice(Number(gap[2]))).toBe(result);
+      expect(stored).toContain(picked);
+      expect(stored).not.toContain(PAST.note);
+    }
+  });
+
+  it("H4 흔적으로 줄인 줄에도 안내가 붙고 흔적 문구는 그대로다", () => {
+    const outcome = `→ result: ${TRACE(inHead.length)} ${PAST.note}]`;
+    expect(render(pastToolLinesAsTraces(turn(RUN_X, shot(inHead)), RUN_Y))).toBe(`[tool use: browser_screenshot({}) ${outcome}`);
+    const entries = [...turn(RUN_X, shot(inHead)), ...turn(RUN_Y), ...turn("third-run-0000")];
+    expect(render(olderToolLinesAsTraces(entries, 1, { limit: undefined, step: 1 }))).toBe(`[tool use: browser_screenshot({}) ${outcome}`);
+  });
+
+  it("H5 짧아서 흔적이 되지 않는 오래된 줄도 지난 문장이다", () => {
+    expect(render(pastToolLinesAsTraces(turn(RUN_X, shot()), RUN_Y))).toBe(
+      `[tool use: browser_screenshot({}) → result: ${PAST.screenshotShown} ${PAST.note}]`,
+    );
+  });
+
+  it("H6 저장된 줄은 바뀌지 않고 두 번 실어도 같다", () => {
+    for (const entries of [turn(RUN_X, shot()), turn(RUN_X, shot(inHead)), pastToolLinesAsTraces(turn(RUN_X, shot(inHead)), RUN_Y)]) {
+      const before = structuredClone(entries);
+      const first = render(entries);
+      expect(render(entries)).toBe(first);
+      expect(entries).toEqual(before);
+    }
+  });
+
+  it("H7 그림이 딸린 줄에만 안내가 붙는다 — 실패·다른 도구·끊긴 줄은 그대로", () => {
+    const failed = fillTemplate(SAID.screenshotNoPictureNotKept, { detail: "too large" });
+    const text = render(
+      turn(
+        RUN_X,
+        shot(),
+        shot(failed, { callNo: 2 }),
+        shot(SAID.screenshotShown, { toolName: "bash", callNo: 3 }),
+        shot("", { callNo: 4, cutOff: "aborted" }),
+      ),
+    );
+    expect(text.split("\n")).toEqual([
+      `[tool use: browser_screenshot({}) → result: ${PAST.screenshotShown} ${PAST.note}]`,
+      `[tool use: browser_screenshot({}) → result: ${failed}]`,
+      `[tool use: bash({}) → result: ${SAID.screenshotShown}]`,
+      `[tool use: browser_screenshot({}) → ${fillTemplate(MODEL_COPY.messages.toolHistory.cutOff, { why: "aborted" })}]`,
+    ]);
+  });
+});

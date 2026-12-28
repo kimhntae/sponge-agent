@@ -18,7 +18,7 @@ vi.mock("node:fs/promises", () => ({
 }));
 
 import { spawn } from "node:child_process";
-import { stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, stubMcp } from "../../../helpers/claudecode-mcp.js";
 
 function makeChild() {
   const child = new EventEmitter() as EventEmitter & {
@@ -45,8 +45,8 @@ function makeChild() {
 }
 
 const spec = makeSandboxSpec({ writePaths: ["/tmp"] });
-const linuxNoSocat: KernelSandbox = { backend: "linux-bwrap", tools: { bwrap: "/usr/bin/bwrap", slirp4netns: "/usr/bin/slirp4netns" }, spec };
-const linuxSocat: KernelSandbox = { backend: "linux-bwrap", tools: { bwrap: "/usr/bin/bwrap", slirp4netns: "/usr/bin/slirp4netns", socat: "/usr/bin/socat" }, spec };
+const linuxNoSocat: KernelSandbox = { backend: "linux-bwrap", tools: { bwrap: "/usr/bin/bwrap", slirp4netns: "/usr/bin/slirp4netns" }, launchFilesDir: "/unused", spec };
+const linuxSocat: KernelSandbox = { backend: "linux-bwrap", tools: { bwrap: "/usr/bin/bwrap", slirp4netns: "/usr/bin/slirp4netns", socat: "/usr/bin/socat" }, launchFilesDir: "/unused", spec };
 const mac: KernelSandbox = { backend: "macos-seatbelt", spec };
 
 function input(kernel: KernelSandbox | undefined): AttemptInput {
@@ -77,7 +77,7 @@ describe("ClaudeCodeAttemptExecutor — claudecode.sandbox.skipped (T-176 F-2)",
 
   it("W-1·W-4 한 인스턴스로 socat 없는 Linux run 2회 → warn 정확히 1건, 사유에 socat, run 은 끝까지 간다", async () => {
     const logger = new InMemoryStructuredLogger();
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger });
     await expect(executor.execute(input(linuxNoSocat))).resolves.toBeDefined();
     await expect(executor.execute(input(linuxNoSocat))).resolves.toBeDefined();
     const entries = skipped(logger);
@@ -87,22 +87,22 @@ describe("ClaudeCodeAttemptExecutor — claudecode.sandbox.skipped (T-176 F-2)",
     // Settings carry no sandbox block: the CLI must not refuse to start.
     for (const call of vi.mocked(spawn).mock.calls) {
       const args = call[1] as string[];
-      expect(JSON.parse(args[args.indexOf("--settings") + 1]!)).toEqual({ language: "" });
+      expect(JSON.parse(args[args.indexOf("--settings") + 1]!)).toEqual({ language: "", permissions: { deny: ["Read(//**)"] } });
     }
   });
 
   it("W-2 새 인스턴스는 다시 1건을 남긴다 — 상태가 모듈 전역이 아니다", async () => {
     const first = new InMemoryStructuredLogger();
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger: first }).execute(input(linuxNoSocat));
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger: first }).execute(input(linuxNoSocat));
     const second = new InMemoryStructuredLogger();
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger: second }).execute(input(linuxNoSocat));
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger: second }).execute(input(linuxNoSocat));
     expect(skipped(first)).toHaveLength(1);
     expect(skipped(second)).toHaveLength(1);
   });
 
   it("W-3 macOS · socat 있는 Linux · 커널 없음은 0건", async () => {
     const logger = new InMemoryStructuredLogger();
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger });
     for (const kernel of [mac, linuxSocat, undefined]) await executor.execute(input(kernel));
     expect(skipped(logger)).toHaveLength(0);
   });

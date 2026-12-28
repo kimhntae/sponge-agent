@@ -165,6 +165,14 @@ describe("agent-handlers — agent 는 검증한 필드만 런타임에 넘긴�
     expect(result).toBe(MANUAL_RESPONSE);
   });
 
+  it("C6 밖에서 보낸 typed 는 넘기지 않는다 — 연결 없음·있음 (T-2289)", async () => {
+    const { handlers, runCalls, startCalls, connection } = capture();
+    await handlers["agent"]!({ ...allowed, typed: true });
+    expect(await handlers["agent"]!({ ...allowed, typed: true }, connection)).toBe(MANUAL_RESPONSE);
+    expect(runCalls).toEqual([allowed]);
+    expect(startCalls).toEqual([allowed]);
+  });
+
   it("C5 선택 필드가 없으면 message 키 하나만 넘긴다", async () => {
     const { handlers, runCalls, startCalls, connection } = capture();
     await handlers["agent"]!({ message: "hi" });

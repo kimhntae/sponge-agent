@@ -5,22 +5,8 @@
  * Throws CredentialDetectedError on first detection.
  */
 import { scanForCredentials } from "../../core/security/credential-patterns.js";
-import type { CredentialScanner } from "../../contracts/security/monitor.js";
+import { CredentialDetectedError, type CredentialScanner } from "../../contracts/security/monitor.js";
 import type { StructuredLogger } from "../../platform/observability/structured-logger.js";
-
-/**
- * Thrown when a credential pattern is detected in LLM output.
- * Callers should treat this as a fatal run error.
- */
-export class CredentialDetectedError extends Error {
-  readonly patternName: string;
-
-  constructor(patternName: string) {
-    super(`Credential pattern detected: ${patternName}`);
-    this.name = "CredentialDetectedError";
-    this.patternName = patternName;
-  }
-}
 
 export class CredentialMonitor implements CredentialScanner {
   private readonly logger: StructuredLogger | undefined;

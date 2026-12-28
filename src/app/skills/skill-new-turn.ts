@@ -1,8 +1,11 @@
 /**
  * app/skills/skill-new-turn.ts
  *
- * The user turn `/skills new <name>` puts into the conversation: an instruction to draft that skill. It is read by
- * the model, not shown as UI copy, so it does not follow the display language.
+ * The user turn `/skills new <name> [purpose]` puts into the conversation: an instruction to draft that skill. It is
+ * read by the model, not shown as UI copy, so it does not follow the display language.
+ *
+ * The purpose is the user's own text, so it stays out of the instruction: it goes last, after a line saying whose
+ * words follow, and is added once every placeholder is filled — a `{{...}}` the user typed is left as typed.
  *
  * The sentence names the `skill_create` tool, and the name a model calls it by depends on the provider (the MCP
  * bridge's model knows only `mcp__sponge__skill_create`). The CLI does not know the provider, so it asks the Gateway
@@ -22,12 +25,17 @@ import { bareToolName, renderToolNames } from "../../core/tools/tool-name-placeh
 import { fillTemplate } from "../../core/text/template.js";
 import type { StructuredLogger } from "../../platform/observability/structured-logger.js";
 
-/** Builds the `/skills new` turn for a skill name. */
-export type SkillNewTurn = (name: string) => Promise<string>;
+/** Builds the `/skills new` turn for a skill name, with what the user wrote about the skill if anything. */
+export type SkillNewTurn = (name: string, purpose?: string) => Promise<string>;
 
 /** The sentence for one naming — pure, for callers that already know the provider. */
 export function skillNewInstruction(name: string, naming = bareToolName): string {
   return renderToolNames(fillTemplate(MODEL_COPY.messages.skillNew.instruction, { name }), naming);
+}
+
+/** The whole turn when the user wrote a purpose: the filled instruction, then the user's text unchanged. */
+export function skillNewMessage(instruction: string, purpose: string): string {
+  return `${instruction}\n\n${MODEL_COPY.messages.skillNew.purpose}\n${purpose}`;
 }
 
 export function createSkillNewTurn(deps: {
@@ -35,7 +43,7 @@ export function createSkillNewTurn(deps: {
   resolveDefaultModelId: () => Promise<string | undefined>;
   logger: StructuredLogger;
 }): SkillNewTurn {
-  return async (name) => {
+  return async (name, purpose) => {
     let modelId: string | undefined;
     try {
       modelId = await deps.resolveDefaultModelId();
@@ -44,6 +52,7 @@ export function createSkillNewTurn(deps: {
       deps.logger.warn("skill.new.default_model_resolve_failed", { reason: errorMessage(error) });
     }
     const naming = modelId !== undefined ? toolNamingFor(normalizeModelRef(modelId).provider) : bareToolName;
-    return skillNewInstruction(name, naming);
+    const instruction = skillNewInstruction(name, naming);
+    return purpose === undefined ? instruction : skillNewMessage(instruction, purpose);
   };
 }

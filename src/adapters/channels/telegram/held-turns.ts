@@ -21,15 +21,25 @@
  * Lives in memory, like pending approvals: a gateway restart drops it and the user sends the message again.
  * The adapter assembly makes one instance and hands it to every owner.
  */
+import type { PhotoSize } from "grammy/types";
 import { PendingPrompts } from "./pending-prompts.js";
 
 /** Why a message is held. Each tag has one owning module, which alone holds and releases it. */
 export type HeldTurnReason = "topic-project" | "model-reselect";
 
+/**
+ * The pictures of a message, not fetched yet (T-2229): Telegram's file ids per picture, and how many were over the limit.
+ * They are fetched right before the run starts, once the project that keeps them is known.
+ */
+export type TurnPhotos = { readonly pictures: readonly (readonly PhotoSize[])[]; readonly overLimit: number };
+
 /** What it takes to run the held message later, as if it had just arrived. */
 export type HeldTurn = {
   readonly message: string;
   readonly incomingMessageId: number | undefined;
+  readonly photos?: TurnPhotos | undefined;
+  /** Forwarded: once it is let go it still answers no question (T-2255), and the model is told so (T-2256). */
+  readonly forwarded: boolean;
 };
 
 type HeldEntry = { readonly convKey: string; readonly reason: HeldTurnReason; readonly turn: HeldTurn };

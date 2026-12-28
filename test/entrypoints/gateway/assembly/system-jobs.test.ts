@@ -171,7 +171,7 @@ describe("등록과 시작 순서 (R12)", () => {
     makeProjects("alpha");
     const states = new SystemJobStateStore({ dataDir });
     const lastRan = (daysAgo: number) => ({ lastRunAt: new Date(Date.now() - daysAgo * DAY).toISOString(), consecutiveFailures: 0 });
-    states.write("alpha", { distill: lastRan(3), "structure-review": lastRan(30) });
+    states.write("alpha", { distill: lastRan(8), "structure-review": lastRan(30) });
     execute = vi.fn(async () => ({ assistantText: "", usage: { inputTokens: 10, outputTokens: 5, model: "m-1" } }));
     const before = Date.now();
     register(build(), fakeModelDeps().model);

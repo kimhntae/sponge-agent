@@ -306,3 +306,26 @@ describe("T-2166 부 번호 10 이상인 세대", () => {
     expect(result.map((p) => p.profileId)).toEqual(kept);
   });
 });
+
+describe("T-2247 최신 두 세대 + 내장 목록", () => {
+  it.each([
+    [
+      "L1 최신 두 세대에 서버가 주는 내장 모델을 더한다(서버 순서)",
+      ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-helium", "gemini-4-neon"],
+      ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-helium", "gemini-4-neon"],
+    ],
+    ["L2 내장이 아닌 별칭은 빠진다", ["gemini-flash-latest", "gemini-helium", "gemini-4-neon"], ["gemini-helium", "gemini-4-neon"]],
+    ["L3 서버가 주지 않은 내장 모델은 더하지 않는다", ["gemini-3.6-flash"], ["gemini-3.6-flash"]],
+    ["L4 번호 있는 모델이 없어도 내장은 남는다", ["gemini-helium", "gemini-flash-latest"], ["gemini-helium"]],
+    ["L5 남는 게 없으면 전부", ["gemini-flash-latest", "gemini-pro-latest"], ["gemini-flash-latest", "gemini-pro-latest"]],
+  ])("%s", async (_case, listed, kept) => {
+    const models = listed.map((id) => ({
+      name: `models/${id}`,
+      inputTokenLimit: 1_048_576,
+      supportedGenerationMethods: ["generateContent"],
+    }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ models })));
+    const result = await fetchGoogleModelProfiles("test-key", fallback);
+    expect(result.map((p) => p.model)).toEqual(kept);
+  });
+});

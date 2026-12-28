@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { marked, restoreEntries } from "../../../../src/adapters/channels/cli/restore-entries.js";
 import { cliText } from "../../../../src/adapters/channels/cli/cli-text.js";
 import type { TranscriptEntryShape } from "../../../../src/contracts/runtime.js";
+import { COMPACTION_SEED_USER_TEXT } from "../../../../src/core/compaction/compaction-seed.js";
 import { renderProjectKickoff } from "../../../../src/core/projects/kickoff.js";
 import { realPrompts } from "../../../helpers/prompt-templates.js";
 
@@ -229,5 +230,59 @@ describe("restoreEntries — 새 프로젝트의 시작 지시문 (T-2181)", () 
 
   it("K5 지시문뿐인 대화는 빈 화면이다", () => {
     expect(restoreEntries([{ role: "user", text: kickoff, runId: "r1" }], toolCutOff)).toEqual([]);
+  });
+});
+
+describe("restoreEntries — 압축 뒤 이어가기 줄 (T-2295)", () => {
+  const turn: TranscriptEntryShape[] = [
+    { role: "user", text: "다음 질문", runId: "r1" },
+    { role: "assistant", text: "다음 답", runId: "r1" },
+  ];
+
+  it("U1 이어가기 줄은 그리지 않고 요약과 그 뒤 턴은 순서·id 그대로 남는다", () => {
+    const entries = restoreEntries([
+      { role: "user", text: COMPACTION_SEED_USER_TEXT, runId: "compact-1" },
+      { role: "assistant", text: "요약", runId: "compact-1" },
+      ...turn,
+    ], toolCutOff);
+    const plain = restoreEntries([
+      { role: "user", text: "보통 글", runId: "r0" },
+      { role: "assistant", text: "요약", runId: "compact-1" },
+      ...turn,
+    ], toolCutOff);
+    expect(entries).toEqual(plain.slice(1));
+    expect(entries.map((e) => [e.type, "text" in e ? e.text : ""])).toEqual([
+      ["assistant", "요약"],
+      ["user", "다음 질문"],
+      ["assistant", "다음 답"],
+    ]);
+  });
+
+  it("U2 사용자가 같은 문장을 직접 친 줄은 남는다", () => {
+    const entries = restoreEntries([
+      { role: "user", text: COMPACTION_SEED_USER_TEXT, runId: "r2" },
+      { role: "user", text: COMPACTION_SEED_USER_TEXT, runId: "r3", channel: "telegram" },
+    ], toolCutOff);
+    expect(entries).toMatchObject([
+      { type: "user", text: COMPACTION_SEED_USER_TEXT },
+      { type: "user", text: `[telegram] ${COMPACTION_SEED_USER_TEXT}` },
+    ]);
+  });
+
+  it("U3 요약 답만 있으면 그대로 그린다", () => {
+    expect(restoreEntries([{ role: "assistant", text: "요약", runId: "compact-1" }], toolCutOff)).toMatchObject([
+      { type: "assistant", text: "요약" },
+    ]);
+  });
+
+  it("U4 압축 쌍뿐이면 채널 칸과 상관없이 요약만 남는다", () => {
+    for (const channel of [undefined, "cli", "telegram"]) {
+      const entries = restoreEntries([
+        { role: "user", text: COMPACTION_SEED_USER_TEXT, runId: "compact-1", ...(channel !== undefined ? { channel } : {}) },
+        { role: "assistant", text: "요약", runId: "compact-1" },
+      ], toolCutOff);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({ type: "assistant", text: "요약" });
+    }
   });
 });

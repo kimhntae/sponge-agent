@@ -17,14 +17,15 @@
  * **What it does not reveal**: a name the loader does not list and the store has neither as an active folder
  * nor a draft is `Unknown skill`, the same answer `skill_view` gives. An approved skill that gating (`requires`)
  * left out gets that answer too — telling it apart would reveal that a gated-out skill exists.
- * The unapproved and draft sentences come from `unlisted-skill.ts`, which `skill_view` shares (T-1303).
+ * A bundled skill the owner turned off is told apart: that is the owner's own choice, not a hidden fact.
+ * The turned-off, unapproved and draft sentences come from `unlisted-skill.ts`, which `skill_view` shares (T-1303).
  */
 import { MODEL_COPY } from "../../../contracts/model-copy/catalog.js";
 import { SkillStatusInputSchema } from "../../../contracts/skills/skill-tool-input.js";
 import type { Tool } from "../../../contracts/tools/registry.js";
 import { defineTool, implementTool, toolFailure, type ToolInput } from "../define-tool.js";
 import { fillTemplate } from "../../../core/text/template.js";
-import { unlistedSkillNotice, type SkillApprovalStore } from "./unlisted-skill.js";
+import { turnedOffNotice, unlistedSkillNotice, type SkillApprovalStore } from "./unlisted-skill.js";
 import type { SkillLoader } from "../../../platform/skills/loader.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 
@@ -66,6 +67,11 @@ async function run(options: SkillStatusToolOptions, input: ToolInput<typeof SKIL
     const state = skill.source === "project" ? "approved" : "not_project";
     options.logger?.info("tool.skill_status.read", { skill: skill.name, state });
     return fillTemplate(state === "approved" ? copy.approved : copy.notProject, { name: skill.name });
+  }
+  const off = await turnedOffNotice(options.skillLoader, options.skillsRoot, requested);
+  if (off !== undefined) {
+    options.logger?.info("tool.skill_status.read", { skill: requested, state: "turned_off" });
+    return off;
   }
   // Not listed: an unapproved folder or a draft is this project's own file, which the owner's chat can see
   // anyway, so it is named. Anything else stays unknown (see the header).

@@ -75,6 +75,7 @@ describe("kernelFingerprint", () => {
     const linux: KernelSandbox = {
       backend: "linux-bwrap",
       tools: { bwrap: "/usr/bin/bwrap", slirp4netns: "/usr/bin/slirp4netns" },
+      launchFilesDir: "/unused",
       spec: seatbelt.spec,
     };
     expect(kernelFingerprint(linux)).not.toBe(kernelFingerprint(seatbelt));
@@ -512,3 +513,36 @@ describeKernel("사용자 프로필 — 커널 (macOS, PM-20)", () => {
     expect((await run({ trust: "third-party" }, `cat ${profileFile}`)).exitCode).not.toBe(0);
   });
 });
+
+/** 관문이 묻지 않고 허용하는 다른 철자의 쓰기가 커널에서도 되는가 (T-2347). 격리 홈의 표지 파일만 쓴다. */
+describeKernel(
+  "글자 크기만 다른 이름의 승인 → 커널 (macOS, T-2347)",
+  () => {
+    let f: SharedZoneFixture;
+    beforeEach(() => {
+      f = makeSharedZoneFixture();
+    });
+    afterEach(() => f.cleanup());
+
+    it("PM-07 PM-14 K-1 승인한 지속성 파일만 다른 철자로도 써진다", async () => {
+      const [approved, other] = [path.join(f.homeDir, ".zshrc"), path.join(f.homeDir, ".ZSHRC")];
+      const unapproved = path.join(f.homeDir, ".BASHRC");
+      expect(existsSync(path.join(path.dirname(f.homeDir), path.basename(f.homeDir).toUpperCase())), "글자 크기를 가리지 않는 볼륨").toBe(true);
+      const run = (granted: boolean, target: string) =>
+        runOneShot(
+          machineKernel(f.boundary({ bypassOn: true, sessionGrants: granted ? [{ path: approved, mode: "write" }] : [] }).spec),
+          `echo hi > ${target}`,
+          { cwd: f.projectDir, timeoutMs: 10_000, signal: new AbortController().signal },
+        );
+      const refused = await run(false, other);
+      expect(refused.exitCode).not.toBe(0);
+      expect(refused.stderr).toMatch(kernelRefusal());
+      expect(existsSync(other)).toBe(false);
+      expect((await run(true, unapproved)).exitCode).not.toBe(0);
+      expect(existsSync(unapproved)).toBe(false);
+      expect((await run(true, other)).exitCode).toBe(0);
+      expect(readFileSync(other, "utf8")).toBe("hi\n");
+    }, 30_000);
+  },
+  { only: "macos-seatbelt" },
+);

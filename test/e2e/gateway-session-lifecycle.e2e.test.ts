@@ -25,9 +25,9 @@ import {
   bootLogTail,
   cleanupSandbox,
   detachedChildOf,
-  expectPairGone,
+  expectGatewayGone,
   expectServing,
-  gatewayPair,
+  gatewayPid,
   groupAlive,
   isAlive,
   readPid,
@@ -158,17 +158,17 @@ describe("정리 경로를 끊어도 테스트 Gateway 가 남지 않는다 (T-1
     expect(SL1_TIMEOUT_MS).toBeGreaterThanOrEqual(SL1_SEQUENCE.length * COMMAND_TIMEOUT_MS);
   });
 
-  it("SL-LEAK-1 정상 경로 — 떠 있는 Gateway 를 정리가 끄고, 끝난 시점에 Gateway·래퍼·reaper·폴더가 없다", async () => {
+  it("SL-LEAK-1 정상 경로 — 떠 있는 Gateway 를 정리가 끄고, 끝난 시점에 Gateway·reaper·폴더가 없다", async () => {
     const box = await sandboxes.make();
     const start = await sponge(box, "gateway", "start");
     expect(start.status, `${start.stderr}\n${bootLogTail(box)}`).toBe(0);
     await expectServing(box);
-    const pair = gatewayPair(box);
+    const gateway = gatewayPid(box);
 
     // A test that failed with its Gateway still up reaches the same cleanup.
     sandboxes.forget();
     await cleanupSandbox(box);
-    expectPairGone(pair);
+    expectGatewayGone(gateway);
     expect(isAlive(box.reaper.pid)).toBe(false);
     expect(fs.existsSync(box.home)).toBe(false);
   });
@@ -176,7 +176,7 @@ describe("정리 경로를 끊어도 테스트 Gateway 가 남지 않는다 (T-1
   it("SL-LEAK-2 start 를 Gateway 를 띄운 직후에 끊어도 — 래퍼·CLI 그룹이 사라지고 늦게 뜬 Gateway 도 reaper 가 거둔다", async () => {
     // Slow polling so this test sees the late pid file before the reaper signals it.
     const box = await sandboxes.make({ graceMs: COMMAND_TIMEOUT_MS, pollMs: 1_000 });
-    // Cut once the Gateway wrapper stands in its own group, before the Gateway answers. The boot log is opened
+    // Cut once the Gateway stands in its own group, before the Gateway answers. The boot log is opened
     // before the spawn, so cutting on it could stop the CLI before any Gateway exists (T-1457).
     const start = await spongeWith(box, { cutWhen: detachedChildOf }, "gateway", "start");
     expect(start.cut).toBe(true);
@@ -184,24 +184,24 @@ describe("정리 경로를 끊어도 테스트 Gateway 가 남지 않는다 (T-1
 
     box.reaper.handOff();
     // The orphaned Gateway still boots and names itself in the pid file.
-    let pair: { gateway: number; wrapper: number | undefined } | undefined;
+    let gateway: number | undefined;
     await vi.waitFor(
       () => {
-        pair ??= readPid(box) !== undefined ? gatewayPair(box) : undefined;
-        expect(pair).toBeDefined();
+        gateway ??= readPid(box) !== undefined ? gatewayPid(box) : undefined;
+        expect(gateway).toBeDefined();
       },
       { timeout: ORPHAN_GATEWAY_NAMED_TIMEOUT_MS, interval: 20 },
     );
     // The reaper signals it while still watching — nothing here signals the Gateway.
-    await vi.waitFor(() => expect(isAlive(pair!.gateway)).toBe(false), { timeout: REAPER_KILL_TIMEOUT_MS, interval: 100 });
+    await vi.waitFor(() => expect(isAlive(gateway!)).toBe(false), { timeout: REAPER_KILL_TIMEOUT_MS, interval: 100 });
     // Seen: end the watch instead of sitting out the whole grace period.
     const report = await box.reaper.release();
-    expect(report.killed).toContain(pair!.gateway);
-    expectPairGone(pair!);
+    expect(report.killed).toContain(gateway!);
+    expectGatewayGone(gateway!);
     expect(fs.existsSync(box.dataDir)).toBe(false);
   }, SL_LEAK_2_TIMEOUT_MS);
 
-  it("SL-LEAK-3 주인(워커)이 SIGKILL 로 죽으면 — afterEach 없이도 reaper 가 Gateway·래퍼를 끄고 폴더를 지운다", async () => {
+  it("SL-LEAK-3 주인(워커)이 SIGKILL 로 죽으면 — afterEach 없이도 reaper 가 Gateway 를 끄고 폴더를 지운다", async () => {
     // A stand-in for the vitest worker: killing the real worker would end this test run.
     const owner = spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)"], { stdio: "ignore" });
     try {
@@ -209,12 +209,12 @@ describe("정리 경로를 끊어도 테스트 Gateway 가 남지 않는다 (T-1
       const start = await sponge(box, "gateway", "start");
       expect(start.status, `${start.stderr}\n${bootLogTail(box)}`).toBe(0);
       await expectServing(box);
-      const pair = gatewayPair(box);
+      const gateway = gatewayPid(box);
 
       owner.kill("SIGKILL");
       const report = await box.reaper.exited;
-      expect(report.killed).toContain(pair.gateway);
-      expectPairGone(pair);
+      expect(report.killed).toContain(gateway);
+      expectGatewayGone(gateway);
       expect(fs.existsSync(box.dataDir)).toBe(false);
       expect(fs.existsSync(box.home)).toBe(false);
     } finally {

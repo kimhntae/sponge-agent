@@ -19,7 +19,7 @@ import {
   toolResultLine,
   toolUseLine,
 } from "../../../helpers/claudecode-lines.js";
-import { claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
 import { LAST_TEXT_CASES } from "../../../helpers/last-text-cases.js";
 import { fakeClaudeChild } from "../../../helpers/fake-claude-child.js";
 
@@ -33,6 +33,7 @@ function setupRaw(turns: string[][], over: { warmIdleMs?: number; logger?: InMem
     fakeClaudeChild(turns.map((lines) => [claudeInitLine(), ...lines]), 0) as ReturnType<typeof spawn>,
   );
   const executor = new ClaudeCodeAttemptExecutor({
+    childFilesDir: CHILD_FILES_DIR,
     mcp: stubMcp(),
     locale: "ko",
     ...(over.logger ? { logger: over.logger } : {}),
@@ -42,7 +43,7 @@ function setupRaw(turns: string[][], over: { warmIdleMs?: number; logger?: InMem
     const chunks: string[] = [];
     const output = await executor.execute({
       runId: "r1", sessionId: "s1", attempt: 1, provider: "claudecode", model: "cc-sonnet", history: [], turn: "hi",
-      sessionKey: normalizeStoreSessionKey("project:main:cron:abc"), abortSignal: new AbortController().signal,
+      sessionKey: normalizeStoreSessionKey("project:main:cron:abc"), abortSignal: new AbortController().signal, workingDir: "/tmp",
       onChunk: (text) => void chunks.push(text),
       ...over.input, ...more,
     });
@@ -171,7 +172,7 @@ describe("claudecode — 도구 없는 한 번짜리 호출 (T-1998)", () => {
     vi.mocked(spawn).mockReturnValueOnce(
       fakeClaudeChild([[claudeInitLine({ tools: [] }), ...(spoken ? [say(answer)] : []), done(answer)]], 0) as ReturnType<typeof spawn>,
     );
-    const output = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute({
+    const output = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute({
       runId: "r1", sessionId: "s1", attempt: 1, provider: "claudecode", model: "cc-sonnet", history: [], turn: "hi",
       sessionKey: normalizeStoreSessionKey("project:main:distill"), abortSignal: new AbortController().signal,
       toolsDisabled: true, workingDir: "/tmp",

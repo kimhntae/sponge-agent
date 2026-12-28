@@ -7,6 +7,7 @@ import { EventEmitter } from "node:events";
 vi.mock("node:child_process", () => ({ spawn: vi.fn() }));
 
 import { spawn } from "node:child_process";
+import { PipelessChild, withoutUncaught } from "../../../helpers/pipeless-child.js";
 import { CliProcess, type CliProcessListener } from "../../../../src/adapters/providers/claudecode/cli-process.js";
 
 type Child = EventEmitter & {
@@ -42,7 +43,17 @@ function start() {
 }
 const out = (s: string) => child.stdout.emit("data", Buffer.from(s, "utf8"));
 
+/** Never called: the typecheck fails here if a spawn without a folder becomes possible again (T-2314). */
+export const spawnWithoutFolder = (): CliProcess =>
+  // @ts-expect-error -- `cwd` is required
+  new CliProcess({ args: ["-p"], env: {} });
+
 describe("CliProcess (T-1918)", () => {
+  it("T-2314 받은 폴더를 spawn 의 cwd 로 적는다", () => {
+    start();
+    expect(vi.mocked(spawn).mock.calls[0]![2]).toMatchObject({ cwd: "/proj" });
+  });
+
   it("W1 청크 경계에서 쪼개진 줄을 한 줄로 넘긴다", () => {
     const { heard } = start();
     out('{"a":');
@@ -150,5 +161,65 @@ describe("CliProcess (T-1918)", () => {
     const { proc } = start();
     outSplit(child.stderr, "오류: 한도를 넘었다");
     expect(proc.stderrTail).toBe("오류: 한도를 넘었다");
+  });
+
+  // T-2278 — 멈추는 Gateway 가 아직 산 CLI 를 끝낸다. 신호는 이 자식 하나에만 간다.
+  it("K1 forceKill 은 SIGKILL 을 한 번만 보낸다 — 두 번째는 gone", () => {
+    const { proc } = start();
+    child.kill.mockReturnValue(true);
+    expect(proc.forceKill()).toBe("killed");
+    expect(proc.forceKill()).toBe("gone");
+    expect(child.kill.mock.calls).toEqual([["SIGKILL"]]);
+  });
+
+  it.each(["exit", "close"])("K2 이미 끝난 자식(%s 를 받음)에는 신호를 보내지 않는다", (event) => {
+    const { proc } = start();
+    child.emit(event, 0);
+    expect(proc.forceKill()).toBe("gone");
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+
+  it("K3 신호를 못 보내면 failed 이고 던지지 않는다 — 다음에 다시 보낼 수 있다", () => {
+    const { proc } = start();
+    child.kill.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    expect(proc.forceKill()).toBe("failed");
+    expect(proc.forceKill()).toBe("killed");
+  });
+});
+
+describe("T-2355 파일 한도에 걸려 파이프 없이 온 CLI", () => {
+  let pipeless: PipelessChild;
+  beforeEach(() => {
+    vi.mocked(spawn).mockImplementation(((command: string) => (pipeless = new PipelessChild(command))) as never);
+  });
+
+  it("C1 생성·write·endInput·kill 이 던지지 않는다", async () => {
+    await withoutUncaught(async () => {
+      const { proc } = start();
+      proc.write("x");
+      proc.endInput();
+      proc.kill();
+    });
+  });
+
+  it("C2 이유는 듣는 쪽의 error 로 한 번 오고, 프로세스는 끝난 것으로 친다", async () => {
+    await withoutUncaught(async () => {
+      const { proc, listener } = start();
+      proc.write("x");
+      await proc.exited;
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(vi.mocked(listener.error).mock.calls).toEqual([[expect.objectContaining({ code: "EMFILE" })]]);
+      expect(listener.inputError).not.toHaveBeenCalled();
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("C3 뜬 적 없는 프로세스의 forceKill 은 error 앞뒤 모두 gone 이고 신호를 보내지 않는다", async () => {
+    const { proc, listener } = start();
+    expect(listener.error).not.toHaveBeenCalled();
+    expect(proc.forceKill()).toBe("gone");
+    await proc.exited;
+    expect(proc.forceKill()).toBe("gone");
+    expect(pipeless.kills).toBe(0);
   });
 });

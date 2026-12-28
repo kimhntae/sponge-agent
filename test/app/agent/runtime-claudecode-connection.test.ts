@@ -11,9 +11,10 @@ import type { RunFailedPayload } from "../../../src/contracts/runtime-events.js"
 import type { ProfileStore } from "../../../src/platform/models/profile-store.js";
 import { InMemoryStructuredLogger } from "../../../src/platform/observability/structured-logger.js";
 import { CLI_REFUSED_TEXT, connectionFailedLine, syntheticErrorLine, toolResultLine, toolUseLine } from "../../helpers/claudecode-lines.js";
-import { claudeInitLine, stubMcp } from "../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../helpers/claudecode-mcp.js";
 import { fakeClaudeChild } from "../../helpers/fake-claude-child.js";
 import { InMemorySessionStore } from "../../helpers/in-memory-session-store.js";
+import type { AttemptExecutor } from "../../../src/contracts/execution.js";
 
 const NETWORK_TEXT = "네트워크에 연결하지 못했습니다 — 모델 서버에 닿지 않아 답을 받지 못했습니다";
 
@@ -40,11 +41,15 @@ async function runCron(...lines: string[]) {
     sessionKey: "project:daily:cron:abc",
     message: "m",
     models: ["cc-sonnet", "cc-haiku"],
-    runAttempt: new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute,
+    runAttempt: inFolder(new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger })),
   });
   await runtime.wait(runId);
   return { failed, cooled, logger, attempts: vi.mocked(spawn).mock.calls.length };
 }
+
+/** The session assembly names the folder in the product; these runs call the executor without it (T-2314). */
+const inFolder = (executor: ClaudeCodeAttemptExecutor): AttemptExecutor => (input) =>
+  executor.execute({ ...input, workingDir: "/tmp" });
 
 beforeEach(() => void vi.mocked(spawn).mockReset());
 

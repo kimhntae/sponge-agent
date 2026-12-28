@@ -51,7 +51,7 @@
  * - The position is a guess: the check never runs the `cd`, so a `cd` that would fail still moves it.
  */
 import { resolveLiteralPath } from "../security/literal-path.js";
-import { readCommandPosition, writesOperands } from "../security/shell-command-reading.js";
+import { readCommandPosition, readWrittenOperands } from "../security/shell-command-reading.js";
 import { readShellPieces, type ShellWord } from "../security/shell-write-targets.js";
 
 export type ProbeShellStep = {
@@ -72,8 +72,8 @@ export function followProbeShell(command: string, cwd: string | undefined): Prob
     // The lexer reads the operands of a command that writes them (`tee`) only as a first word; behind a wrapper or keyword
     // (`sudo tee out.txt`, `then tee out.txt`) the shared command reading finds it (T-1584).
     const reading = readCommandPosition(words);
-    if (writesOperands(reading.name) && reading.index > 0) {
-      for (const operand of reading.operands) if (!operand.text.startsWith("-")) addTarget(targets, operand, pieceStart);
+    if (reading.index > 0) {
+      for (const { word, dashWord } of readWrittenOperands(reading)) if (!dashWord) addTarget(targets, word, pieceStart);
     }
     const first = words[0];
     if (piece.hiddenMove) {

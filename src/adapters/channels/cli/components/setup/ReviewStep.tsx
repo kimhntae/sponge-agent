@@ -10,12 +10,14 @@ import type { SetupText } from "./setup-text.js";
 type Props = {
   state: WizardState;
   configPath: string;
+  /** Names of the bundled skills that will be off after saving. */
+  skillsOff?: readonly string[];
   onConfirm: () => void;
   onPrev: () => void;
   text: Pick<SetupText, "review" | "runMode">;
 };
 
-export function ReviewStep({ state, configPath, onConfirm, onPrev, text }: Props) {
+export function ReviewStep({ state, configPath, skillsOff = [], onConfirm, onPrev, text }: Props) {
   useInput((_, key) => {
     if (key.return) onConfirm();
     if (key.escape) onPrev();
@@ -74,6 +76,12 @@ export function ReviewStep({ state, configPath, onConfirm, onPrev, text }: Props
             </Text>
           )}
         </Text>
+        {skillsOff.length > 0 && (
+          <Text>
+            <Text dimColor>{padLabel(text.review.skillsOffLabel, 15)}</Text>
+            {skillsOff.join(", ")}
+          </Text>
+        )}
         {reviewRunModeLines(selectedRunMode(state), restartAnswer(state), text).map((line) => (
           <Text key={line.label}>
             <Text dimColor>{padLabel(`${line.label}:`, 15)}</Text>

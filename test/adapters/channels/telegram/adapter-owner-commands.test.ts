@@ -11,6 +11,7 @@ import type { GrantAdmin } from "../../../../src/contracts/security/path-grants.
 import { ownerCommandText } from "../../../../src/core/commands/owner-command-text.js";
 import type { ProjectRemoval } from "../../../../src/contracts/commands/owner-commands.js";
 import { formatApprovalMessage } from "../../../../src/adapters/channels/telegram/approvals.js";
+import type { BuiltinSkillAdmin } from "../../../../src/contracts/skills/builtin-admin.js";
 import type { SkillDraftAdmin } from "../../../../src/contracts/skills/draft-admin.js";
 import { telegramText } from "../../../../src/adapters/channels/telegram/telegram-text.js";
 import { chatIdToSessionKey } from "../../../../src/adapters/channels/telegram/session-key.js";
@@ -855,6 +856,53 @@ describe("/skills 와 초안 버튼 (T-067)", () => {
     await simulateMessage(GROUP, "/skills approve x", { fromId: OWNER, chatType: "group" });
     expect(sentTo(GROUP).map((c) => c[1])).toEqual([T.ownerDmOnly]);
     expect(s.approve).not.toHaveBeenCalled();
+    expect(submitSpy).not.toHaveBeenCalled();
+  });
+
+  const switchFake = () => {
+    const setEnabled = vi.fn<BuiltinSkillAdmin["setEnabled"]>(async (_key, name, enabled) => ({
+      ok: true, value: { name, enabled, changed: true, missingBins: [], missingEnvs: [] },
+    }));
+    const fake: BuiltinSkillAdmin = { list: async () => [], isTurnedOff: async () => false, setEnabled };
+    return { fake, setEnabled };
+  };
+
+  it.each([
+    ["그룹의 소유자", GROUP, OWNER, "group"],
+    ["그룹의 비소유자", GROUP, OTHER, "group"],
+    ["타인의 1:1", OTHER, OTHER, "private"],
+  ] as const)("T-2244 H1 %s 의 /skills on|off 는 아무것도 바꾸지 않고 run 으로 새지 않는다", async (_label, chat, from, chatType) => {
+    const b = switchFake();
+    const { adapter, submitSpy } = makeAdapter({
+      ownerId: OWNER, allowedChatIds: [GROUP, OTHER], skills: skillsFake().fake, builtinSkills: b.fake,
+    });
+    await adapter.start();
+    for (const command of ["/skills off weather", "/skills on weather"]) await simulateMessage(chat, command, { fromId: from, chatType });
+    expect(b.setEnabled).not.toHaveBeenCalled();
+    expect(submitSpy).not.toHaveBeenCalled();
+    expect(sentTo(chat).map((c) => c[1])).toEqual([T.ownerDmOnly, T.ownerDmOnly]);
+  });
+
+  it.each(["/skills off", "/skills on a b"])("T-2244 H2 소유자 1:1 %s 는 사용법만 보낸다", async (command) => {
+    const b = switchFake();
+    const { adapter, submitSpy } = makeAdapter({ ownerId: OWNER, skills: skillsFake().fake, builtinSkills: b.fake });
+    await adapter.start();
+    await simulateMessage(OWNER, command, { fromId: OWNER, chatType: "private" });
+    expect(sentTo(OWNER).map((c) => c[1])).toEqual([T.usage]);
+    for (const usage of [T.usage, ownerCommandText("en").skills.usage]) expect(usage).toMatch(/\| on <.+> \| off <.+>\]/);
+    expect(b.setEnabled).not.toHaveBeenCalled();
+    expect(submitSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 383])("T-2244 H3 소유자 1:1(토픽 %s) /skills off weather 의 답은 그 자리로 한 건", async (topicId) => {
+    const b = switchFake();
+    const { adapter, submitSpy } = makeAdapter({ ownerId: OWNER, skills: skillsFake().fake, builtinSkills: b.fake });
+    await adapter.start();
+    await simulateMessage(OWNER, "/skills off weather", { fromId: OWNER, chatType: "private", ...(topicId !== undefined ? { topicId } : {}) });
+    const sent = sentTo(OWNER);
+    expect(sent.map((c) => c[1])).toEqual([T.builtin.turnedOff("weather")]);
+    expect((sent[0]![2] as { message_thread_id?: number } | undefined)?.message_thread_id).toBe(topicId);
+    expect(b.setEnabled.mock.calls).toEqual([[chatIdToSessionKey(OWNER, undefined, topicId), "weather", false]]);
     expect(submitSpy).not.toHaveBeenCalled();
   });
 

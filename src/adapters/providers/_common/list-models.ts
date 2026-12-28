@@ -29,8 +29,9 @@ export interface ListModelsInput {
   /** Window for a listed model whose listing gives none and the caller knows none for. */
   readonly defaultContextWindow: number;
   /**
-   * How long the listing may take before it is cancelled. Each family wires this into its SDK or `fetch` so the
-   * request itself is aborted, and does not retry.
+   * How long the whole listing may take before it is cancelled: headers, body and every further page together.
+   * Each family hands one `AbortSignal.timeout` to its SDK or `fetch` so the request itself is aborted (an SDK's own
+   * `timeout` stops counting once the headers arrive), and does not retry.
    */
   readonly timeoutMs: number;
   /** Called once when the listing fails or finds nothing usable, just before `fallback` is returned. */
@@ -55,7 +56,9 @@ export function httpFailure(status: number): ListFailure {
 
 /**
  * Classifies a thrown error from an SDK call or `fetch`; only its status, name and class name are read, never its
- * message. The class name matters because the SDKs' `APIConnectionTimeoutError` keeps the plain `name` "Error".
+ * message. The class name matters because the SDKs' own errors keep the plain `name` "Error": their time limit is
+ * `APIConnectionTimeoutError`, and a request cut by our signal is `APIUserAbortError`. The only signal a listing
+ * passes is its time limit, so an abort is a timeout here.
  */
 export function failureOfError(err: unknown): ListFailure {
   if (typeof err === "object" && err !== null) {
@@ -64,7 +67,8 @@ export function failureOfError(err: unknown): ListFailure {
     const name = (err as { name?: unknown }).name;
     const className = err.constructor?.name;
     if (typeof name === "string") {
-      if (/timeout/i.test(name) || /timeout/i.test(className ?? "") || name === "AbortError") return { reason: "timeout" };
+      const aborted = name === "AbortError" || className === "APIUserAbortError";
+      if (aborted || /timeout/i.test(name) || /timeout/i.test(className ?? "")) return { reason: "timeout" };
       if (name === "SyntaxError") return { reason: "parse" };
     }
   }

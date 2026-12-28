@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { AttemptInput } from "../../../../src/contracts/execution.js";
 import { GeminiAttemptExecutor } from "../../../../src/adapters/providers/gemini/executor.js";
 import type { ToolRegistry } from "../../../../src/contracts/tools/registry.js";
+import { callParts, geminiChunk, geminiStream } from "../../../fixtures/mock-gemini-stream.js";
 import { allowAllPolicy } from "../../../helpers/allow-all-policy.js";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
@@ -12,10 +13,10 @@ import { TEST_TOOL_SECURITY } from "../../../helpers/tool-security.js";
 // T-538 — gemini: finishReason MAX_TOKENS 를 잘림으로 알린다.
 
 const mockGenerateContentStream = vi.fn();
-const mockGetGenerativeModel = vi.fn((_config: unknown) => ({ generateContentStream: mockGenerateContentStream }));
-vi.mock("@google/generative-ai", () => ({
-  GoogleGenerativeAI: vi.fn().mockImplementation(function () {
-    return { getGenerativeModel: mockGetGenerativeModel };
+vi.mock("@google/genai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@google/genai")>()),
+  GoogleGenAI: vi.fn().mockImplementation(function () {
+    return { models: { generateContentStream: mockGenerateContentStream } };
   }),
 }));
 
@@ -34,16 +35,8 @@ function baseInput(): AttemptInput {
 
 /** A stream whose last chunk carries the finish reason, as the SDK delivers it. */
 function streamWith(opts: { text?: string; calls?: Array<{ name: string; args: Record<string, unknown> }>; finish: string }) {
-  return {
-    stream: (async function* () {
-      yield {
-        text: () => opts.text ?? "",
-        functionCalls: () => opts.calls,
-        candidates: [{ finishReason: opts.finish, content: { role: "model", parts: [] } }],
-      };
-    })(),
-    response: Promise.resolve({ usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 5 } }),
-  };
+  const parts = [...(opts.text ? [{ text: opts.text }] : []), ...callParts(opts.calls ?? [])];
+  return geminiStream(geminiChunk(parts, opts.finish, { promptTokenCount: 5, candidatesTokenCount: 5 }));
 }
 
 describe("GeminiAttemptExecutor — 잘린 답 (T-538)", () => {
@@ -60,7 +53,6 @@ describe("GeminiAttemptExecutor — 잘린 답 (T-538)", () => {
 
   beforeEach(() => {
     mockGenerateContentStream.mockReset();
-    mockGetGenerativeModel.mockClear();
     executed = [];
   });
 
@@ -85,12 +77,10 @@ describe("GeminiAttemptExecutor — 잘린 답 (T-538)", () => {
     mockGenerateContentStream.mockResolvedValueOnce(streamWith({ text: "done", finish: "STOP" }));
     const result = await makeExecutor().execute({ ...baseInput(), systemContext: { stable: "SYS" } });
     expect(result.cutOff).toBeUndefined();
-    const config = mockGetGenerativeModel.mock.calls[0]![0] as Record<string, unknown>;
-    expect(config).toMatchObject({ model: "gemini-2.0-flash", systemInstruction: "SYS" });
-    const request = mockGenerateContentStream.mock.calls[0]![0] as Record<string, unknown>;
-    expect("generationConfig" in config).toBe(false);
-    expect("generationConfig" in request).toBe(false);
-    expect(request["tools"] ?? config["tools"]).toBeDefined();
+    const request = mockGenerateContentStream.mock.calls[0]![0] as { model: string; config: Record<string, unknown> };
+    expect(request).toMatchObject({ model: "gemini-2.0-flash", config: { systemInstruction: "SYS" } });
+    expect("maxOutputTokens" in request.config).toBe(false);
+    expect(request.config["tools"]).toBeDefined();
   });
 });
 
@@ -109,17 +99,11 @@ describe("GeminiAttemptExecutor — 턴 끝 (T-1226)", () => {
 
   /** A stream whose chunk carries no finish reason anywhere. */
   function noFinish(text: string) {
-    return {
-      stream: (async function* () {
-        yield { text: () => text, functionCalls: () => undefined };
-      })(),
-      response: Promise.resolve({ usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 5 } }),
-    };
+    return geminiStream(geminiChunk([{ text }], undefined, { promptTokenCount: 5, candidatesTokenCount: 5 }));
   }
 
   beforeEach(() => {
     mockGenerateContentStream.mockReset();
-    mockGetGenerativeModel.mockClear();
     executed = [];
   });
 
@@ -163,7 +147,6 @@ describe("GeminiAttemptExecutor — provider 라벨 (T-1553)", () => {
 
   beforeEach(() => {
     mockGenerateContentStream.mockReset();
-    mockGetGenerativeModel.mockClear();
   });
 
   it("T-1553 G-L2 providerId 를 주면 run-loop 경고 이벤트가 그 id 로 시작한다", async () => {

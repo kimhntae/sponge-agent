@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { EventEmitter } from "node:events";
 import { ClaudeCodeAttemptExecutor } from "../../../../src/adapters/providers/claudecode/executor.js";
 import type { AttemptInput } from "../../../../src/contracts/execution.js";
+import { CredentialMonitor } from "../../../../src/app/security/credential-monitor.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
 
 // T-1216 — 외부 콜백(onChunk·onToolCall·onToolResult)이 던진 예외와 stdin 오류는 uncaughtException 이 아니라
@@ -15,7 +16,7 @@ vi.mock("node:fs/promises", () => ({
 }));
 
 import { spawn } from "node:child_process";
-import { claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
 const mockSpawn = vi.mocked(spawn);
 
 type Child = EventEmitter & {
@@ -64,12 +65,12 @@ function makeInput(overrides: Partial<AttemptInput> = {}): AttemptInput {
     model: "cc-claude-sonnet-4-5",
     history: [], turn: "hello",
     sessionKey: normalizeStoreSessionKey("project:main:test"),
-    abortSignal: new AbortController().signal,
+    abortSignal: new AbortController().signal, workingDir: "/tmp",
     ...overrides,
   };
 }
 
-const executor = () => new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" });
+const executor = () => new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" });
 
 describe("ClaudeCodeAttemptExecutor — 콜백·stdin 예외는 Promise 경계로 (T-1216)", () => {
   beforeEach(() => {
@@ -154,6 +155,7 @@ describe("ClaudeCodeAttemptExecutor — 콜백·stdin 예외는 Promise 경계�
     const warn = vi.fn();
     const logger = { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() };
     const ex = new ClaudeCodeAttemptExecutor({
+      childFilesDir: CHILD_FILES_DIR,
       mcp: stubMcp(),
       locale: "ko",
       logger: logger as unknown as NonNullable<ConstructorParameters<typeof ClaudeCodeAttemptExecutor>[0]["logger"]>,
@@ -170,5 +172,18 @@ describe("ClaudeCodeAttemptExecutor — 콜백·stdin 예외는 Promise 경계�
       "claudecode.executor.late-callback-error",
       expect.objectContaining({ error: "late boom" }),
     );
+  });
+
+  it("T-2285 글 덩어리 두 개에 걸친 키에서 reject 하고 자식을 kill 한다", async () => {
+    const key = "AKIA" + "Z7Q4".repeat(4); // 지어낸 키
+    const line = (text: string) => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } });
+    const child = makeChild((c) => {
+      emit(c, claudeInitLine(), line(`key=${key.slice(0, 10)}`), line(key.slice(10)), resultLine);
+      c.emit("close", 0);
+    });
+    mockSpawn.mockReturnValue(asSpawn(child));
+    const ex = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", credentialMonitor: new CredentialMonitor() });
+    await expect(ex.execute(makeInput())).rejects.toMatchObject({ name: "CredentialDetectedError", patternName: "aws_access_key" });
+    expect(child.kill).toHaveBeenCalled();
   });
 });

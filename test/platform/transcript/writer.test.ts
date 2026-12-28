@@ -19,6 +19,7 @@ import { transcriptFilePath } from "../../../src/platform/config/sessions/transc
 import type { TranscriptEntry } from "../../../src/app/agent/run-store.js";
 import { flushTranscriptWriter as flush } from "../../helpers/transcript-writer.js";
 import { failFsCalls } from "../../helpers/fs-failure.js";
+import { CredentialMonitor } from "../../../src/app/security/credential-monitor.js";
 
 function makeTmpSessionsDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "sponge-transcript-writer-test-"));
@@ -1135,5 +1136,78 @@ describe("JsonlTranscriptWriter — 낮은 판 줄을 읽을 때 올린다 (T-17
     expect(lines).toHaveLength(3);
     expect(lines.filter((line) => line.type === "debug_prompt")).toHaveLength(1);
     for (const line of lines) expect(line.v ?? 1).toBe(TRANSCRIPT_LINES.version);
+  });
+});
+
+describe("JsonlTranscriptWriter.loadWhole — 온전히 읽었는가 (T-2259 W1)", () => {
+  const entry: TranscriptEntry = { role: "user", text: "hi", runId: "r1", at: "2026-01-01T00:00:00.000Z" };
+  const setup = () => {
+    const dataDir = makeTmpSessionsDir();
+    const writer = new JsonlTranscriptWriter({ dataDir, logger: new InMemoryStructuredLogger(), debugEnabled: false });
+    const file = transcriptFilePath("whole", transcriptsDirOf(dataDir));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    return { writer, file };
+  };
+
+  it("기록이 없거나 온전하면 complete", async () => {
+    const { writer, file } = setup();
+    expect(await writer.loadWhole(KEY, "whole")).toEqual({ entries: [], complete: true });
+    fs.writeFileSync(file, `${JSON.stringify(entry)}\n`);
+    expect(await writer.loadWhole(KEY, "whole")).toEqual({ entries: [entry], complete: true });
+  });
+
+  it("깨진 줄이 있으면 나머지를 주되 complete 가 아니다", async () => {
+    const { writer, file } = setup();
+    fs.writeFileSync(file, `${JSON.stringify(entry)}\n{torn\n`);
+    expect(await writer.loadWhole(KEY, "whole")).toEqual({ entries: [entry], complete: false });
+  });
+
+  it("파일을 못 읽으면 complete 가 아니다", async () => {
+    const { writer, file } = setup();
+    fs.mkdirSync(file);
+    expect(await writer.loadWhole(KEY, "whole")).toEqual({ entries: [], complete: false });
+  });
+});
+
+describe("JsonlTranscriptWriter — 긴 디버그 프롬프트의 키 (T-2301)", () => {
+  it("DP1·DP2 1만 자 뒤에 키가 든 줄만 버리고, 키 없는 긴 줄은 적는다", async () => {
+    /** 지어낸 키. 조각을 이어 만든다. */
+    const key = "sk" + "-" + "a".repeat(24);
+    const dataDir = makeTmpSessionsDir();
+    const logger = new InMemoryStructuredLogger();
+    const writer = new JsonlTranscriptWriter({ dataDir, logger, debugEnabled: true, credentialScanner: new CredentialMonitor() });
+    const prompt = (text: string): DebugPromptPayload => ({ ...debugPayload, sent: { kind: "prompt", systemPrompt: undefined, prompt: text } });
+    const clean = "평범한 프롬프트 줄입니다. ".repeat(2_100);
+    expect(clean.length).toBeGreaterThan(30_000);
+
+    writer.appendDebugPrompt(KEY, "long-debug", prompt(`${"x".repeat(11_799)} ${key} 끝`));
+    writer.appendDebugPrompt(KEY, "long-debug", prompt(clean));
+    await flush(writer);
+
+    const lines = readLines(transcriptFilePath("long-debug", transcriptsDirOf(dataDir)));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ type: "debug_prompt", sent: { prompt: clean } });
+    expect(logger.snapshot().filter((e) => e.event === "transcript.debug.credential_detected")).toHaveLength(1);
+    expect(JSON.stringify(logger.snapshot())).not.toContain(key);
+  });
+});
+
+describe("JsonlTranscriptWriter — 직접 친 글 칸 (T-2289)", () => {
+  it("Y3 칸이 있는 줄과 없는 줄이 섞인 기록이 쓴 그대로 읽힌다", async () => {
+    const dataDir = makeTmpSessionsDir();
+    const logger = new InMemoryStructuredLogger();
+    const writer = new JsonlTranscriptWriter({ dataDir, logger, debugEnabled: false });
+    const at = "2026-12-25T00:00:00.000Z";
+    const lines: TranscriptEntry[] = [
+      { role: "user", text: "친 글", runId: "r1", at, channel: "telegram", typed: true },
+      { role: "user", text: "옛 글", runId: "r2", at, channel: "telegram" },
+      { role: "user", text: "모르는 글", runId: "r3", at },
+      { role: "user", text: "CLI 글", runId: "r4", at, channel: "cli" },
+    ];
+    for (const line of lines) writer.append(KEY, "typed", line);
+    await flush(writer);
+    const again = new JsonlTranscriptWriter({ dataDir, logger, debugEnabled: false });
+    expect(again.load(KEY, "typed").entries).toStrictEqual(lines);
+    expect(logger.snapshot().filter((e) => e.event === "transcript.load.bad_lines")).toHaveLength(0);
   });
 });

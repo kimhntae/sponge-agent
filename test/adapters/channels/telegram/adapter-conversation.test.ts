@@ -130,6 +130,21 @@ describe("TelegramChannelAdapter — 자리·대화", () => {
     ]);
   });
 
+  it("A11 이어 쓰는 대화에서 직접 친 글 칸은 Telegram 줄에만 있다 (T-2289)", async () => {
+    const w = world();
+    const { adapter } = adapterOver(w);
+    await adapter.start();
+    await cliTurn(w, "CLI 질문");
+    await simulateMessage(OWNER, "텔레그램 질문", { fromId: OWNER, chatType: "private" });
+    await settled(w);
+
+    const lines = w.runtime.getSessionTranscript(TG_KEY).filter((e) => e.role === "user");
+    expect(lines.map((e) => [e.channel, "typed" in e ? e.typed : "키 없음"])).toEqual([
+      ["cli", "키 없음"],
+      ["telegram", true],
+    ]);
+  });
+
   it("D16 /resume 은 피커로 간다 — run 을 만들지 않는다", async () => {
     const w = world();
     const { adapter, submitSpy } = adapterOver(w);

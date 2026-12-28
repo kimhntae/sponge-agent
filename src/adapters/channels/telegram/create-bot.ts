@@ -1,14 +1,17 @@
 /**
  * adapters/channels/telegram/create-bot.ts
  *
- * The only place that makes a grammY `Bot` (T-1782). Without an address it is `new Bot(token)`, the real Bot API.
+ * The only place that decides where the bot token goes: it makes the grammY `Bot` (T-1782) and the address a chat's
+ * file is fetched from (T-2229). Without a test address both use the real Bot API.
  *
  * Why the address is narrow: grammY puts the bot token in the request path (`<apiRoot>/bot<token>/<method>`), so
- * wherever the address points, the token goes. Only a test assembly passes one, to reach a fake Bot API on this
- * machine; no config key and no environment variable does. The value must be exactly `http://127.0.0.1:<port>`,
- * compared as text: a URL parser would turn other spellings into the same host, and `isLoopbackHost`
- * (`core/security/loopback.ts`) answers a wider question. Anything else, an empty string included, is refused before
- * a bot exists — never replaced by the real API. The error names neither the token nor the value.
+ * wherever the address points, the token goes. A file's address (`<apiRoot>/file/bot<token>/<path>`) carries it too;
+ * grammY does not fetch files, so `telegramFileRoot` builds that one, after the same check. Only a test assembly
+ * passes an address, to reach a fake Bot API on this machine; no config key and no environment variable does. The
+ * value must be exactly `http://127.0.0.1:<port>`, compared as text: a URL parser would turn other spellings into the
+ * same host, and `isLoopbackHost` (`core/security/loopback.ts`) answers a wider question. Anything else, an empty
+ * string included, is refused before a bot exists — never replaced by the real API. The error names neither the token
+ * nor the value.
  *
  * Redirects: grammY's fetch follows them (301, 302, 303, 307, 308), and a redirect that keeps the path carries the
  * token to a host this check never saw. With an address, `redirect: "error"` is fixed here. Callers pass only the
@@ -25,6 +28,7 @@ import { withoutLinkPreview } from "./link-preview.js";
 
 const LOOPBACK_API_ROOT = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/;
 const MAX_PORT = 65_535;
+const REAL_API_ROOT = "https://api.telegram.org";
 
 /** The address given for a test's fake Bot API is not `http://127.0.0.1:<port>`. */
 export class TelegramApiRootRejectedError extends Error {
@@ -42,9 +46,22 @@ export function createTelegramBot(token: string, loopbackApiRoot?: string): Bot 
   return bot;
 }
 
+/**
+ * Where this bot's files are: append `/<file_path>`. **The token is in it**, so it is never logged, and the caller must
+ * refuse redirects. Same `loopbackApiRoot` rule as `createTelegramBot`.
+ */
+export function telegramFileRoot(token: string, loopbackApiRoot?: string): string {
+  if (loopbackApiRoot !== undefined) assertLoopbackApiRoot(loopbackApiRoot);
+  return `${loopbackApiRoot ?? REAL_API_ROOT}/file/bot${token}`;
+}
+
+function assertLoopbackApiRoot(value: string): void {
+  const port = LOOPBACK_API_ROOT.exec(value)?.[1];
+  if (port === undefined || Number(port) > MAX_PORT) throw new TelegramApiRootRejectedError();
+}
+
 function newBot(token: string, loopbackApiRoot: string | undefined): Bot {
   if (loopbackApiRoot === undefined) return new Bot(token);
-  const port = LOOPBACK_API_ROOT.exec(loopbackApiRoot)?.[1];
-  if (port === undefined || Number(port) > MAX_PORT) throw new TelegramApiRootRejectedError();
+  assertLoopbackApiRoot(loopbackApiRoot);
   return new Bot(token, { client: { apiRoot: loopbackApiRoot, baseFetchConfig: { redirect: "error" } } });
 }

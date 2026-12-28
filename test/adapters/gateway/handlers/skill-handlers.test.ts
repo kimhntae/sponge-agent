@@ -1,3 +1,8 @@
+import { readFile } from "node:fs/promises";
+import { BuiltinSkillService } from "../../../../src/app/skills/builtin-skill-service.js";
+import { createDisabledSkillsSource, saveSkillEnabled } from "../../../../src/platform/config/skill-switches.js";
+import { describeConfigWriteRefusal, isConfigWriteRefusal } from "../../../../src/platform/config/config-file.js";
+import KO_ERRORS from "../../../../src/contracts/copy/ko/skill-error.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -186,6 +191,107 @@ describe("skill-handlers — sessionKey 기본값", () => {
 
       await handlers["skill.list"]!(undefined);
       expect(seen).toEqual(["project:daily:cli:main"]);
+    });
+  });
+});
+
+describe("skill-handlers — 내장 스킬 켜고 끄기 (T-2233)", () => {
+  const PARAMS = { sessionKey: "project:alpha:cli:main" };
+
+  /** 내장 `weather` 하나와 실제 설정 파일을 쓰는 핸들러. */
+  async function withHandlers(
+    config: string | undefined,
+    fn: (h: { call: (method: string, params: unknown) => Promise<unknown>; raw: () => Promise<string | undefined>; writes: () => number }) => Promise<void>,
+  ): Promise<void> {
+    await withTmpDir(async (dir) => {
+      const configPath = join(dir, "sponge.config.json");
+      if (config !== undefined) await writeFile(configPath, config, "utf-8");
+      const bundled = join(dir, "bundled");
+      await mkdir(join(bundled, "weather"), { recursive: true });
+      await writeFile(join(bundled, "weather", "SKILL.md"), "---\nname: weather\ndescription: d\n---\n\n본문\n", "utf-8");
+      const disabledSkills = createDisabledSkillsSource({ configPath });
+      const skillLoader = new SkillLoader({
+        approvalsFileFor: testApprovalsFileFor,
+        bundledSkillsDir: bundled,
+        userSkillsDir: join(dir, "user"),
+        logger,
+        disabledSkills,
+      });
+      let writes = 0;
+      const root = join(dir, "project-skills");
+      const draftService = new SkillDraftService({
+        eligibleSkills: async () => [],
+        locale: "ko",
+        draftStore: new SkillDraftStore({ approvalsFileFor: testApprovalsFileFor }),
+        skillsRootFor: () => root,
+      });
+      const builtinSkills = new BuiltinSkillService({
+        loader: skillLoader,
+        skillsRootFor: () => root,
+        disabledSkills,
+        saveEnabled: (name, enabled) => {
+          writes += 1;
+          return saveSkillEnabled(configPath, name, enabled);
+        },
+      });
+      const plain = buildSkillHandlers({ locale: "ko", skillLoader, logger, draftService });
+      const handlers = buildSkillHandlers({ locale: "ko", skillLoader, logger, draftService, builtinSkills });
+      expect(plain["skill.setEnabled"]).toBeUndefined();
+      const { builtin: _builtin, ...existing } = (await handlers["skill.list"]!(PARAMS)) as Record<string, unknown>;
+      // A8: 기존 필드는 값까지 그대로다.
+      expect(existing).toEqual(await plain["skill.list"]!(PARAMS));
+      await fn({
+        call: async (method, params) => handlers[method]!(params),
+        raw: () => readFile(configPath, "utf-8").catch(() => undefined),
+        writes: () => writes,
+      });
+    });
+  }
+
+  it("T-2233 A8 skill.list 는 builtin 만 더하고 entries 에 내장을 섞지 않는다", async () => {
+    await withHandlers(undefined, async ({ call }) => {
+      const list = (await call("skill.list", PARAMS)) as Record<string, unknown>;
+      expect(list["builtin"]).toEqual([{ name: "weather", description: "d", enabled: true, missingBins: [], missingEnvs: [] }]);
+      expect(list["entries"]).toEqual([]);
+    });
+  });
+
+  it("T-2233 A3 skill.setEnabled 는 바뀐 상태와 바뀌었는지를 답한다", async () => {
+    await withHandlers(undefined, async ({ call }) => {
+      const off = { ...PARAMS, name: "weather", enabled: false };
+      expect(await call("skill.setEnabled", off)).toMatchObject({ name: "weather", enabled: false, changed: true });
+      expect(await call("skill.setEnabled", off)).toMatchObject({ enabled: false, changed: false });
+    });
+  });
+
+  it("T-2233 A4 A6 틀린 요청과 내장이 아닌 이름은 거부하고 설정을 쓰지 않는다", async () => {
+    await withHandlers(undefined, async ({ call, raw, writes }) => {
+      for (const enabled of ["false", 0, null, undefined]) {
+        await expect(call("skill.setEnabled", { ...PARAMS, name: "weather", enabled })).rejects.toThrow("enabled");
+      }
+      for (const name of ["", 7, undefined]) {
+        await expect(call("skill.setEnabled", { ...PARAMS, name, enabled: false })).rejects.toThrow("name");
+      }
+      await expect(call("skill.setEnabled", { ...PARAMS, name: "없는이름", enabled: false })).rejects.toThrow(KO_ERRORS.notBuiltin);
+      expect(writes()).toBe(0);
+      expect(await raw()).toBeUndefined();
+    });
+  });
+
+  it.each([
+    ["파손", "{ 깨짐"],
+    ["더 새 판", JSON.stringify({ version: 9999 })],
+  ])("T-2233 A7 설정 파일이 %s이면 다른 설정 쓰기와 같은 거부이고 파일이 그대로다", async (_name, config) => {
+    await withHandlers(config, async ({ call, raw }) => {
+      // `config.patch` 와 같은 길(`rewordingConfigRefusal`)이라 표시 언어의 문장과 원래 거부가 함께 온다.
+      const refusal: unknown = await call("skill.setEnabled", { ...PARAMS, name: "weather", enabled: false }).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      const cause = refusal instanceof Error ? refusal.cause : undefined;
+      if (!isConfigWriteRefusal(cause)) throw new Error("설정 쓰기 거부가 아니다", { cause: refusal });
+      expect(refusal).toMatchObject({ message: describeConfigWriteRefusal(cause, "ko") });
+      expect(await raw()).toBe(config);
     });
   });
 });

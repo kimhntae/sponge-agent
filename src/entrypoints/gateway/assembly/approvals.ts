@@ -29,12 +29,12 @@ import type { GatewayCells } from "./cells.js";
 
 export function assembleApprovals(
   deps: Pick<Foundation, "logger" | "gatewayWorkingDir"> &
-    Partial<Pick<Foundation, "wakeSignal">> &
+    Partial<Pick<Foundation, "wakeSignal" | "developerTools" | "agentTemp">> &
     Pick<State, "projectStore" | "webGrantStore"> &
     Pick<ChannelsAndCron, "channels">,
   cells: Pick<GatewayCells, "gateway" | "sessionExecutor">,
 ) {
-  const { logger, gatewayWorkingDir, projectStore, webGrantStore, channels, wakeSignal } = deps;
+  const { logger, gatewayWorkingDir, projectStore, webGrantStore, channels, wakeSignal, developerTools, agentTemp } = deps;
 
   // Bash: a PersistentShell per sessionKey. shellManager owns the shell lifecycle (idle eviction, LRU).
   // gatewayWorkingDir is already computed above (in the security bundle assembly); it is not recomputed here.
@@ -43,6 +43,8 @@ export function assembleApprovals(
     workingDir: gatewayWorkingDir,
     logger,
     ...(wakeSignal ? { awakeTimer: wakeSignal } : {}),
+    ...(developerTools?.gitDir ? { gitDir: developerTools.gitDir } : {}),
+    ...(agentTemp ? { agentTemp } : {}),
   });
 
   // One bash policy: automatic inside the project folder, owner approval outside.

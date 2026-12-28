@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { SkillEntry } from "../../../src/contracts/skills/types.js";
-import { renderAvailableSkills } from "../../../src/core/skills/available-skills.js";
+import { renderAvailableSkills, SKILL_LIST_WARN_CHARS, skillListChars } from "../../../src/core/skills/available-skills.js";
 
 const entry = (name: string, body = `# ${name}`, description = `desc of ${name}`): SkillEntry => ({
   name,
@@ -60,5 +60,21 @@ describe("renderAvailableSkills", () => {
     const names = (block: string): string[] => [...block.matchAll(/<name>(.*?)<\/name>/g)].map((m) => m[1]!);
     expect(names(renderAvailableSkills([entry("b"), entry("a"), entry("c")], "U")!)).toEqual(["b", "a", "c"]);
     expect(names(renderAvailableSkills([entry("c"), entry("a"), entry("b")], "U")!)).toEqual(["c", "a", "b"]);
+  });
+});
+
+describe("목록 크기 경고 선 (T-2239)", () => {
+  it("T-2239 C-1 선은 8,000자다", () => {
+    expect(SKILL_LIST_WARN_CHARS).toBe(8000);
+  });
+
+  it("T-2239 C-2 자리표시가 없으면 글자 수 그대로다", () => {
+    const text = "<available_skills>설명 {{name}}</available_skills>";
+    expect(skillListChars(text)).toBe(text.length);
+  });
+
+  it("T-2239 C-3 도구 자리표시는 가장 긴 호칭(mcp__sponge__)으로 채워 잰다 — 반복도 매번", () => {
+    const raw = "{{tool:bash}} {{tool:skill_view}} {{tool:bash}}";
+    expect(skillListChars(raw)).toBe("mcp__sponge__bash mcp__sponge__skill_view mcp__sponge__bash".length);
   });
 });

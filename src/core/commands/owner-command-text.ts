@@ -207,6 +207,25 @@ function build(locale: Locale) {
       approved: (name: string): string => fillTemplate(c.skills.approved, { name }),
       /** Heading of the list that follows an approval (T-1172). */
       approvedNow: c.skills.approvedNow,
+      /**
+       * Bundled skills turned on and off: the lines `core/skills/builtin-skill-report.ts` puts together. The CLI's
+       * `/skills` and setup read these too, so a switch is reported in the same words everywhere.
+       */
+      builtin: {
+        listBuiltinOff: (name: string): string => fillTemplate(c.skills.builtin.listBuiltinOff, { name }),
+        listBuiltinUnmet: (name: string, missing: string): string =>
+          fillTemplate(c.skills.builtin.listBuiltinUnmet, { name, missing }),
+        missingBins: (names: string): string => fillTemplate(c.skills.builtin.missingBins, { names }),
+        missingEnvs: (names: string): string => fillTemplate(c.skills.builtin.missingEnvs, { names }),
+        turnedOn: (name: string): string => fillTemplate(c.skills.builtin.turnedOn, { name }),
+        turnedOff: (name: string): string => fillTemplate(c.skills.builtin.turnedOff, { name }),
+        alreadyOn: (name: string): string => fillTemplate(c.skills.builtin.alreadyOn, { name }),
+        alreadyOff: (name: string): string => fillTemplate(c.skills.builtin.alreadyOff, { name }),
+        onButUnmet: (missing: string): string => fillTemplate(c.skills.builtin.onButUnmet, { missing }),
+        switchShadowed: (shared: boolean, name: string): string =>
+          fillTemplate(shared ? c.skills.builtin.switchShadowedShared : c.skills.builtin.switchShadowedProject, { name }),
+        cautionWebAccess: c.skills.builtin.cautionWebAccess,
+      },
     },
   };
 }

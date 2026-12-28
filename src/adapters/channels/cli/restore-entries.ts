@@ -23,11 +23,16 @@
  * The first-run message of a new project (`core/projects/kickoff.ts`) is recorded as a user line but is sponge's, and
  * the screen that sent it never showed it, so it is not drawn here either (T-2181). Its answer is.
  *
+ * The user line that opens a compacted conversation (`core/compaction/compaction-seed.ts`) is sponge's too — it is
+ * there for the model — so it is not drawn, and the summary under it is (T-2295). It is told by its `runId`, never by
+ * its text: the same sentence typed by the user stays on the screen.
+ *
  * Ids are derived from the position, not random: the same answer always yields the same entries. They
  * cannot collide with an earlier restore's: every restore but the first join clears the screen and remounts the
  * `<Static>` list that prints them, and the join, which prints below what is there (T-2190), is a window's first. A line that is not drawn leaves its position unused.
  */
 import type { TranscriptLine } from "../../../contracts/gateway/transcript-line.js";
+import { isCompactionSeedRunId } from "../../../core/compaction/compaction-seed.js";
 import { isProjectKickoff } from "../../../core/projects/kickoff.js";
 import type { ChatEntry } from "./components/ChatLog.js";
 
@@ -62,7 +67,7 @@ export function restoreEntries(
     const id = `restored-${index}`;
     switch (message.role) {
       case "user":
-        if (isProjectKickoff(message.text)) return [];
+        if (isProjectKickoff(message.text) || isCompactionSeedRunId(message.runId)) return [];
         return [{ id, type: "user", text: marked(message.text, message.channel) }];
       case "assistant":
         return [{ id, type: "assistant", text: marked(message.text, message.channel) }];

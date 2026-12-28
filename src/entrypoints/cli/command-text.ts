@@ -19,12 +19,13 @@
  * language setting, and a test fails on it.
  *
  * Not here: copy of the chat screen (`adapters/channels/cli/cli-text.ts`), the owner commands
- * `/project`, `/grants`, `/bypass` (`core/commands/owner-command-text.ts`), tables other layers
+ * `/project`, `/grants`, `/bypass` and turning bundled skills on and off (`core/commands/owner-command-text.ts`), tables other layers
  * format (grants, usage), error sentences the gateway returns, and the instruction `/skills new`
  * puts before the model (the Gateway builds it — `app/skills/skill-new-turn.ts`; read by the model, not UI copy).
  */
 import { mapLocales, type Locale } from "../../contracts/config/locale.js";
 import { CATALOGS } from "../../contracts/copy/catalogs.js";
+import { ownerCommandText } from "../../core/commands/owner-command-text.js";
 import { fillTemplate } from "../../core/text/template.js";
 
 function build(locale: Locale) {
@@ -69,6 +70,8 @@ function build(locale: Locale) {
 
     skills: {
       ...skills,
+      // Turning bundled skills on and off reads as it does in a chat.
+      ...ownerCommandText(locale).skills.builtin,
       listActive: (count: number): string => fillTemplate(c.skills.listActive, { count }),
       listNeedsApproval: (name: string): string => fillTemplate(c.skills.listNeedsApproval, { name }),
       listOffNewerRecord: (name: string): string => fillTemplate(c.skills.listOffNewerRecord, { name }),

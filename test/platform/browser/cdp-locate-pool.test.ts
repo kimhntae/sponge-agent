@@ -110,6 +110,13 @@ describe("locateChrome (D13)", () => {
     expect(locateChrome({ platform: "linux", homeDir: "/h", pathDirs: ["/usr/local/bin", "/usr/bin"], hasDisplay: true, isExecutable })).toEqual({ ok: true, chromePath: "/usr/bin/chromium" });
   });
 
+  it("PM-35 L1 PATH 의 상대·빈 항목은 건너뛴다 — 그것뿐이면 no-chrome", () => {
+    const isExecutable = (file: string) => path.basename(file) === "chromium";
+    const linux = { platform: "linux", homeDir: "/h", hasDisplay: true, isExecutable } as const;
+    expect(locateChrome({ ...linux, pathDirs: ["", ".", "rel/bin", "/usr/bin"] })).toEqual({ ok: true, chromePath: "/usr/bin/chromium" });
+    expect(locateChrome({ ...linux, pathDirs: [".", "rel/bin"] })).toEqual({ ok: false, reason: "no-chrome" });
+  });
+
   it("그 밖의 OS 는 unsupported-platform", () => {
     expect(locateChrome({ platform: "win32", homeDir: "C:/", pathDirs: [], hasDisplay: true, isExecutable: has() })).toEqual({ ok: false, reason: "unsupported-platform" });
   });

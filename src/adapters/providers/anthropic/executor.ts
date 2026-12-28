@@ -10,6 +10,9 @@ import { listToolsForModel } from "../_common/tool-executor.js";
 import { throwIfContextOverflow, ANTHROPIC_OVERFLOW_PATTERNS } from "../_common/overflow-utils.js";
 import { buildCachedSystem, applyToolCacheControl, applyConversationCacheControl } from "./cache.js";
 import { turnWithProjectContext } from "../_common/project-context-turn.js";
+import { pictureStandIn } from "../_common/picture-stand-in.js";
+import { forModelSight } from "../_common/turn-pictures.js";
+import type { TurnPicture } from "../../../contracts/sessions/turn-picture.js";
 
 export type AnthropicExecutorOptions = ApiExecutorOptions & {
   /**
@@ -62,6 +65,35 @@ function logCallUsage(
   });
 }
 
+/**
+ * This turn's content: the plain string, or the user's pictures (T-2229) followed by the text — the vendor's advice is
+ * to put pictures before the question about them.
+ */
+function turnContent(text: string, pictures: readonly TurnPicture[] | undefined): MessageParam["content"] {
+  if (pictures === undefined || pictures.length === 0) return text;
+  return [
+    ...pictures.map((picture): Anthropic.Messages.ImageBlockParam => ({
+      type: "image",
+      source: { type: "base64", media_type: picture.mimeType, data: picture.data },
+    })),
+    { type: "text", text },
+  ];
+}
+
+/** A message's content for the debug transcript: a picture is named by type and size, so its bytes are never written there. */
+function reportedContent(content: MessageParam["content"]): string {
+  if (typeof content === "string") return content;
+  return content
+    .map((block) => {
+      if (block.type === "text") return block.text;
+      if (block.type === "image" && block.source.type === "base64") {
+        return pictureStandIn(block.source.media_type, block.source.data);
+      }
+      return JSON.stringify(block);
+    })
+    .join("\n");
+}
+
 export class AnthropicAttemptExecutor {
   private readonly client: Anthropic;
   private readonly providerId: string;
@@ -71,13 +103,15 @@ export class AnthropicAttemptExecutor {
     this.providerId = options.providerId ?? "anthropic";
   }
 
-  readonly execute: AttemptExecutor = async (input: AttemptInput): Promise<AttemptOutput> => {
-    const { abortSignal } = input;
+  readonly execute: AttemptExecutor = async (given: AttemptInput): Promise<AttemptOutput> => {
     const { logger, usageAggregator } = this.options;
+    const model = given.model || this.options.model;
+    const input = forModelSight(given, { provider: this.providerId, model, refusals: this.options.pictureRefusals, logger });
+    const { abortSignal } = input;
     const onChunk = buildAttemptOnChunk(input, {
       provider: this.providerId,
       granularity: "token",
-      model: input.model || this.options.model,
+      model,
       credentialMonitor: this.options.credentialMonitor,
       logger,
       usageAggregator,
@@ -85,10 +119,15 @@ export class AnthropicAttemptExecutor {
 
     // The history ends before this turn (`AttemptInput.history`), so the turn is appended exactly once. The variable
     // context rides on this turn only, so the system prompt and the history keep the cached prefix.
+    const turnMessage = (turn: string, pictures?: readonly TurnPicture[]): MessageParam => ({
+      role: "user",
+      content: turnContent(turnWithProjectContext(turn, input.systemContext?.variable), pictures),
+    });
     const messages: MessageParam[] = [
       ...input.history.map((e): MessageParam => ({ role: e.role, content: e.content })),
-      { role: "user", content: turnWithProjectContext(input.turn, input.systemContext?.variable) },
+      turnMessage(input.turn, input.pictures),
     ];
+    const turnAt = messages.length - 1;
 
     // Fetch available tools (per-run override takes precedence)
     const registry = resolveTools(input, this.options);
@@ -99,7 +138,6 @@ export class AnthropicAttemptExecutor {
       input_schema: t.inputSchema as Anthropic.Messages.Tool["input_schema"],
     }));
 
-    const model = input.model || this.options.model;
     // The system context uses only the per-run assembled result (static prompt retired, Goal 1).
     const systemContext = input.systemContext;
     const deps = buildDeps(this.options, model);
@@ -108,7 +146,7 @@ export class AnthropicAttemptExecutor {
     input.onPromptSent?.({
       kind: "messages",
       system: (system ?? []).map((block) => block.text),
-      messages: messages.map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) })),
+      messages: messages.map((m) => ({ role: m.role, content: reportedContent(m.content) })),
     });
 
     // Where the last tool results start in `messages`, so a step refused for its pictures can be taken back (T-1870).
@@ -222,6 +260,10 @@ export class AnthropicAttemptExecutor {
 
       withdrawToolResults: () => {
         messages.length = submittedFrom;
+      },
+
+      replaceTurn: (turn) => {
+        messages[turnAt] = turnMessage(turn);
       },
     });
   };

@@ -66,8 +66,15 @@ export type ShellArgumentWord = ShellCommandWord & {
 /** What a command does to the files it names. `unknown`: not in the vocabulary, or its name is not literal. */
 export type ShellEffect = "delete" | "move" | "overwrite" | "write" | "read" | "unknown";
 
-/** A word as any lexer reading gives it; `substitutions` marks where a command substitution stood. */
-export type ShellReadWord = { readonly text: string; readonly substitutions?: readonly number[] };
+/**
+ * A word as any lexer reading gives it; `substitutions` marks where a command substitution stood, `redirectOperand`
+ * a word the shell opens (`ShellArgumentWord`). A reading that never gives such a word has no mark.
+ */
+export type ShellReadWord = {
+  readonly text: string;
+  readonly substitutions?: readonly number[];
+  readonly redirectOperand?: true;
+};
 
 /** What one piece runs, read from its words. */
 export type ShellCommandReading<W extends ShellReadWord> = {

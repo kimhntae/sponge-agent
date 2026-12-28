@@ -13,7 +13,8 @@
  * The config file is likewise read directly (the config loader may fill defaults), looking only at `cron.jobs`;
  * a job without a string `message` is skipped because the scheduler drops it too. Whether its text is usable is
  * `parseConfigText`'s judgment, the one Gateway start and the security audit go by: broken JSON and JSON that is
- * not an object are both `unreadable`, with a reason worded in the caller's locale.
+ * not an object are both `unreadable`, with a reason worded in the caller's locale. A file that cannot be opened is
+ * judged by the shared `configReadFailure` the same way.
  *
  * A JSON syntax error, in the config file or in a `cron.json`, is reported by its position only — these files hold
  * API keys and instructions, so none of their text goes into the report.
@@ -32,7 +33,7 @@ import { errorMessage } from "../../contracts/errors.js";
 import { dataLayout } from "../../core/config/data-layout.js";
 import { skillFileIn, userSkillFileIn } from "../../core/skills/skill-paths.js";
 import { describeJsonSyntaxPosition, findJsonSyntaxPosition } from "../../core/text/json-syntax-error.js";
-import { describeCorruptReason, parseConfigText } from "../config/config-file.js";
+import { configReadFailure, describeCorruptReason, parseConfigText, type ConfigRead } from "../config/config-file.js";
 import { isNotFound } from "../fs/errors.js";
 import { listSubdirectories } from "../fs/list-dirs.js";
 import { ProjectStore } from "../projects/store.js";
@@ -82,7 +83,7 @@ function readIfExists(file: string): ReadResult {
 }
 
 /**
- * `locale` words why a corrupt config file is unusable and where a `cron.json` stops being JSON; other read
+ * `locale` words why a corrupt or unreadable config file is unusable and where a `cron.json` stops being JSON; other read
  * failures are reported as the OS gives them.
  */
 export function readUserTextSources(dataDir: string, locale: Locale): UserTextScan {
@@ -147,6 +148,17 @@ export function readUserTextSources(dataDir: string, locale: Locale): UserTextSc
   return { sources, unreadable };
 }
 
+/** `readConfigFile` for this synchronous scan: both of its judgments are the shared ones. */
+function readConfigSync(file: string): ConfigRead {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf-8");
+  } catch (error) {
+    return configReadFailure(error);
+  }
+  return parseConfigText(raw);
+}
+
 /** Shared skills and config-file schedules. Both are optional: a missing file or folder yields nothing. */
 function readSharedSources(
   layout: ReturnType<typeof dataLayout>,
@@ -173,10 +185,8 @@ function readSharedSources(
     else if (read.text !== undefined) sources.push({ project: undefined, location: { kind: "file", path: rel(file) }, text: read.text });
   }
 
-  const config = readIfExists(layout.configFile);
-  if (!config.ok) return unread(layout.configFile, config.reason);
-  if (config.text === undefined) return;
-  const parsed = parseConfigText(config.text);
+  const parsed = readConfigSync(layout.configFile);
+  if (parsed.kind === "missing") return;
   if (parsed.kind === "corrupt") return unread(layout.configFile, describeCorruptReason(parsed.reason, locale));
   // The block is read the way the scheduler reads it: a block it ignores runs no job, so doctor skips it too.
   const cron = parseCronConfig(parsed.config["cron"]);

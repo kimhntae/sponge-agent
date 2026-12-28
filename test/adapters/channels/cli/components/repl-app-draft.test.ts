@@ -553,3 +553,19 @@ describe("ReplApp — 조각난 붙여넣기 (T-2186)", () => {
     expect(sent(m)).toEqual(["old", "oldX"]);
   });
 });
+
+describe("ReplApp — 입력 줄은 글자 묶음 단위로 고친다 (T-2380)", () => {
+  let current: Mounted | null = null;
+  afterEach(() => {
+    current?.app.unmount();
+    current = null;
+  });
+
+  it("← 와 Backspace 가 국기 하나를 통째로 지난다", async () => {
+    current = mount(24);
+    await sleep(120);
+    await current.paste("a👨\u200D👩\u200D👧🇰🇷b");
+    await current.press(LEFT, BACKSPACE, "\r");
+    expect(current.onSendMessage.mock.calls.map(([text]) => text)).toEqual(["a👨\u200D👩\u200D👧b"]);
+  });
+});

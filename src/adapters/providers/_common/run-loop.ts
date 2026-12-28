@@ -19,11 +19,16 @@
  *   - a call whose arguments are not a JSON object is not run (the same tool error as unreadable JSON).
  *
  * The loop also owns what happens when a model cannot take pictures (T-1870, `picture-refusal.ts`): when the request
- * after a step that sent pictures fails with HTTP 400, the loop withdraws that step's results, submits them again with
- * each result's pictures replaced by its text version, and calls the model once more. If that passes, the pictures were
- * the cause — the model is remembered and from then on gets text from the start; if it fails with 400 again, the
- * first error is thrown as it was. Each executor only puts what it is given in its wire's shape, so the four cannot
- * drift apart on this either.
+ * after a step that sent pictures is refused, the loop withdraws that step's results, submits them again with each
+ * result's pictures replaced by its text version, and calls the model once more. If that passes, the pictures were the
+ * cause: the rest of this run gets text, and when the first error said that the model takes no pictures the model is
+ * remembered and gets text from the start from then on (T-2254). If it is refused again, the first error is thrown as it
+ * was. Each executor only puts what it is given in its wire's shape, so the four cannot
+ * drift apart on this either. The user's own pictures (T-2230) are handled the same way on the run's first request:
+ * refused there, the turn is replaced by its text (`replaceTurn`), and when that passes the user is told through
+ * `onPicturesUnseen` — that the model takes no pictures only when the error said so, by the same reading that decides
+ * whether it is remembered (T-2258). Once a request with them has passed, a later failure is not theirs. A context overflow is never
+ * read as a refusal: executors throw it as its own type, without a status.
  *
  * The loop also owns what happens at the turn limit (T-1978). Pictures are only in this run and the last turn's tool
  * results have not been read yet, so a run that just stopped there would lose them. The loop therefore calls the model
@@ -51,7 +56,8 @@ import { executeToolCall, toolOutcome, type ExecutorDeps, type ToolOutcome } fro
 import { recordTokenUsage, callOccupancy, hasReportedUsage } from "./token-utils.js";
 import type { ModelPicture } from "../../../contracts/tools/tool-picture.js";
 import { withoutKeyEcho } from "./key-echo.js";
-import { isBadRequest, type PictureRefusalMemory } from "./picture-refusal.js";
+import { isToolPictureRefusal, isTurnPictureRefusal, refusalForLog, saysModelTakesNoPictures, type PictureRefusalMemory } from "./picture-refusal.js";
+import { hasTurnPictures, turnWithoutPictures } from "./turn-pictures.js";
 import { MODEL_COPY } from "../../../contracts/model-copy/catalog.js";
 import { errorMessage } from "../../../contracts/errors.js";
 import { joinTurnText, lastTextStart, streamTurnText } from "./turn-join.js";
@@ -161,6 +167,12 @@ export async function runToolLoop(params: {
    * carries pictures cannot leave a refused step without a way back.
    */
   withdrawToolResults: () => void;
+  /**
+   * Puts this text in place of this turn's user content, pictures included (T-2230): the model refused them. The
+   * executor adds what it always adds to the turn (the project context). Called at most once, before any tool result.
+   * Required for the same reason as `withdrawToolResults`.
+   */
+  replaceTurn: (turn: string) => void;
 }): Promise<AttemptOutput> {
   const { input, deps } = params;
   const abortSignal = input.abortSignal;
@@ -169,8 +181,11 @@ export async function runToolLoop(params: {
 
   // Text in place of pictures from the first step on, for a model that refused them before.
   let picturesAsText = params.pictureRefusals?.refuses(providerName, model) ?? false;
-  // The results of the last submission, when it carried pictures — what a 400 on the next call is checked against.
+  // The results of the last submission, when it carried pictures — what a refusal of the next call is checked against.
   let picturesInFlight: ToolLoopExecutedResult[] | undefined;
+  // The user's own pictures: on the first request until it passes, and whether the model then took them.
+  let turnPicturesInFlight = hasTurnPictures(input);
+  let turnPicturesTaken = false;
 
   const submit = async (executed: ToolLoopExecutedResult[]): Promise<void> => {
     const carriesPictures = executed.some((result) => result.pictures.length > 0);
@@ -195,27 +210,54 @@ export async function runToolLoop(params: {
         throw withoutKeyEcho(error, params.apiKey);
       }
     };
-    try {
-      return await callOnce();
-    } catch (error) {
-      const sent = picturesInFlight;
-      if (sent === undefined || !isBadRequest(error)) throw error;
-      picturesInFlight = undefined;
-      params.logger?.info("provider.pictures_retry_as_text", { provider: providerName, model, sessionKey: input.sessionKey });
-      params.withdrawToolResults();
-      await params.submitToolResults(await withPicturesAsText(sent), trailingText);
+    // Calls once more after `takeOut` removed the pictures from the conversation. Passing proves they were the cause.
+    const retryWithout = async (
+      refusal: unknown,
+      mayBeRefusal: (error: unknown) => boolean,
+      takeOut: () => void | Promise<void>,
+    ): Promise<ToolLoopTurn> => {
+      const where = { provider: providerName, model, sessionKey: input.sessionKey };
+      params.logger?.info("provider.pictures_retry_as_text", where);
+      await takeOut();
+      if (abortSignal.aborted) throw new DOMException("Run aborted", "AbortError");
       let retried: ToolLoopTurn;
       try {
         retried = await callOnce();
       } catch (retryError) {
         // Refused again without pictures: they were not the cause, so the first error stands and nothing is remembered.
         // Any other failure (overflow, network) is the one the caller has to see.
-        throw isBadRequest(retryError) ? error : retryError;
+        throw mayBeRefusal(retryError) ? refusal : retryError;
       }
       picturesAsText = true;
-      params.pictureRefusals?.remember(providerName, model);
-      params.logger?.warn("provider.pictures_refused", { provider: providerName, model, sessionKey: input.sessionKey });
+      // Any other wording may be about these pictures only (one bad picture, too many), so it is not kept.
+      const remembered = !turnPicturesTaken && saysModelTakesNoPictures(refusal);
+      if (remembered) params.pictureRefusals?.remember(providerName, model);
+      params.logger?.warn("provider.pictures_refused", { ...where, remembered, ...(remembered ? {} : refusalForLog(refusal)) });
       return retried;
+    };
+
+    try {
+      const result = await callOnce();
+      if (turnPicturesInFlight) {
+        turnPicturesInFlight = false;
+        turnPicturesTaken = true;
+      }
+      return result;
+    } catch (error) {
+      if (turnPicturesInFlight) {
+        turnPicturesInFlight = false;
+        if (!isTurnPictureRefusal(error)) throw error;
+        const retried = await retryWithout(error, isTurnPictureRefusal, () => params.replaceTurn(turnWithoutPictures(input)));
+        input.onPicturesUnseen?.(saysModelTakesNoPictures(error) ? "model-takes-none" : "refused-this-time");
+        return retried;
+      }
+      const sent = picturesInFlight;
+      if (sent === undefined || !isToolPictureRefusal(error)) throw error;
+      picturesInFlight = undefined;
+      return retryWithout(error, isToolPictureRefusal, async () => {
+        params.withdrawToolResults();
+        await params.submitToolResults(await withPicturesAsText(sent), trailingText);
+      });
     }
   };
 

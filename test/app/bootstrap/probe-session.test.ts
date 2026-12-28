@@ -65,6 +65,8 @@ function makeHarness(extra: Partial<Parameters<typeof createSessionAwareExecutor
   const shellManager = {
     getOrCreate: () => fakeShell,
     consumeBoundaryRestart: () => false,
+    consumeEndedRestart: () => false,
+    consumeClosedRestart: () => false,
     // A command approved "once" runs as its own process.
     runOnce: async (_kernel: unknown, command: string) => fakeShell.execute(command),
   } as unknown as PersistentShellManager;
@@ -93,6 +95,8 @@ function makeHarness(extra: Partial<Parameters<typeof createSessionAwareExecutor
       gatewayPort: 39217,
       guideDir: null,
       bundledSkillsDir: null,
+      developerCacheFile: null,
+      tempCodeCacheNames: [],
     },
     router: {
       execute: (input: AttemptInput) =>
@@ -471,7 +475,7 @@ describe("사전 점검이 스킬 본문 뒤의 막힌 도구를 잡는다 (SV-0
       },
       config: {},
       logger,
-      shellManager: { getOrCreate: () => fakeShell, consumeBoundaryRestart: () => false } as unknown as PersistentShellManager,
+      shellManager: { getOrCreate: () => fakeShell, consumeBoundaryRestart: () => false, consumeEndedRestart: () => false, consumeClosedRestart: () => false } as unknown as PersistentShellManager,
       permissionGate: new BashPermissionGate({ logger }),
       draftStore: new SkillDraftStore({ approvalsFileFor: testApprovalsFileFor }),
       skillLoader: { findEligibleSkill: async (name: string) => (name === "news" ? skill : undefined) } as never,

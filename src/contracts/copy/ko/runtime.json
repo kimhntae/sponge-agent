@@ -12,10 +12,14 @@
   "authLoginRefused": "{{provider}} 로그인이 되어 있지 않거나 만료됐습니다 — 터미널에서 claude 를 실행해 다시 로그인해 주세요",
   "authServerRefused": "{{provider}} 서버가 인증을 요구하며 요청을 거절했습니다 — 서버의 인증 설정을 확인해 주세요",
   "authUnknownRefused": "모델 공급자가 인증을 거절했습니다 — 쓰는 모델의 공급자 설정을 확인해 주세요",
+  "credentialInAnswer": "답에 키 모양의 글({{pattern}})이 있어 여기서 멈췄습니다",
   "answerCutOffOutputLimit": "답이 출력 길이 한도에서 잘렸습니다 — 이어서 받으려면 \"계속\"이라고 보내세요",
   "answerCutOffContextFull": "대화 공간이 가득 차 답이 잘렸습니다 — 이어서 받으려면 \"계속\"이라고 보내세요",
   "answerCutOffTurnLimit": "도구 호출 횟수 한도에 닿아 작업을 끝내지 못하고 멈췄습니다 — 이어서 하려면 \"계속\"이라고 보내세요",
   "answerCutOffRefusal": "모델이 안전 판정으로 이 요청에 답하지 않았습니다 — 다른 표현으로 다시 요청해 주세요",
   "answerCutOffEmpty": "모델이 답을 쓰지 않고 끝났습니다 — 다시 요청하거나 \"계속\"이라고 보내세요",
-  "answerCutOffIncompleteStream": "답이 끝까지 오지 않고 멈췄습니다 — 이어서 받으려면 \"계속\"이라고 보내세요"
+  "answerCutOffIncompleteStream": "답이 끝까지 오지 않고 멈췄습니다 — 이어서 받으려면 \"계속\"이라고 보내세요",
+  "picturesUnreadable": "보관한 사진을 읽지 못했습니다 — 읽지 못한 사진은 빼고 전했습니다",
+  "picturesUnseen": "지금 답한 모델({{model}})에는 사진을 전할 수 없습니다 — 글만 보고 답했습니다",
+  "picturesNotDelivered": "이번 사진은 답한 모델({{model}})에 전하지 못했습니다 — 글만 보고 답했습니다"
 }

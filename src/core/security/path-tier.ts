@@ -9,15 +9,16 @@
  * |---|---|
  * | (no spec clause — T-319) The Gateway's own process, opened by a file tool → deny | `/proc`·`/dev/fd`·standard streams with `opener: "gateway"` → **hard** `gateway-process-path`, before everything, every mode |
  * | 1. A path that does not tell its ordinary name (macOS `/.vol` and the like, T-2064) → deny | under `view.unnamedRoots` → **hard** `unnamed-path`, before everything below, every opener and mode |
+ * | (no spec clause — T-2344) Another spelling of a refused path, where the volume ignores letter case → deny | under `view.foldedPaths` → the **hard** rule of the listed spelling |
  * | 1. Sealed zone → deny | read `read-denied` · write `write-sealed`·`write-covers-sealed` → **hard** |
  * | 2. Scheduled run: personal memory and profile reads, instruction file and personal memory writes → deny (PM-25, PM-15) | `view.carveOuts` → **hard** `read-personal`·`write-instruction`·`write-personal`, checked first so the reason (or label) is specific |
- * | 2. Writes to managed files and personal memory → deny | `denyWritePaths` → **hard** `write-carved-out` |
+ * | 2. Writes to managed files and personal memory → deny | `isWriteCarvedOut` (`denyWritePaths` and the bun modules of a temporary zone) → **hard** `write-carved-out` |
  * | 2. Deleting or moving a folder that holds one of them → deny | `delete` only → **hard** `write-covers-carved-out`, after the seal rules so their names win; inside home too, except home itself (the delete guard refuses that with its own reason) |
  * | 3. Inside home → allow | `home` → free |
  * | 3-2. Shared zone → allow (PM-18, PM-19) | read `shared-read` · write inside `view.ownSharedDir` → free `shared-own` |
  * | 1. Rest of the shared zone (PM-06, PM-19) | write → **hard** `write-user-skills`·`write-shared-other` — the seal's tier with its own reason; `write-shared-other` only when the session has its own shared folder, else `write-sealed` |
  * | 3-2. Temporary zone → allow (PM-23) | free `temp-zone` (`view.tempZones`, right before the `grant` check). The resolver also merges the zone into `writePaths`, so the tier would be the same without this branch; it exists for the log label. A zone root itself is free here too, also for `delete`: its removal is refused later by the delete guard (`delete-guard.ts`, rule 1), because the root is on `writePaths` (T-880) |
- * | 4. Valid approval → allow | `writePaths` (write grants merged in)·`readGrants` → free `grant` |
+ * | 4. Valid approval → allow | `writePaths` (write grants merged in)·`readGrants` → free `grant`; another spelling of an approved file is the same approval (`view.foldedGrants`, T-2347) |
  * | 6·7. Ask / deny if no surface | **ask** — surface judgment is up to the caller (approval router) |
  * | PM-17. Outside home in a third-party-input session → deny | if `view.outsideAskable === false`, **hard** `third-party-outside` instead of ask |
  * | PM-17·PM-18. Shared zone in a third-party-input session → deny | after the decision, a seal-family hard rule there is renamed **hard** `third-party-shared` (reason only — the tier never changes) |
@@ -33,8 +34,9 @@
  * take the same `SandboxSpec` this function sees. Keeping the verdict criteria in one place is the point.
  */
 import path from "node:path";
-import { isReadDenied, isWithin } from "./path-boundary.js";
-import { isPersistencePath } from "./persistence-paths.js";
+import { isReadDenied, isWithin, isWriteCarvedOut } from "./path-boundary.js";
+import { approvedPathKey, withListedSpelling } from "./folded-path.js";
+import { holdsPersistencePath, isPersistencePath } from "./persistence-paths.js";
 import { hasProcessRelativeBelow, isProcessRelativePath } from "./proc-path.js";
 import type { PathAccess } from "../../contracts/security/path-access.js";
 import type { SandboxSpec } from "../../contracts/security/sandbox.js";
@@ -45,6 +47,10 @@ import { fillTemplate } from "../text/template.js";
 
 const within = (target: string, roots: readonly string[]): boolean =>
   roots.some((root) => isWithin(target, root));
+
+/** Whether `target` is an approved path or lies below one under another spelling (`PathGrantView.foldedGrants`). */
+const withinFolded = (target: string, grantKeys: readonly string[] = []): boolean =>
+  grantKeys.length > 0 && within(approvedPathKey(target), grantKeys);
 
 const inTempZone = (target: string, view: PathGrantView): boolean =>
   within(target, view.tempZones);
@@ -65,9 +71,10 @@ function outsideTier(
 ): PathTierDecision {
   if (!view.outsideAskable) return { tier: "hard", rule: "third-party-outside" };
   if (view.bypass) {
+    const { persistenceRoots, folded } = view.bypass;
     const guardedWrite =
-      (mode !== "read" && isPersistencePath(target, view.bypass.persistenceRoots)) ||
-      (mode === "delete" && holdsAny(target, view.bypass.persistenceRoots));
+      (mode !== "read" && isPersistencePath(target, persistenceRoots, folded)) ||
+      (mode === "delete" && holdsPersistencePath(target, persistenceRoots, folded));
     if (!guardedWrite) return { tier: "free", rule: "bypass" };
   }
   return { tier: "ask", rule: "outside" };
@@ -144,7 +151,15 @@ export function decidePathTier(
     return { tier: "hard", rule: "gateway-process-path" };
   }
   if (within(target, view.unnamedRoots ?? [])) return { tier: "hard", rule: "unnamed-path" };
-  return relabelThirdPartyShared(decideTier(target, access.mode, spec, view), target, view);
+  const judge = (name: string): PathTierDecision =>
+    relabelThirdPartyShared(decideTier(name, access.mode, spec, view), name, view);
+  const asNamed = judge(target);
+  // Another spelling of a refused path is that path where the volume ignores letter case (T-2344). Its answer counts
+  // only when it refuses, so a refusal of the name as given never becomes looser.
+  const listed = withListedSpelling(target, view.foldedPaths ?? []);
+  if (listed === target) return asNamed;
+  const asListed = judge(listed);
+  return asListed.tier === "hard" ? asListed : asNamed;
 }
 
 /**
@@ -227,7 +242,12 @@ function decideTier(
       if (within(target, spec.allowReadPaths)) return { tier: "free", rule: "shared-read" };
       if (inTempZone(target, view)) return { tier: "free", rule: "temp-zone" };
       // Write grants include read access (spec PM-09).
-      if (within(target, spec.writePaths) || within(target, view.readGrants)) {
+      if (
+        within(target, spec.writePaths) ||
+        within(target, view.readGrants) ||
+        withinFolded(target, view.foldedGrants?.write) ||
+        withinFolded(target, view.foldedGrants?.read)
+      ) {
         return { tier: "free", rule: "grant" };
       }
       return outsideTier(target, mode, view);
@@ -241,7 +261,7 @@ function decideTier(
       if (within(target, view.carveOuts?.instructionWrite ?? [])) return { tier: "hard", rule: "write-instruction" };
       // Same carve-out as the generic one below, named so the cron precheck can tell the personal layer apart.
       if (within(target, view.carveOuts?.personalWrite ?? [])) return { tier: "hard", rule: "write-personal" };
-      if (within(target, spec.denyWritePaths)) return { tier: "hard", rule: "write-carved-out" };
+      if (isWriteCarvedOut(target, spec)) return { tier: "hard", rule: "write-carved-out" };
       if (isWithin(target, view.home)) return takesCarveOut ? holdsCarveOut : { tier: "free", rule: "home" };
       // The one writable place in the shared zone (spec PM-19). Everything else there falls to the seal below.
       if (view.ownSharedDir !== null && isWithin(target, view.ownSharedDir)) {
@@ -261,7 +281,9 @@ function decideTier(
       }
       if (takesCarveOut) return holdsCarveOut;
       if (inTempZone(target, view)) return { tier: "free", rule: "temp-zone" };
-      if (within(target, spec.writePaths)) return { tier: "free", rule: "grant" };
+      if (within(target, spec.writePaths) || withinFolded(target, view.foldedGrants?.write)) {
+        return { tier: "free", rule: "grant" };
+      }
       return outsideTier(target, mode, view);
     }
     default: {
@@ -283,7 +305,7 @@ export function isWriteRootAllowed(
   spec: Pick<SandboxSpec, "denyReadPaths" | "denyWritePaths">,
 ): boolean {
   const target = path.resolve(root);
-  if (within(target, spec.denyWritePaths)) return false;
+  if (isWriteCarvedOut(target, spec)) return false;
   if (within(target, spec.denyReadPaths)) return false;
   return !coversReadDenied(target, spec);
 }

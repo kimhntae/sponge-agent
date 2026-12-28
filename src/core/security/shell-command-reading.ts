@@ -31,6 +31,11 @@
  * unsure are part of the result (`effect: "unknown"`, `certain: false`); which side is safe is the check's call —
  * a guard that refuses reads them broadly, a guess that lets something through reads them narrowly.
  *
+ * A redirect may stand anywhere in a command (`> f env tee g` is `env tee g > f`), so a word the lexer marks as opened by
+ * the shell (`redirectOperand`) is never the command nor a wrapper's operand (T-2327). It is skipped here, once, for
+ * every check. Rejected: each check guarding itself (the next one forgets), and dropping those words in the argument
+ * reading (the path list needs them in place, `cat < /x`).
+ *
  * Windows shells are not read; a reader for another shell grammar would give the same result shape.
  *
  * ## What the string reading covers
@@ -47,6 +52,10 @@
  *   3. a protection with nothing but the string reading behind it misses the shape written directly in the command.
  *      Which protections those are is the protection ledger's answer, not this header's: the rows with a
  *      `stringOnly` exception in `core/security/protection-ledger.ts` (T-1743), held to the code by its test.
+ *      For the row `web-address-after-web-text` this holds only inside what spec PM-33 says a shell command is asked
+ *      about (user decision 2026-12-25, T-2296). That check is an aid that asks about addresses written as they are:
+ *      a connection needs no written address, so reading more shapes does not widen what is kept. A shape outside
+ *      that range is one line in the limits of `shell-web-addresses.ts`. The other rows are as before.
  * Any other shape is closed as an accepted limit: one line in the list below (the shape, the verdict that misses
  * it, what backs it) and a pinned case in `test/app/security/shell-command-limits.test.ts`. It gets no TODO row
  * and no user question. Rejected: freezing the tables and fixing only regressions (a wrong approval prompt for a
@@ -66,6 +75,8 @@
  *     current folder, so the critical-path guard misses them. Backed by the kernel.
  *   - **L3** Targets built from variables or command substitution (`T=~/x; rm -rf $T`, `rm -rf $(echo ~/x)`):
  *     only `~`, `$HOME`, `${HOME}` and absolute literals resolve. Backed by the kernel.
+ *     A `${…}` with whitespace in it (`rm -rf ${x:-~/x b}`, T-2303) is the same limit: it reads as one word that
+ *     names no path, so the bash gate's removal list lets it pass without asking, as it does `$T`.
  *   - **L4** Paths `xargs` receives on standard input (`echo ~/x | xargs rm -rf`): only the words written after
  *     `xargs <command>` are read. Backed by the kernel.
  *   - **L5** A word that starts with a glob (`find . *`), which the shell may expand to a dash file name such as
@@ -332,6 +343,8 @@ export const SHELL_COMMANDS: ReadonlyMap<string, CommandEntry> = new Map<string,
   ["tail", { effect: "read" }],
   ["wc", { effect: "read" }],
   ["echo", { effect: "read" }],
+  // T-2275: prints where a link points. None of its options (BSD `-f`, `-n`; GNU `-e`, `-m`, `-z` …) writes a file.
+  ["readlink", { effect: "read" }],
 ]);
 
 type WrapperEntry = {
@@ -466,9 +479,9 @@ export const SHELL_RESERVED_WORDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The commands whose every operand but the flags is a file they write (`writesOperands`). The write-target lexer, the
- * write-syntax guess, the schedule pre-check and the personal-layer write reason read this set, so a command added
- * with the mark is a write target for all of them.
+ * The commands whose every operand but the flags is a file they write (`writesOperands`). Every check that reads what
+ * such a command writes takes the operands from `readWrittenOperands`, and the checks that need only the name read this
+ * set, so a command added with the mark is a write target for all of them.
  */
 export const OPERAND_WRITING_COMMANDS: ReadonlySet<string> = new Set(
   [...SHELL_COMMANDS].filter(([, entry]) => entry.writesOperands === true).map(([name]) => name),
@@ -578,16 +591,24 @@ function hasSubstitution(word: ShellReadWord): boolean {
 /**
  * Reads which word of one piece is the command and what it does. Skipped before the command word: variable
  * assignments, reserved words, wrappers (by basename) and options (`-…`) — with the value of a wrapper's value
- * option and the operands a wrapper takes before its command (`leadingOperands`). A word that holds a
+ * option and the operands a wrapper takes before its command (`leadingOperands`) — and redirect operands wherever they
+ * stand among these (`nice -n > f 5 rm`), which leave the reading as sure as it was. `index` counts every word given, the
+ * skipped ones too, and `operands` keeps the redirect operands after the command. A word that holds a
  * substitution is still skipped by its text (`$(true)nohup rm` runs `nohup rm`), but the reading is then unsure;
  * as the command word it gives no name.
  */
 export function readCommandPosition<W extends ShellReadWord>(words: readonly W[]): ShellCommandReading<W> {
+  /** The first word at or after `from` that the shell passes on instead of opening. */
+  const argumentAt = (from: number): number => {
+    let at = from;
+    while (words[at]?.redirectOperand === true) at += 1;
+    return at;
+  };
   const stripped: string[] = [];
   let certain = true;
   let wrapper: WrapperEntry | undefined;
   let leadingLeft = 0;
-  let index = 0;
+  let index = argumentAt(0);
   while (index < words.length) {
     const word = words[index]!;
     const text = word.text;
@@ -599,7 +620,7 @@ export function readCommandPosition<W extends ShellReadWord>(words: readonly W[]
     if (leadingLeft > 0 && !text.startsWith("-")) {
       if (hasSubstitution(word)) certain = false;
       leadingLeft -= 1;
-      index += 1;
+      index = argumentAt(index + 1);
       continue;
     }
     const base = baseName(text);
@@ -608,24 +629,24 @@ export function readCommandPosition<W extends ShellReadWord>(words: readonly W[]
     if (!skippable) break;
     if (hasSubstitution(word)) certain = false;
     if (ASSIGNMENT_RE.test(text)) {
-      index += 1;
+      index = argumentAt(index + 1);
     } else if (SHELL_RESERVED_WORDS.has(text)) {
       stripped.push(text);
-      index += 1;
+      index = argumentAt(index + 1);
     } else if (text.startsWith("-")) {
       if (wrapper?.valueOptions.has(text) === true) {
-        index += 2;
+        index = argumentAt(argumentAt(index + 1) + 1);
       } else {
         // An option the vocabulary does not know may take the next word as its value.
         if (wrapper === undefined || !/^--?[A-Za-z]+=/.test(text)) certain = false;
-        index += 1;
+        index = argumentAt(index + 1);
       }
     } else {
       wrapper = SHELL_WRAPPERS.get(base)!;
       leadingLeft = wrapper.leadingOperands ?? 0;
       stripped.push(base);
       if (wrapper.readsInput === true) certain = false;
-      index += 1;
+      index = argumentAt(index + 1);
     }
   }
   const commandWord = words[index];
@@ -669,6 +690,35 @@ function effectOf(name: string, entry: CommandEntry, operands: readonly ShellRea
   }
   if (flag !== undefined && operands.some((word) => mayBeWritingOption(word.text, flag.pattern))) return "unknown";
   return entry.effect;
+}
+
+/** An operand of a command that writes its operands, with the marks a check may leave it out by. */
+export type WrittenOperand<W extends ShellReadWord> = {
+  readonly word: W;
+  /** Starts with `-`: an option, or `-` alone. After `--` such a word is a file; the mark does not tell them apart. */
+  readonly dashWord: boolean;
+  /** The shell opens it, not the command (`in` of `tee f < in`). Always false for a reading that drops those words. */
+  readonly redirectOperand: boolean;
+};
+
+/**
+ * The operands of a command that writes them (`tee` — `writesOperands`), from a reading of one piece, in command-text
+ * order; nothing for any other command. The one place this is read (T-2298, user decision 2026-12-25): five checks each
+ * had their own copy, one more with every new check.
+ *
+ * Nothing is left out here. Whether a dash word or a redirect operand counts, and at which command position the check
+ * looks (`reading.index`), is the caller's decision: a check that refuses reads broadly, a guess that lets something
+ * through reads narrowly, so one filter for all would change some check's answer.
+ */
+export function readWrittenOperands<W extends ShellReadWord>(
+  reading: ShellCommandReading<W>,
+): readonly WrittenOperand<W>[] {
+  if (!writesOperands(reading.name)) return [];
+  return reading.operands.map((word) => ({
+    word,
+    dashWord: word.text.startsWith("-"),
+    redirectOperand: word.redirectOperand === true,
+  }));
 }
 
 /** A file a command writes through an option's value: the operand word holding it, and the value's text. */

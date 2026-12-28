@@ -6,7 +6,6 @@ import { securityAuditText } from "./security-audit-text.js";
 export interface GatewayEnvShape {
   port: number;
   hasAuthToken: boolean;
-  hasRateLimit: boolean;
   /** The WS bind address. When unspecified, the runtime default (127.0.0.1) is assumed. */
   bindHost?: string;
 }
@@ -29,7 +28,7 @@ function bindExposure(env: Pick<GatewayEnvShape, "bindHost" | "hasAuthToken">, l
 /**
  * What the env alone proves when the config could not be read: a non-loopback bind with no token in the env is a
  * risk whatever the config says. `env` holds only what the env vars give. Nothing else is judged — how serious a
- * bind with a token is, and the missing-token and rate-limit findings, are left to a readable config.
+ * bind with a token is, is left to a readable config.
  */
 export function checkUnreadConfigExposure(
   env: Pick<GatewayEnvShape, "bindHost" | "hasAuthToken">,
@@ -38,27 +37,10 @@ export function checkUnreadConfigExposure(
   return env.hasAuthToken ? [] : bindExposure(env, locale);
 }
 
-/** The gateway findings, worded in `locale` (the configured language — T-1555). */
+/**
+ * The gateway findings, worded in `locale` (the configured language — T-1555). A missing token is said only as part of
+ * an exposed bind: on loopback the user has nothing to do, since local clients are always trusted.
+ */
 export function checkGatewayConfig(env: GatewayEnvShape, locale: Locale): SecurityFinding[] {
-  const text = securityAuditText(locale);
-  const findings: SecurityFinding[] = bindExposure(env, locale);
-
-  if (!env.hasAuthToken) {
-    findings.push({
-      checkId: "gateway.no-auth-token",
-      severity: "warning",
-      message: text.noAuthToken,
-      remediation: text.noAuthTokenFix,
-    });
-  }
-
-  if (!env.hasRateLimit) {
-    findings.push({
-      checkId: "gateway.no-rate-limit",
-      severity: "info",
-      message: text.noRateLimit,
-    });
-  }
-
-  return findings;
+  return bindExposure(env, locale);
 }

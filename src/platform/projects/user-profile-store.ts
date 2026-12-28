@@ -49,7 +49,7 @@ export class UserProfileStore implements UserProfileStorePort {
    * write is not overwritten.
    */
   ensureInitial(initial: string): boolean {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     try {
       fs.writeFileSync(this.file, initial, { encoding: "utf-8", flag: "wx" });
       return true;

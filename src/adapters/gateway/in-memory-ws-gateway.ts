@@ -14,6 +14,7 @@ import { buildGatewayMethodHandlers } from "./method-handlers.js";
 import type { Locale } from "../../contracts/config/locale.js";
 import type { ProfilesAccessor } from "../../contracts/models/profiles-accessor.js";
 import type { SkillDraftAdmin } from "../../contracts/skills/draft-admin.js";
+import type { BuiltinSkillAdmin } from "../../contracts/skills/builtin-admin.js";
 import type { MethodHandler, SessionCatchUp } from "./handler-types.js";
 import type { GatewayActivity } from "../../contracts/gateway/protocol-mismatch.js";
 import type { ContextPartsSource, SessionToolContextAccessor } from "./handlers/context-handlers.js";
@@ -49,6 +50,8 @@ export type GatewayOptions = {
   skillLoader?: SkillLoader;
   /** Enables skill.* RPCs (list, show, approve, delete, trash, restore). */
   skillDraftService?: SkillDraftAdmin;
+  /** Enables `skill.setEnabled`, the `builtin` list of `skill.list`, and `chat.send`'s answer for a turned-off `/name`. */
+  builtinSkillService?: BuiltinSkillAdmin;
   /** The owner commands behind `grants.*`, `bypass.*`, `structure.*` and `project.*`. */
   ownerCommands?: Parameters<typeof buildGatewayMethodHandlers>[0]["ownerCommands"];
   /**
@@ -162,6 +165,7 @@ export class InMemoryWsGateway {
           sessionStore: options.sessionStore,
           skillLoader: options.skillLoader,
           skillDraftService: options.skillDraftService,
+          ...(options.builtinSkillService ? { builtinSkillService: options.builtinSkillService } : {}),
           ...(options.ownerCommands ? { ownerCommands: options.ownerCommands } : {}),
           profilesAccessor: options.profilesAccessor,
           contextParts: options.contextParts,

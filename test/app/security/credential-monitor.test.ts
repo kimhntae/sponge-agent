@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { CredentialMonitor, CredentialDetectedError } from "../../../src/app/security/credential-monitor.js";
+import { CredentialMonitor } from "../../../src/app/security/credential-monitor.js";
+import { CredentialDetectedError } from "../../../src/contracts/security/monitor.js";
 import { makeLogger } from "../../helpers/logger.js";
 
 describe("자격증명 모니터", () => {
@@ -73,5 +74,19 @@ describe("CredentialDetectedError", () => {
     expect(() => monitor.scan(`${sk}proj-${"aB3-x_9Z".repeat(6)}`)).toThrow(
       expect.objectContaining({ name: "CredentialDetectedError", patternName: "openai_api_key" }),
     );
+  });
+});
+
+describe("자격증명 모니터 — 봇 토큰 (T-2264)", () => {
+  it("TG-7 Telegram 봇 토큰을 감지하면 그 이름으로 던진다", () => {
+    const token = `123456789:${"aB3-x_9Z".repeat(5).slice(0, 35)}`;
+    let thrown: unknown;
+    try {
+      new CredentialMonitor().scan(token);
+    } catch (error: unknown) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(CredentialDetectedError);
+    expect(thrown).toMatchObject({ patternName: "telegram_bot_token" });
   });
 });

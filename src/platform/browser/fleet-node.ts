@@ -8,8 +8,10 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { isRecord } from "../../contracts/parse.js";
 import { parseChromeVersion } from "../../contracts/browser/cdp-results.js";
+import { childProcessEnv } from "../config/env.js";
 import { isProcessAlive, readProcessCommand } from "../gateway/control.js";
 import { hasErrorCode } from "../../contracts/errors.js";
+import { CHROME_PORT_QUESTION_MS } from "../../core/browser/chrome-start.js";
 import { writeFileAtomic } from "../fs/atomic.js";
 import { awakeTimeoutSignal, realTimeTimer, type AwakeTimer } from "../clock/wake-signal.js";
 import {
@@ -21,7 +23,6 @@ import {
   type ProcessCheck,
 } from "./fleet.js";
 
-const DISCOVER_TIMEOUT_MS = 15_000;
 const DISCOVER_REQUEST_TIMEOUT_MS = 2_000;
 const DISCOVER_POLL_MS = 150;
 
@@ -35,8 +36,12 @@ export const realBrowserClock: BrowserClock = {
   },
 };
 
+/**
+ * Chrome handles web pages, so it does not get sponge's keys. That also keeps a Chromium build from taking the user's
+ * `GOOGLE_API_KEY` for its own. It starts in `/`, so a relative path in `args` would not mean what the caller meant.
+ */
 export function launchChrome(chromePath: string, args: readonly string[]): ChromeProcess {
-  const child = spawn(chromePath, [...args], { stdio: "ignore" });
+  const child = spawn(chromePath, [...args], { cwd: "/", env: childProcessEnv(), stdio: "ignore" });
   const exited = new Promise<void>((resolve) => {
     child.once("exit", () => resolve());
     // A spawn error (binary gone) ends the process too; the discovery below then fails.
@@ -69,7 +74,7 @@ export async function discoverChrome(
 ): Promise<string> {
   const timer = options.timer ?? realTimeTimer;
   let expired = false;
-  const cancelDeadline = timer.awakeTimeout(options.timeoutMs ?? DISCOVER_TIMEOUT_MS, () => {
+  const cancelDeadline = timer.awakeTimeout(options.timeoutMs ?? CHROME_PORT_QUESTION_MS, () => {
     expired = true;
   });
   const origin = `http://127.0.0.1:${String(port)}`;

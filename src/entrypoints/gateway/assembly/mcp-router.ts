@@ -16,18 +16,40 @@ import { InMemorySessionTokenRegistry, startMcpToolServer } from "../../../adapt
 import type { Foundation } from "./foundation.js";
 import { MCP_BRIDGE_PROVIDER_ID, providerKeyEnvNames } from "../../../contracts/providers/descriptor.js";
 import type { ModelCatalog } from "./model-catalog.js";
+import type { State } from "./state.js";
 import type { GatewayCells } from "./cells.js";
 import type { Locale } from "../../../contracts/config/locale.js";
 import { gatewayText } from "../gateway-text.js";
-import { getDefaultClaudeCodeProjectsDir } from "../../../platform/config/default-paths.js";
+import { getDefaultClaudeCodeProjectsDir, getDefaultClaudeCodeTempDir } from "../../../platform/config/default-paths.js";
+import { processSearchPath } from "../../../platform/config/search-path.js";
+import { untrustedPathEntries } from "../../../platform/process/resolve-command.js";
 import { CommandLaneRegistry } from "../../../core/concurrency/command-lane.js";
 import { ClaudeCodeSessionEnds } from "../../../adapters/providers/claudecode/session-ends.js";
 import { CLAUDECODE_WARM_IDLE_MS } from "../../../adapters/providers/claudecode/warm-cli-processes.js";
+import { prepareChildFilesDir } from "../../../adapters/providers/claudecode/child-files.js";
+import { prepareChildFilesDir as prepareLaunchFilesDir } from "../../../platform/fs/child-files-dir.js";
+import { isProcessAlive } from "../../../platform/gateway/control.js";
+import { GatewayPidFileUnreadableError, readGatewayPidFile } from "../../../platform/gateway/pid-file.js";
 import { EmptyFolderWatch } from "../../../platform/fs/empty-folder-watch.js";
 
 /** The startup warning when no provider registered, naming every provider key env var. The `[warn]` tag is a level marker, not copy. */
 export function noProvidersWarning(locale: Locale): string {
   return `[warn] ${gatewayText(locale).noApiKeys(providerKeyEnvNames())}\n`;
+}
+
+/**
+ * Whether the pid file names a live process other than this one. Claiming the port would not answer this: it keeps out
+ * a second Gateway on the same port only, and one on another port may run on the same data folder. A pid file that may
+ * not be read counts as another Gateway.
+ */
+function anotherGatewayAlive(pidPath: string): boolean {
+  try {
+    const pid = readGatewayPidFile(pidPath);
+    return pid !== undefined && pid !== process.pid && isProcessAlive(pid);
+  } catch (error) {
+    if (error instanceof GatewayPidFileUnreadableError) return true;
+    throw error;
+  }
 }
 
 export async function assembleMcpAndRouter(
@@ -43,7 +65,8 @@ export async function assembleMcpAndRouter(
     | "locale"
     | "dataLayoutPaths"
   > &
-    Pick<ModelCatalog, "aliasMap" | "learnedContextWindows"> & {
+    Pick<ModelCatalog, "aliasMap" | "learnedContextWindows"> &
+    Pick<State, "sandboxAvailability"> & {
       readonly profilesAccessor: Pick<ModelCatalog["profilesAccessor"], "maxOutputTokens">;
       readonly stderr: (text: string) => void;
     },
@@ -63,7 +86,26 @@ export async function assembleMcpAndRouter(
     profilesAccessor,
     stderr,
     dataLayoutPaths,
+    sandboxAvailability,
   } = deps;
+
+  // Before the MCP server starts, so a refusal here leaves no open socket behind.
+  const otherGatewayAlive = anotherGatewayAlive(dataLayoutPaths.gatewayPidFile);
+  prepareChildFilesDir({
+    dir: dataLayoutPaths.cliFilesDir,
+    create: env.providers[MCP_BRIDGE_PROVIDER_ID] !== undefined,
+    otherGatewayAlive,
+    logger,
+  });
+  // The same for the files of the Linux shell sandbox (T-2367). No shell starts before this: the session executor is
+  // assembled later.
+  prepareLaunchFilesDir({
+    dir: dataLayoutPaths.sandboxFilesDir,
+    create: sandboxAvailability.kind === "available" && sandboxAvailability.backend === "linux-bwrap",
+    otherGatewayAlive,
+    logger,
+    events: "sandbox.launch_files",
+  });
 
   // MCP tool sovereignty — the endpoint that forces the claudecode subprocess to use only sponge tools.
   //
@@ -88,6 +130,15 @@ export async function assembleMcpAndRouter(
     logger: logger.child({ component: "mcp" }),
   });
 
+  // Said here, once per start, and not where `claude` is spawned: this process's `PATH` does not change while it runs.
+  const skippedPathEntries = untrustedPathEntries(processSearchPath());
+  if (env.providers[MCP_BRIDGE_PROVIDER_ID] !== undefined && skippedPathEntries.length > 0) {
+    logger.warn("claudecode.path_entries_skipped", {
+      entries: skippedPathEntries,
+      message: "PATH has entries that are not absolute paths; the claude CLI is started without them.",
+    });
+  }
+
   // One per Gateway: the session-end list and the shutdown remove the CLI sessions through it (T-1878).
   const claudeCodeSessions = new ClaudeCodeSessionEnds({ logger: logger.child({ component: "claudecode-sessions" }) });
   const router = createProviderRouter(env.providers, {
@@ -101,6 +152,7 @@ export async function assembleMcpAndRouter(
       issueToken: (sessionKey) => mcpTokens.issue(sessionKey),
       revokeToken: (token) => mcpTokens.revoke(token),
     },
+    claudeCodeFilesDir: dataLayoutPaths.cliFilesDir,
     logger,
     toolPolicy,
     credentialMonitor,
@@ -109,6 +161,7 @@ export async function assembleMcpAndRouter(
     injectionScan,
     providerSettings: env.providerSettings,
     claudeCodeProjectsDir: getDefaultClaudeCodeProjectsDir(),
+    claudeCodeTempDir: getDefaultClaudeCodeTempDir(),
     // Made by the foundation; every one-shot call without a folder of its own starts here (T-1884). One watch per
     // Gateway: a folder found not empty is said once.
     claudeCodeOneshotFolder: new EmptyFolderWatch(dataLayoutPaths.oneshotCliWorkDir, "claudecode.oneshot_dir_not_empty"),

@@ -2,7 +2,7 @@
  * T-127 — CLI 의 모든 RPC 대기에 시한·못 보냄 처리가 있다 (design §5 RW-1~RW-12·RW-14·RW-R3).
  *
  * 요청 종류마다 끝나는 법: Promise 요청은 reject, 콜백 요청·chat.send 는 조용히(못 보냄만 안내),
- * reset 은 실패 콜백, 압축은 결과 불명(못 보냄은 실패). 공통 시한 30초, 압축만 120초.
+ * reset 은 실패 콜백, 압축은 결과 불명(못 보냄은 실패). 공통 시한 30초, 압축은 120초, `browser.login` 은 90초(T-2213).
  * 끊김 케이스(RW-13)는 실제 ws 서버가 필요해 `ws-repl-client-disconnect.test.ts` 에 있다.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -103,6 +103,56 @@ describe("시한 — Promise 요청은 reject", () => {
     const pending = client.resumeSession("k", "s-a");
     vi.advanceTimersByTime(T30);
     await expect(pending).rejects.toThrow(text.responseTimedOut);
+  });
+});
+
+describe("시한 — browser.login 은 Chrome 기동 대기(60초)보다 오래 기다린다 (T-2213)", () => {
+  const LOGIN = { sessionKey: "k", url: "https://a.com" };
+
+  it("BL-1: 60초에도 89.999초에도 끝나지 않는다", async () => {
+    const { client } = connected();
+    const state = track(client.projectRequest("browser.login", LOGIN));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(state.settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(state.settled).toBe(false);
+  });
+
+  it("BL-2: 60초 뒤에 온 성공 답을 그대로 받고 타이머가 남지 않는다", async () => {
+    const { client, respond } = connected();
+    const before = vi.getTimerCount();
+    const pending = client.projectRequest("browser.login", LOGIN);
+    await vi.advanceTimersByTimeAsync(60_000);
+    respond(0, { host: "a.com", text: "열었습니다" });
+    await expect(pending).resolves.toEqual({ host: "a.com", text: "열었습니다" });
+    expect(vi.getTimerCount()).toBe(before);
+  });
+
+  it("BL-3: 끝내 답이 없으면 90초에 시한 사유로 reject 하고 늦은 답은 무시한다", async () => {
+    const { client, lateAnswer, text } = connected();
+    const state = track(client.projectRequest("browser.login", LOGIN));
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(state.error?.message).toBe(text.responseTimedOut);
+    expect(() => lateAnswer(0, { host: "a.com", text: "늦음" })).not.toThrow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.value).toBeUndefined();
+    expect(pendingOf(client).size).toBe(0);
+  });
+
+  it("BL-4: 연결이 없으면 기다리지 않고 바로 reject, 타이머 0", async () => {
+    const { client, text } = disconnected();
+    const before = vi.getTimerCount();
+    await expect(client.projectRequest("browser.login", LOGIN)).rejects.toThrow(text.notConnected);
+    expect(vi.getTimerCount()).toBe(before);
+  });
+
+  it.each(["browser.clear", "context.inspect"] as const)("BL-5: %s 는 30초 그대로", async (method) => {
+    const { client, text } = connected();
+    const state = track(client.projectRequest(method, { sessionKey: "k" }));
+    await vi.advanceTimersByTimeAsync(T30 - 1);
+    expect(state.settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state.error?.message).toBe(text.responseTimedOut);
   });
 });
 

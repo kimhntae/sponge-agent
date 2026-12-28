@@ -214,6 +214,7 @@ async function extractBody(params: {
       readability: params.readability,
       maxChars: params.maxChars,
       signal: params.signal,
+      ...(logger !== undefined ? { logger } : {}),
     });
     if (extracted.skipped === "readability-empty") logger?.debug("web_fetch.readability.empty", { url: params.finalUrl });
     if (extracted.skipped === "readability-error") {

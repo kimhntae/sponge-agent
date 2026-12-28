@@ -65,14 +65,12 @@ describe("T-149 정적 모델 목록 (M1–M3)", () => {
     ]);
     expect(STATIC_MODELS.openai[0]!.model).toBe(providerDescriptor("openai").fallbackModel); // RS-D3
     expect(STATIC_MODELS.google).toEqual([
-      { model: "gemini-2.5-flash", contextWindow: 1_048_576 },
-      { model: "gemini-2.5-pro", contextWindow: 1_048_576 },
-      { model: "gemini-2.5-flash-lite", contextWindow: 1_048_576 },
-      { model: "gemini-3.5-flash", contextWindow: 1_048_576 },
-      { model: "gemini-3.1-pro-preview", contextWindow: 1_048_576 },
-      { model: "gemini-3.1-flash-lite", contextWindow: 1_048_576 },
-      { model: "gemini-3-flash-preview", contextWindow: 1_048_576 },
+      { model: "gemini-3.5-flash-lite", contextWindow: 1_048_576 },
+      { model: "gemini-helium", contextWindow: 1_048_576 },
+      { model: "gemini-4-neon", contextWindow: 1_048_576 },
+      { model: "gemini-4-carbon", contextWindow: 1_048_576 },
     ]);
+    expect(STATIC_MODELS.google[0]!.model).toBe(providerDescriptor("google").fallbackModel); // T-2109 M2
     expect(STATIC_MODELS.claudecode).toEqual([{ model: "cc-sonnet" }, { model: "cc-opus" }, { model: "cc-haiku" }]);
     expect(STATIC_MODELS.openrouter).toEqual([
       { model: "~openai/gpt-mini-latest" }, { model: "~google/gemini-flash-latest" }, { model: "~deepseek/deepseek-flash-latest" },

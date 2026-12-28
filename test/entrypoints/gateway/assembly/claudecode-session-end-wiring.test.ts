@@ -76,7 +76,8 @@ describe("claudecode-sessions 종료 자원 (T-1878)", () => {
   it("C17 이름·상한 2초, dispose 한 번에 endAll 한 번, 두 번 불러도 무해", async () => {
     const hub = new ClaudeCodeSessionEnds();
     const endAll = vi.fn(async () => undefined);
-    hub.register({ endSession: async () => undefined, endAll });
+    const endAllNow = vi.fn();
+    hub.register({ endSession: async () => undefined, endAll, endAllNow });
     const resource = claudeCodeSessionsShutdownResource(hub);
     expect(resource.name).toBe("claudecode-sessions");
     expect(resource.timeoutMs).toBe(CLAUDECODE_SESSIONS_DISPOSE_TIMEOUT_MS);
@@ -84,24 +85,33 @@ describe("claudecode-sessions 종료 자원 (T-1878)", () => {
     await resource.dispose();
     expect(endAll).toHaveBeenCalledTimes(1);
     await expect(resource.dispose()).resolves.toBeUndefined();
+    await disposeResources([resource], new InMemoryStructuredLogger(), { timeoutMs: 1_000 });
+    expect(endAllNow).not.toHaveBeenCalled();
   });
 
-  it("C18 끝나지 않는 endAll 도 종료 자원 상한(2초)에서 놓아 주어 전체 시한 5초 안에 끝난다", async () => {
+  it("C18 끝나지 않는 endAll 도 종료 자원 상한(2초)에서 놓아 주고, 그때 endAllNow 를 한 번 부른다 (T-2276)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const logger = new InMemoryStructuredLogger();
-      const resource = claudeCodeSessionsShutdownResource({ endAll: () => new Promise<void>(() => undefined) });
+      const hub = new ClaudeCodeSessionEnds();
+      const endAllNow = vi.fn();
+      hub.register({ endSession: async () => undefined, endAll: () => new Promise<void>(() => undefined), endAllNow });
+      const resource = claudeCodeSessionsShutdownResource(hub);
       let done = false;
       const disposing = disposeResources([resource], logger, { timeoutMs: 1_000 }).then(() => {
         done = true;
       });
       await vi.advanceTimersByTimeAsync(1_900);
       expect(done).toBe(false);
+      expect(endAllNow).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(200);
       await disposing;
       expect(done).toBe(true);
       expect(CLAUDECODE_SESSIONS_DISPOSE_TIMEOUT_MS).toBeLessThan(SHUTDOWN_DEADLINE_MS);
-      expect(logger.snapshot().some((e) => e.event === "gateway.resource.dispose.timeout")).toBe(true);
+      expect(endAllNow).toHaveBeenCalledTimes(1);
+      const named = (event: string) => logger.snapshot().filter((e) => e.event === event);
+      expect(named("gateway.resource.dispose.forced")).toEqual([expect.objectContaining({ name: "claudecode-sessions" })]);
+      expect(named("gateway.resource.dispose.timeout")).toHaveLength(0);
     } finally {
       vi.useRealTimers();
     }

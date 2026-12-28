@@ -376,3 +376,18 @@ describe("T-1826 TEE 사전검사의 tee 읽기", () => {
     expect(followProbeShell("env install a.md b.md", H).writeTargets).toEqual([]);
   });
 });
+
+describe("T-2298 피연산자 읽기를 옮겨도 사전 점검의 대상은 그대로", () => {
+  it.each([
+    ["PRB-1", "env tee - a.md", ["/H/a.md"]],
+    ["PRB-1", "env tee -- a.md", ["/H/a.md"]],
+    ["PRB-1", "env tee --append a.md", ["/H/a.md"]],
+    ["PRB-2", "env tee a.md > b.md", ["/H/b.md", "/H/a.md"]],
+    ["PRB-2", "env tee a.md < in.md", ["/H/a.md"]],
+    ["PRB-3", "tee a.md > b.md", ["/H/b.md", "/H/a.md"]],
+    ["PRB-3", "A=1 tee a.md", ["/H/a.md"]],
+    ["PRB-3", "env /usr/bin/tee a.md", ["/H/a.md"]],
+  ])("%s %s", (_id, command, expected) => {
+    expect(followProbeShell(command, H).writeTargets).toEqual(expected);
+  });
+});

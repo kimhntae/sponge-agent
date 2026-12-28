@@ -26,3 +26,13 @@ describe("StderrLogSink", () => {
     expect(() => logger.error("x")).not.toThrow();
   });
 });
+
+describe("StderrLogSink — 받는 레벨 (T-2264)", () => {
+  it.each([["debug", false], ["info", false], ["warn", true], ["error", true]] as const)("LV-1 %s → %s", (level, expected) => {
+    const lines: string[] = [];
+    const sink = new StderrLogSink({ write: (line) => lines.push(line) });
+    sink.write({ at: "2026-12-25T00:00:00.000Z", level, event: "e" });
+    expect(sink.accepts(level)).toBe(expected);
+    expect(lines).toHaveLength(expected ? 1 : 0);
+  });
+});

@@ -8,7 +8,7 @@
  * change it.
  */
 import type { Locale } from "../../contracts/config/locale.js";
-import type { SkillPickerEntry } from "../../adapters/channels/cli/components/SkillPicker.js";
+import type { BuiltinPickerEntry, SkillPickerEntry } from "../../adapters/channels/cli/components/SkillPicker.js";
 import type { SessionPickerEntry } from "../../adapters/channels/cli/components/SessionPicker.js";
 // The picker rows' text without Ink: this module and the window's assembly load without it (T-1573).
 import { approvalLine } from "../../core/security/approval-display.js";
@@ -22,8 +22,10 @@ import {
   parseContextEntries,
   parseContextInspectResponse,
   parseSessionHistoryResponse,
+  parseBuiltinSkills,
   parseSkillApproveResponse,
   parseSkillRestoreResponse,
+  parseSkillSetEnabledResponse,
   parseSkillShowResponse,
   parseUsageAggregates,
   readRpcErrorMessage,
@@ -39,11 +41,14 @@ import {
   chooseSkillListView,
   formatSkillList,
   formatSkillShow,
+  formatSkillSwitched,
   parseSkillCatalog,
+  builtinPickerEntry,
   parseSkillEntries,
   readApprovalRecordNewer,
 } from "./skill-command.js";
 import { readOnlySkills } from "../../core/skills/read-only-skills.js";
+import { textAfterName } from "../../core/commands/owner-command-parse.js";
 import { structureRequest, type StructureRequest } from "./structure-command.js";
 import { errorMessage } from "../../contracts/errors.js";
 
@@ -64,6 +69,7 @@ export type SessionCommandRequest = (
     | "skill.approve"
     | "skill.delete"
     | "skill.restore"
+    | "skill.setEnabled"
     | "sessions.history"
     | NonNullable<StructureRequest["method"]>,
   params: Record<string, unknown>,
@@ -77,12 +83,14 @@ export type SessionCommandDeps = {
   /** The session this CLI is in now. */
   sessionKey: () => string;
   /**
-   * `/skills new <name>`: asks the Gateway for the "draft this skill" turn (`skill.new`). The CLI sends only the
-   * name — the sentence names a tool, and only the Gateway knows the name the session's model calls it by.
+   * `/skills new <name> [purpose]`: asks the Gateway for the "draft this skill" turn (`skill.new`). The CLI sends
+   * the name and the text after it — the sentence names a tool, and only the Gateway knows the name the session's model calls it by.
    */
-  requestSkillNew: (name: string, sessionKey: string) => void;
+  requestSkillNew: (name: string, sessionKey: string, purpose?: string) => void;
   /** Opens the skill picker. Absent on renderers that cannot show it (non-TTY). */
   showSkillPicker?: (entries: SkillPickerEntry[]) => void;
+  /** Redraws a built-in row of the open picker after `/skills on|off`. Absent without a picker. */
+  updateSkillPicker?: (skill: BuiltinPickerEntry) => void;
   /** Opens the `/usage` full screen. Absent on renderers that cannot show it (non-TTY). */
   showUsageOverlay?: (model: UsageScreenModel) => void;
   /** Re-reads the active skill list for typeahead after a change. */
@@ -337,7 +345,7 @@ export function createSessionCommandHandlers(deps: SessionCommandDeps): SessionC
   }
 
   /**
-   * `/skills [list|show|approve|new|delete]`.
+   * `/skills [list|show|approve|new|delete|trash|restore|on|off]`.
    *
    * Only `new` is a **prompt command**: its body must be composed in the conversation, so it uses the model.
    * The other subcommands are Gateway RPC round trips.
@@ -349,7 +357,7 @@ export function createSessionCommandHandlers(deps: SessionCommandDeps): SessionC
   async function skills(args: string): Promise<void> {
     const tokens = args.trim().split(/\s+/).filter(Boolean);
     const sub = tokens[0];
-    // The "--user" flag applies only to approve; it is stripped from the arguments wherever it appears.
+    // The "--user" flag applies only to approve; it is stripped from the arguments wherever it appears (`new` reads its text itself).
     const toUser = tokens.includes("--user");
     const rest = tokens.slice(1).filter((t) => t !== "--user");
     const name = rest[0];
@@ -359,7 +367,10 @@ export function createSessionCommandHandlers(deps: SessionCommandDeps): SessionC
       if (!sub || sub === "list") {
         const payload = await deps.request("skill.list", { sessionKey: deps.sessionKey() });
         // No argument opens the picker. Non-TTY renderers lack `showSkillPicker`; empty lists print as text.
-        const entries = parseSkillEntries(payload);
+        const entries = [
+          ...parseSkillEntries(payload),
+          ...parseBuiltinSkills(payload).map(builtinPickerEntry),
+        ];
         if (!sub && chooseSkillListView(entries, deps.showSkillPicker !== undefined) === "picker") {
           deps.showSkillPicker?.(entries);
           return;
@@ -369,13 +380,18 @@ export function createSessionCommandHandlers(deps: SessionCommandDeps): SessionC
         // Without a readable field every active skill shows unflagged.
         const needsReapproval = readStringList(payload, "needsReapproval");
         const readOnly = readOnlySkills(parseSkillCatalog(payload) ?? []);
-        show(formatSkillList(active, pending, text.skills, needsReapproval, readOnly, readApprovalRecordNewer(payload)));
+        show(formatSkillList(
+          active, pending, text.skills, needsReapproval, readOnly, readApprovalRecordNewer(payload), parseBuiltinSkills(payload),
+        ));
         return;
       }
 
       if (sub === "new") {
-        if (!name) { show(text.skills.usageNew); return; }
-        deps.requestSkillNew(name, deps.sessionKey());
+        // A flag where the name goes is a mistake: dropping it and going on would hide that. After the name it is text.
+        if (!name || tokens[1] !== name) { show(text.skills.usageNew); return; }
+        const purpose = textAfterName(args);
+        if (purpose) deps.requestSkillNew(name, deps.sessionKey(), purpose);
+        else deps.requestSkillNew(name, deps.sessionKey());
         show(text.skills.draftRequested(name));
         return;
       }
@@ -418,6 +434,7 @@ export function createSessionCommandHandlers(deps: SessionCommandDeps): SessionC
             readStringList(listed, "needsReapproval"),
             readOnlySkills(parseSkillCatalog(listed) ?? []),
             readApprovalRecordNewer(listed),
+            parseBuiltinSkills(listed),
           )}`;
         } catch (listError) {
           // The approval stands; only the list could not be read, and the line says so.
@@ -438,6 +455,15 @@ export function createSessionCommandHandlers(deps: SessionCommandDeps): SessionC
           await deps.request("skill.restore", { sessionKey: deps.sessionKey(), entry: name }),
         );
         show(text.skills.restored(restored.skillName ?? name));
+        deps.refreshSkillCatalog();
+        return;
+      }
+      if (sub === "on" || sub === "off") {
+        const enabled = sub === "on";
+        const payload = await deps.request("skill.setEnabled", { sessionKey: deps.sessionKey(), name, enabled });
+        const switched = parseSkillSetEnabledResponse(payload);
+        show(formatSkillSwitched(name, enabled, switched, text.skills));
+        if (switched) deps.updateSkillPicker?.(builtinPickerEntry(switched));
         deps.refreshSkillCatalog();
         return;
       }

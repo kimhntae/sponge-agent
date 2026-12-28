@@ -22,8 +22,12 @@ export class StderrLogSink implements LogSink {
     this.minLevel = LEVEL_ORDER[options.minLevel ?? "warn"];
   }
 
+  accepts(level: LogLevel): boolean {
+    return LEVEL_ORDER[level] >= this.minLevel;
+  }
+
   write(entry: LogEntry): void {
-    if (LEVEL_ORDER[entry.level] < this.minLevel) return;
+    if (!this.accepts(entry.level)) return;
     try {
       this.writeLine(`${JSON.stringify(entry)}\n`);
     } catch (error: unknown) {

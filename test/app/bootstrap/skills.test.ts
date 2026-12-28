@@ -5,9 +5,11 @@
  * 스캔을 끈 사용자에게도 오염 판정으로 스킬을 제외했다 — 시스템 프롬프트 경로(`createSkillsPromptSource`)와 기준이 갈렸다.
  * 판정 규칙 자체는 `test/platform/skills/loader.test.ts`(L-01~L-04)가 지킨다 — 여기서는 설정이 로더까지 닿는지만 본다.
  */
+import { createDisabledSkillsSource, saveSkillEnabled } from "../../../src/platform/config/skill-switches.js";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { skillListChars } from "../../../src/core/skills/available-skills.js";
 import { SkillLoader } from "../../../src/platform/skills/loader.js";
 import { createSkillLoader, createSkillsPromptSource } from "../../../src/app/bootstrap/skills.js";
 import { cleanupDir, makeTempDir } from "../../helpers/temp-dir.js";
@@ -184,5 +186,161 @@ describe("createSkillsPromptSource", () => {
         scan.mockRestore();
       }
     });
+  });
+});
+
+describe("끈 내장 스킬 — 도구와 프롬프트가 같은 답을 쓴다 (T-2233)", () => {
+  it("T-2233 L5 스킬 파일이 그대로여도 설정만으로 두 쪽의 목록이 함께 바뀐다", async () => {
+    const tmpDir = makeTempDir("sponge-skills-off-");
+    try {
+      const bundled = path.join(tmpDir, "bundled");
+      const configPath = path.join(tmpDir, "sponge.config.json");
+      writeSkill(bundled, "clean", CLEAN);
+      writeSkill(bundled, "other", CLEAN.replaceAll("clean", "other"));
+      const disabledSkills = createDisabledSkillsSource({ configPath });
+      const loader = createSkillLoader(bundled, testApprovalsFileFor, makeLogger(), { enabled: true }, disabledSkills);
+      const prompt = createSkillsPromptSource({
+        approvalsFileFor: testApprovalsFileFor,
+        bundledSkillsDir: bundled,
+        usage: "U",
+        userSkillsDir: path.join(tmpDir, "user"),
+        logger: makeLogger(),
+        disabledSkills,
+      });
+      const both = async () => ({
+        tools: (await loader.loadEligibleSkills()).filter((s) => s.source === "bundled").map((s) => s.name).sort(),
+        prompt: [...((await prompt(undefined)) ?? "").matchAll(/<name>(.*?)<\/name>/g)].map((m) => m[1]).sort(),
+      });
+      const all = ["clean", "other"];
+      expect(await both()).toEqual({ tools: all, prompt: all });
+      await saveSkillEnabled(configPath, "clean", false);
+      expect(await both()).toEqual({ tools: ["other"], prompt: ["other"] });
+      await saveSkillEnabled(configPath, "clean", true);
+      expect(await both()).toEqual({ tools: all, prompt: all });
+    } finally {
+      cleanupDir(tmpDir);
+    }
+  });
+});
+
+describe("목록이 8,000자를 넘으면 경고한다 (T-2239)", () => {
+  let tmpDir: string;
+  let bundled: string;
+  let logger: ReturnType<typeof makeLogger>;
+
+  beforeEach(() => {
+    tmpDir = makeTempDir("sponge-skills-budget-");
+    bundled = path.join(tmpDir, "bundled");
+    vi.stubEnv("SPONGE_DATA_DIR", path.join(tmpDir, "data"));
+    logger = makeLogger();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    cleanupDir(tmpDir);
+  });
+
+  const source = () =>
+    createSkillsPromptSource({
+      approvalsFileFor: testApprovalsFileFor,
+      bundledSkillsDir: bundled,
+      usage: "U",
+      userSkillsDir: path.join(tmpDir, "user"),
+      logger,
+    });
+  const warnings = (): Record<string, unknown>[] =>
+    logger.warn.mock.calls.filter((c) => c[0] === "skills.list.over_budget").map((c) => c[1] as Record<string, unknown>);
+
+  const skill = (name: string, length: number, extra = ""): void =>
+    writeSkill(bundled, name, `---\nname: ${name}\ndescription: ${"a".repeat(length)}\n${extra}---\n\n# ${name}\n`);
+
+  const SLOTS = 8;
+  /** Fills the list with `SLOTS` skills so that the whole block is exactly `target` characters. */
+  const sizeTo = async (target: number): Promise<void> => {
+    for (let i = 0; i < SLOTS; i += 1) skill(`s${i}`, 500);
+    const probe = (await createSkillsPromptSource({
+      approvalsFileFor: testApprovalsFileFor,
+      bundledSkillsDir: bundled,
+      usage: "U",
+      userSkillsDir: path.join(tmpDir, "user"),
+      logger: makeLogger(),
+    })(undefined))!;
+    skill("s0", 500 + target - probe.length);
+  };
+
+  it("T-2239 W-1 정확히 8,000자면 조용하고 8,001자면 경고한다", async () => {
+    const src = source();
+    await sizeTo(8000);
+    expect((await src(undefined))!.length).toBe(8000);
+    expect(warnings()).toHaveLength(0);
+    await sizeTo(8001);
+    expect((await src(undefined))!.length).toBe(8001);
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it("T-2239 W-2 경고에 크기·선·개수·프로젝트 폴더가 실리고 목록은 자르지 않는다", async () => {
+    await sizeTo(8500);
+    const project = path.join(tmpDir, "project");
+    fs.mkdirSync(project, { recursive: true });
+    const block = (await source()(project))!;
+    expect(warnings()).toEqual([
+      { chars: skillListChars(block), limit: 8000, count: SLOTS, projectSkillsDir: project },
+    ]);
+    const described = [...block.matchAll(/<description>(a+)<\/description>/g)];
+    expect(described).toHaveLength(SLOTS);
+    expect(described.reduce((sum, m) => sum + m[1]!.length, 0)).toBeGreaterThan(500 * SLOTS);
+  });
+
+  it("T-2239 W-3 크기가 그대로면 매 턴 다시 남기지 않는다", async () => {
+    await sizeTo(8500);
+    const src = source();
+    for (let i = 0; i < 3; i += 1) await src(undefined);
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it("T-2239 W-4 넘은 채 크기가 바뀌면 다시 남긴다", async () => {
+    const src = source();
+    await sizeTo(8500);
+    await src(undefined);
+    await sizeTo(8900);
+    await src(undefined);
+    await src(undefined);
+    await sizeTo(8201);
+    await src(undefined);
+    expect(warnings().map((w) => w.chars)).toEqual([8500, 8900, 8201]);
+  });
+
+  it("T-2239 W-5 선 아래로 내려갔다 같은 크기로 다시 넘으면 다시 남긴다", async () => {
+    const src = source();
+    await sizeTo(8500);
+    await src(undefined);
+    await sizeTo(7000);
+    await src(undefined);
+    expect(warnings()).toHaveLength(1);
+    await sizeTo(8500);
+    await src(undefined);
+    expect(warnings()).toHaveLength(2);
+  });
+
+  it("T-2239 W-6 파일이 그대로여도 자격이 바뀌어 넘으면 남긴다", async () => {
+    await sizeTo(7900);
+    skill("gated", 300, 'metadata: {"sponge": {"requires": {"env": ["T2239_FAKE_ENV"]}}}\n');
+    vi.stubEnv("T2239_FAKE_ENV", "");
+    const src = source();
+    const counts: number[] = [];
+    for (const value of ["", "1", "", "1"]) {
+      vi.stubEnv("T2239_FAKE_ENV", value);
+      await src(undefined);
+      counts.push(warnings().length);
+    }
+    expect(counts).toEqual([0, 1, 1, 2]);
+  });
+
+  it("T-2239 W-7 프로젝트 폴더마다 따로 기억한다", async () => {
+    await sizeTo(8500);
+    const projects = [path.join(tmpDir, "p1"), path.join(tmpDir, "p2")];
+    for (const dir of projects) fs.mkdirSync(dir, { recursive: true });
+    const src = source();
+    for (let i = 0; i < 2; i += 1) for (const dir of projects) await src(dir);
+    expect(warnings().map((w) => w.projectSkillsDir)).toEqual(projects);
   });
 });

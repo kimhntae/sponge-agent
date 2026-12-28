@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AttemptExecutor, AttemptInput, AttemptOutput } from "../../../src/contracts/execution.js";
 import { callOneShotLlm, ONE_SHOT_LATE_FAILURE_EVENT, type OneShotLlmCall, type OneShotLlmResult } from "../../../src/app/llm/one-shot-call.js";
+import { CredentialDetectedError } from "../../../src/contracts/security/monitor.js";
 import { makeLogger } from "../../helpers/logger.js";
 import { normalizeStoreSessionKey } from "../../../src/core/routing/session-key.js";
 import type { AwakeTimer } from "../../../src/platform/clock/wake-signal.js";
@@ -140,6 +141,15 @@ describe("callOneShotLlm", () => {
       kinds[label] = result.kind === "failed" && result.reason === "error" ? result.errorKind : undefined;
     }
     expect(kinds).toEqual({ rate: "rate_limit", auth: "auth", plain: "unknown" });
+  });
+
+  it("K12 답에서 키 모양이 잡힌 정비 호출은 그 종류로 돌려준다 (T-2267)", async () => {
+    const result = await callOneShotLlm(
+      base(async () => {
+        throw new CredentialDetectedError("aws_access_key");
+      }),
+    );
+    expect(result).toMatchObject({ kind: "failed", reason: "error", errorKind: "credential_in_answer" });
   });
 
   it("T8 Error 가 아닌 것을 던지면 errorName 은 unknown", async () => {

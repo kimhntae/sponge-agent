@@ -84,7 +84,11 @@ sponge project new <name> [설명]   # 프로젝트를 바로 생성
 
 API 키를 넣고 넘어갈 때 Anthropic·OpenAI·Google 키는 그 업체에 맞는 키인지 확인합니다. 업체가 거절한 키면 같은 화면에서 이유를 보여 주고 다시 입력받습니다 — 저장돼 있던 키를 그대로 둘 때도 같습니다. 네트워크에 닿지 않거나 확인할 수 없는 업체면 경고만 보여 주고 넘어갑니다.
 
+도구 설정 다음에는 **내장 스킬**을 고릅니다(도구 → 내장 스킬 → 채널). 기본은 전부 켜짐이고, `[ ]` 로 바꾼 것만 끈 것으로 저장합니다. 다시 `sponge setup`을 실행해도 CLI 에서 끈 값은 그대로 남습니다. 실행 파일이나 환경 변수가 없는 스킬은 `[-]` 가 보이고(커서를 올리면 목록 아래에 사유가 나옵니다) Space 로 바뀌지 않습니다 — 이 판정은 setup 을 돌린 셸 기준이라 상시 모드 서비스의 환경과 다를 수 있습니다. 표시의 뜻과 끈 효과 → [06-skills.md](06-skills.md#내장-스킬-켜고-끄기)
+
 위자드는 마지막에 **Gateway 실행 방식**을 묻습니다 — 세션 모드(`sponge chat`을 여는 동안만) 또는 상시 모드(OS 서비스로 등록). Telegram을 켰고 이 기기에서 OS 서비스를 쓸 수 있으면 상시 모드가 기본으로 골라져 있습니다(이미 서비스로 등록돼 있으면 항상 상시 모드가 기본). 확인 화면에서 Enter를 누르면 설정을 저장하고 고른 방식을 적용한 뒤, 실행 방식·Gateway 상태·끄는 명령을 보여 줍니다. 자세한 내용 → [03-gateway.md](03-gateway.md#setup에서-실행-방식-고르기)
+
+`sponge chat`이 연 위자드가 설정을 저장하지 못하고 끝나면(대화형 터미널 없음·취소·오류) 이유를 알리고 종료 코드 1로 끝납니다 — 첫 프로젝트를 묻지 않고 Gateway도 시작하지 않습니다. 다시 실행하면 위자드가 다시 열립니다.
 
 색을 256개 이상 쓰고 폭이 72칸 이상인 터미널에서는 환영 화면에 sponge 캐릭터가 손을 흔들고, 결과 화면에는 적용 결과에 따라 웃거나 우는 얼굴이 함께 나옵니다. 그 밖의 터미널(`NO_COLOR` 포함)에서는 글자만 나오며, 내용은 같습니다.
 
@@ -93,7 +97,7 @@ API 키를 넣고 넘어갈 때 Anthropic·OpenAI·Google 키는 그 업체에 �
 | 커맨드 | 설명 |
 |--------|------|
 | `sponge chat` | 설정 확인 → Gateway 자동 기동 → CLI 연결 (기본 사용법) |
-| `sponge setup` | 설치 위자드만 실행 (API 키 · 모델 · 채널 · Gateway 실행 방식) |
+| `sponge setup` | 설치 위자드만 실행 (API 키 · 모델 · 도구 · 내장 스킬 · 채널 · Gateway 실행 방식) |
 | `sponge project new <name> [설명]` | 프로젝트를 바로 생성 — 설명은 하는 일(Identity)로 들어가고, 나머지 설정은 `sponge chat`에서 `/project use <name>`으로 들어가 에이전트와 함께 채웁니다 |
 | `sponge gateway status\|start\|stop\|restart` | Gateway 상태 조회·시작·종료·재시작 ([03-gateway.md](03-gateway.md#관리-명령)) |
 | `sponge gateway install\|uninstall` | Gateway를 OS 서비스로 등록·제거 — 등록하면 상시 모드 ([03-gateway.md](03-gateway.md#상시-실행-os-서비스)) |
@@ -106,19 +110,31 @@ API 키를 넣고 넘어갈 때 Anthropic·OpenAI·Google 키는 그 업체에 �
 
 #### `sponge security audit`
 
-파일 권한·Gateway 설정·config 시크릿·hook 파일을 점검합니다.
+파일 권한·Gateway 설정·config 시크릿·hook 파일을 점검합니다. 읽기만 합니다 — 어떤 플래그를 주어도 파일을 고치지 않습니다.
 
 ```bash
-sponge security audit           # 사람이 읽는 형식
-sponge security audit --json    # 기계 판독용
-sponge security audit --fix     # 수정 방법 함께 출력
+sponge security audit                 # 사람이 읽는 형식
+sponge security audit --how-to-fix    # 고치는 방법도 함께 출력
+sponge security audit --json          # 기계 판독용 (고치는 방법은 늘 들어 있습니다)
 ```
 
-critical 발견 시 exit code 1 — CI에서 게이트로 쓸 수 있습니다.
+종료 코드로 결과를 알 수 있어 CI 에서 게이트로 쓸 수 있습니다.
 
-파일·폴더가 없는 것과 확인하지 못한 것은 구별합니다. 권한 문제처럼 없는 것 말고 다른 이유로 확인하지 못하면 경고(`fs.path-unreadable`, hook 파일과 hooks 폴더는 `hook.unreadable`)에 오류 코드와 경로를 보여 줍니다 — 그 항목의 권한은 점검되지 않은 것입니다.
+| 종료 코드 | 뜻 |
+|---|---|
+| `0` | 모두 점검했고 심각한 발견이 없습니다. 경고·정보는 있을 수 있습니다 |
+| `1` | 심각한(critical) 발견이 있습니다 — 점검하지 못한 것이 함께 있어도 1 입니다 |
+| `2` | 심각한 발견은 없지만 점검하지 못한 것이 있습니다 — 안전하다는 뜻이 아닙니다 |
 
-설정 파일을 읽지 못하거나 내용이 깨졌으면(JSON 문법 오류, 객체가 아닌 JSON) 경고 `config.unreadable` 에 이유와 경로를 보여 줍니다. 이때는 설정에 든 평문 비밀값과 Gateway 설정을 검사하지 않습니다. 환경 변수만으로 알 수 있는 위험 하나는 그래도 봅니다 — `SPONGE_HOST` 가 loopback 밖 주소인데 `SPONGE_GATEWAY_TOKEN` 이 없으면(빈 값 포함) critical `gateway.non-loopback-bind` 를 함께 내고 exit code 1 로 끝납니다. 설정 파일에 `gateway.authToken` 을 적어 두었어도 읽지 못하는 동안은 셈에 넣지 않습니다. 그 밖에는 `config.unreadable` 경고가 exit code 를 바꾸지 않으므로, exit code 0 이어도 설정은 점검되지 않은 것입니다 — 설정 파일을 고친 뒤 다시 실행하세요.
+심각은 **지금 다른 사람이 닿을 수 있다**는 뜻입니다: 다른 사용자가 읽거나 쓸 수 있는 설정 파일(`fs.config-world-readable`·`fs.config-world-writable`)과 그 안의 키, 그룹이나 다른 사용자가 쓸 수 있는 hook 파일(`hook.world-writable`), 토큰 없이 이 컴퓨터 밖에 연 Gateway(`gateway.non-loopback-bind`). 토큰이 있는 외부 바인드는 경고입니다.
+
+설정 파일에 적힌 API 키·토큰 모양의 값은 `config.plain-secret` 으로 알립니다. 나만 읽고 쓸 수 있는 설정 파일이면(`sponge setup` 이 저장한 그대로) 경고이고 종료 코드를 바꾸지 않습니다. 파일이 다른 사용자에게 열려 있으면 심각입니다. 키는 그 값이 든 `providers.<공급자>.apiKey` 칸의 공급자 이름으로 부르고, 어느 공급자의 키인지 모르면 `api_key` 로만 알립니다. 설정 파일은 키와 토큰을 두는 자리입니다 — 나만 읽게(권한 600) 유지하고 백업이나 공유에 넣지 마세요. 파일이 열려 있었다면 먼저 `chmod 600` 을 실행하고, 이미 다른 사람이 읽었을 수 있으면 키를 다시 발급받으세요.
+
+데이터 폴더(`~/.sponge`)와 그 아래 `config/`·`projects/`·`shared/` 에 그룹이나 다른 사용자가 접근할 수 있으면 폴더마다 경고 `fs.data-dir-permissions` 를 냅니다(`state/` 와 `state/projects/` 는 `fs.state-dir-permissions`·`fs.sessions-dir-permissions`). sponge 는 이 폴더들을 나만 접근하게(권한 700) 만들고, 전에 넓게 만들어진 폴더는 Gateway 가 시작할 때 좁힙니다. 심볼릭 링크로 둔 폴더는 좁히지 않으니 안내대로 `chmod 700` 을 직접 실행하세요.
+
+파일·폴더가 없는 것과 확인하지 못한 것은 구별합니다. 권한 문제처럼 없는 것 말고 다른 이유로 확인하지 못하면 경고(`fs.path-unreadable`, hook 파일과 hooks 폴더는 `hook.unreadable`)에 오류 코드와 경로를 보여 줍니다 — 그 항목의 권한은 점검되지 않은 것이고, 심각한 발견이 없으면 종료 코드는 2 입니다.
+
+설정 파일을 읽지 못하거나 내용이 깨졌으면(JSON 문법 오류, 객체가 아닌 JSON) 경고 `config.unreadable` 에 이유와 경로를 보여 주고 종료 코드 2 로 끝납니다. 이때는 설정에 든 평문 비밀값과 Gateway 설정을 검사하지 않습니다 — 설정 파일을 고친 뒤 다시 실행하세요. 환경 변수만으로 알 수 있는 위험 하나는 그래도 봅니다 — `SPONGE_HOST` 가 loopback 밖 주소인데 `SPONGE_GATEWAY_TOKEN` 이 없으면(빈 값 포함) 심각 `gateway.non-loopback-bind` 를 함께 내고 종료 코드 1 로 끝납니다. 설정 파일에 `gateway.authToken` 을 적어 두었어도 읽지 못하는 동안은 셈에 넣지 않습니다.
 
 보고서의 머리·요약 줄과 모든 발견의 설명·수정 방법 문구는 설정한 언어를 따릅니다(`--json` 출력의 `message`·`remediation` 도 같습니다). 발견의 `checkId`·`severity` 값과 종료 코드는 언어와 무관합니다.
 
@@ -225,6 +241,8 @@ source ~/.zshrc
 
 ## 데이터 디렉토리
 
+`SPONGE_DATA_DIR` 에는 **sponge 전용 폴더**를 지정하세요. Gateway 는 시작할 때 이 폴더와 그 아래 sponge 폴더를 나만 접근하게(권한 700) 좁히므로, 홈이나 여럿이 쓰는 폴더를 지정하면 다른 사용자·그룹의 접근이 끊깁니다.
+
 첫 실행 시 `~/.sponge/` (또는 `SPONGE_DATA_DIR`)가 자동 생성됩니다:
 
 ```
@@ -248,6 +266,7 @@ source ~/.zshrc
 │   │   ├── browser-sites.json ← 브라우저가 읽은 사이트별 경험 기록
 │   │   ├── browser-visits.jsonl ← 브라우저 접속 기록(`/browser history`)
 │   │   ├── browser-steps/     ← 모델에게 보여 준 화면의 단계 로그(날짜 폴더, 7일 뒤 자동 삭제 — 에이전트는 읽지 못합니다)
+│   │   ├── turn-pictures/     ← Telegram 으로 보낸 사진(날짜 폴더 — 7일이 지난 뒤 하루 한 번 하는 정리 때 삭제되고, 에이전트의 파일 도구는 읽지 못합니다)
 │   │   └── …                  ← 그 밖의 상태 파일 — 예약 실행 기록·놓친 알림·시스템 작업 기록·덮어쓰기 전 사본, 깨져서 옆으로 옮긴 파일(`*.corrupt-*`) 등
 │   └── archive/<name>-<날짜>-<시각>/ ← 지운 프로젝트가 통째로 옮겨지는 곳(`home/`·`state/`·`shared/`) — 되살리는 명령은 없고, 필요하면 여기서 직접 꺼냅니다
 ├── logs/
@@ -290,6 +309,7 @@ source ~/.zshrc
 | `language` | — | 표시 언어 — `"ko"` 또는 `"en"`. 위자드 첫 단계에서 고르며, 없으면 운영체제 언어를 따릅니다 |
 | `historyLimit` | — | 매 LLM 호출 전 유지할 user turn 수 (기본 **20**). 토큰 누적을 막는 상한. 양의 정수만 받고, 아니면 경고 후 기본값을 씁니다. 예약 실행은 그 예약의 지난 실행을 최근 5건까지만 보내고, 이 값이 더 작으면 이 값을 따릅니다 |
 | `tools` | — | `web.fetch.*`·`web.search.*` — Brave 검색 키 등 웹 도구 설정 ([07-mcp-bash.md](07-mcp-bash.md#web-도구-web_fetch--web_search)) |
+| `skills` | — | `disabled` — 끈 내장 스킬의 이름 배열. `/skills on\|off` 가 여기에 쓰고, 재시작 없이 다음 턴부터 적용됩니다 → [06-skills.md](06-skills.md#내장-스킬-켜고-끄기) |
 | `projects` | — | `maintenanceModel` — 증류·일일 요약·구조 점검이 함께 쓸 모델 (미설정 시 `defaultModel`). 공급자는 항상 기본 모델의 것이고, 이 값은 모델 이름만 바꿉니다 |
 | `security` | — | `injectionScan.{enabled}` — 미설정 시 **활성**(fail-secure) |
 | `cron` | — | 사용자 예약 설정 → [11-cron.md](11-cron.md#설정-키) |
@@ -351,7 +371,7 @@ source ~/.zshrc
 
 - **`baseUrl`** — 서버가 다른 주소·포트에 있으면 적습니다(`http://` 또는 `https://`로 시작해야 하며, 아니면 무시되고 시작할 때 경고가 남습니다). 예: `{ "enabled": true, "baseUrl": "http://192.168.0.20:11434/v1" }`
 - **`contextWindow`** — 모델의 컨텍스트 창 크기(토큰, 정수). 대화 압축 시점을 정하는 값이며, 적지 않으면 **8192**로 봅니다. 서버에서 자동으로 알아내지는 않습니다.
-- **모델 목록** — 서버의 `/v1/models`에서 받아 `/model`에 보여 줍니다. 서버가 꺼져 있어도 Gateway는 정상적으로 뜨고 목록만 비어 있습니다. 서버를 켜거나 모델을 새로 받았다면 `/model` 피커를 다시 열면 로컬 서버 목록이 새로 받아집니다(Gateway 재시작이 필요 없습니다). 원격 업체 목록도 피커를 열 때 새로 받습니다 — 받은 지 5분이 지나지 않았으면 그 목록을 그대로 보여 주고, 응답이 없는 업체는 앞서 받은 목록을 유지합니다. 피커를 열지 않아도 하루 한 번 백그라운드에서 갱신됩니다. 켜진 업체가 바뀌면 하루를 기다리지 않고 Gateway를 다시 시작할 때 바로 새로 받습니다. 목록에 없는 모델은 `"models": ["<모델 id>"]`로 더할 수 있습니다.
+- **모델 목록** — 서버의 `/v1/models`에서 받아 `/model`에 보여 줍니다. 서버가 꺼져 있어도 Gateway는 정상적으로 뜨고 목록만 비어 있습니다. 서버를 켜거나 모델을 새로 받았다면 `/model` 피커를 다시 열면 로컬 서버 목록이 새로 받아집니다(Gateway 재시작이 필요 없습니다). 원격 업체 목록도 피커를 열 때 새로 받습니다 — 받은 지 5분이 지나지 않았으면 그 목록을 그대로 보여 주고, 업체마다 5초 안에 목록을 다 받지 못하면 앞서 받은 목록을 유지합니다. 앞서 받은 목록이 없으면(첫 설치, `sponge setup`) sponge에 들어 있는 기본 목록을 보여 주므로 새로 나온 모델이 빠져 있을 수 있습니다. 피커를 열지 않아도 하루 한 번 백그라운드에서 갱신됩니다. 켜진 업체가 바뀌면 하루를 기다리지 않고 Gateway를 다시 시작할 때 바로 새로 받습니다. 목록에 없는 모델은 `"models": ["<모델 id>"]`로 더할 수 있습니다.
 - **Ollama의 `num_ctx`** — Ollama는 요청마다 컨텍스트 길이를 정할 수 없어 모델 쪽 기본값(`num_ctx`)이 쓰입니다. 긴 대화를 쓰려면 Modelfile에 `PARAMETER num_ctx <토큰 수>`를 적어 모델을 만들고, 같은 값을 `contextWindow`에도 적어 두세요.
 - API 키가 필요한 서버나 키를 거는 설정은 지원하지 않습니다. sponge는 환경의 `OPENAI_API_KEY`를 로컬 서버로 보내지 않습니다.
 - `sponge setup`의 공급자 단계에서 "로컬 서버" 묶음으로도 고를 수 있지만, 위자드는 기본 주소만 씁니다 — 다른 주소는 설정 파일에서 고치세요.

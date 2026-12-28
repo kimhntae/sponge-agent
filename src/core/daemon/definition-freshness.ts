@@ -5,7 +5,7 @@
  * No IO: platform/daemon reads the file and hands the text here.
  *
  * Comparison scope: the definition is not compared with a spec rebuilt from the current shell. Its
- * environment-dependent fields (node and loader paths, data dir, PATH, log path) legitimately differ per
+ * environment-dependent fields (node and sponge paths, data dir, PATH, log path) legitimately differ per
  * terminal, so that comparison would flag every up-to-date definition. Instead the spec fields are read back
  * out of the file itself, the current renderer runs on them, and the result must equal the file byte for byte.
  * What remains compared is everything the renderer decides — restart policy, structure, escaping, the service
@@ -77,8 +77,7 @@ function readLaunchdSpec(text: string): DaemonSpec {
   return {
     label: plistString(text, "Label"),
     nodePath: args[0] ?? "",
-    loaderPath: args[2] ?? "",
-    entryPath: args[3] ?? "",
+    entryPath: args[1] ?? "",
     workingDir: plistString(text, "WorkingDirectory"),
     env: plistEnv(text),
     logPath: plistString(text, "StandardOutPath"),
@@ -116,8 +115,7 @@ function readSystemdSpec(text: string): DaemonSpec {
     // systemd has no label; the renderer ignores it.
     label: "",
     nodePath: args[0] ?? "",
-    loaderPath: args[2] ?? "",
-    entryPath: args[3] ?? "",
+    entryPath: args[1] ?? "",
     workingDir: (unitValue(lines, "WorkingDirectory") ?? "").replace(/%%/g, "%"),
     env,
     logPath: (output.startsWith("append:") ? output.slice("append:".length) : "").replace(/%%/g, "%"),

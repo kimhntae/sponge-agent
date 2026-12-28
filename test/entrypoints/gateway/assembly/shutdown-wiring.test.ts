@@ -11,6 +11,7 @@ import {
   RESOURCE_DISPOSE_TIMEOUT_MS,
   RUN_ABORT_WAIT_MS,
   createShutdownSteps,
+  shellManagerShutdownResource,
   type ShutdownStepDeps,
 } from "../../../../src/entrypoints/gateway/assembly/gateway-core.js";
 import { createShutdown } from "../../../../src/entrypoints/gateway/shutdown.js";
@@ -319,5 +320,29 @@ describe("createShutdownSteps — 조립의 종료 순서 (T-1230)", () => {
     expect(
       (p.logger.snapshot() as Array<Record<string, unknown>>).filter((e) => e["event"] === "gateway.writes.settle.timeout"),
     ).toEqual([expect.objectContaining({ name: "session-store", timeoutMs: DRAIN_WRITES_TIMEOUT_MS })]);
+  });
+});
+
+describe("종료가 이어지는 셸을 닫는다 (PM-34, T-2287)", () => {
+  it("PM-34 A1 셸 자원은 disposeAll 이 끝나야 끝나고, 자기 한도 1.4초를 갖는다", async () => {
+    const gate = deferred();
+    const disposeAll = vi.fn(() => gate.promise);
+    const resource = shellManagerShutdownResource({ disposeAll });
+    expect(resource).toMatchObject({ name: "shell-manager", timeoutMs: 1_400 });
+    let done = false;
+    const closing = resource.dispose().then(() => (done = true));
+    await flush();
+    expect(done).toBe(false);
+    gate.resolve();
+    await closing;
+    expect(disposeAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("A2 셸의 한도를 넣어도 종료 단계의 합은 전체 상한 안이다", () => {
+    const own = shellManagerShutdownResource({ disposeAll: async () => undefined }).timeoutMs!;
+    const total = CHANNEL_STOP_TIMEOUT_MS + RUN_ABORT_WAIT_MS + DRAIN_WRITES_TIMEOUT_MS + own;
+    expect(total).toBe(4_900);
+    expect(total).toBeLessThan(SHUTDOWN_DEADLINE_MS);
+    expect(RESOURCE_DISPOSE_TIMEOUT_MS).toBe(1_000);
   });
 });

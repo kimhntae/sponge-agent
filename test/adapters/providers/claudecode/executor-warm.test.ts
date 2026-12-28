@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { ClaudeCodeAttemptExecutor } from "../../../../src/adapters/providers/claudecode/executor.js";
@@ -15,7 +17,7 @@ import { makeSandboxSpec } from "../../../helpers/sandbox-spec.js";
 vi.mock("node:child_process", () => ({ spawn: vi.fn() }));
 
 import { spawn } from "node:child_process";
-import { stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, stubMcp } from "../../../helpers/claudecode-mcp.js";
 
 const mockSpawn = vi.mocked(spawn);
 
@@ -154,6 +156,7 @@ const turnInput = (n: number, over: Partial<AttemptInput> = {}) =>
 
 function newExecutor(logger = new InMemoryStructuredLogger(), over: { warmIdleMs?: number | null; mcp?: ReturnType<typeof stubMcp> } = {}) {
   const ex = new ClaudeCodeAttemptExecutor({
+    childFilesDir: CHILD_FILES_DIR,
     mcp: over.mcp ?? stubMcp(),
     locale: "ko",
     logger,
@@ -209,6 +212,28 @@ describe("claudecode 대화 프로세스 살려 두기 (T-1918)", () => {
     }
   });
 
+  it("PM-06 B1·D3 T-2236 살려 두는 프로세스도 @경로 펼침을 끈 환경과 모든 읽기 금지로 뜬다", async () => {
+    vi.stubEnv("CLAUDE_CODE_DISABLE_ATTACHMENTS", "0");
+    try {
+      const { ex } = newExecutor();
+      await ex.execute(turnInput(1));
+      await ex.execute(turnInput(2));
+      expect(mockSpawn).toHaveBeenCalledTimes(1);
+      const env = (mockSpawn.mock.calls[0]![2] as { env?: NodeJS.ProcessEnv }).env!;
+      expect(env["CLAUDE_CODE_DISABLE_ATTACHMENTS"]).toBe("1");
+      expect(JSON.parse(argAfter(spawned[0]!.args, "--settings")!).permissions.deny).toContain("Read(//**)");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("D4 T-2236 글 속 @ 는 바꾸지 않는다 — 이메일과 @경로가 원문 그대로 간다", async () => {
+    const turn = '메일 a@example.com, @/private/tmp/x.txt, @"/a b.txt"';
+    const { ex } = newExecutor();
+    await ex.execute({ ...turnInput(1), turn });
+    expect(userLineOf(spawned[0]!.child.stdin.write.mock.calls[0]![0]).message.content).toContain(turn);
+  });
+
   it("E2 다시 쓰는 턴은 이번 턴만 보낸다 — 지난 턴을 통째로 다시 싣지 않는다", async () => {
     const { ex } = newExecutor();
     await ex.execute(turnInput(1));
@@ -255,6 +280,14 @@ describe("claudecode 대화 프로세스 살려 두기 (T-1918)", () => {
     expect(argAfter(spawned[1]!.args, "--resume")).toBe(firstId);
     expect(argAfter(spawned[1]!.args, "--input-format")).toBe("stream-json");
     expect(discards(logger)).toEqual(["config-changed"]);
+  });
+
+  it("T-2314 작업 폴더가 없는 턴은 살려 둔 프로세스에도 보내지 않고 거부한다", async () => {
+    const { ex } = newExecutor();
+    await ex.execute(turnInput(1));
+    await expect(ex.execute(turnInput(2, { workingDir: undefined }))).rejects.toThrow(/no working folder/);
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0]!.child.stdin.write).toHaveBeenCalledTimes(1);
   });
 
   it("E6 작업 폴더가 바뀌면 이어 가지 않으므로 프로세스를 버린다", async () => {
@@ -470,4 +503,86 @@ describe("claudecode 대화 프로세스 살려 두기 (T-1918)", () => {
     await ex.execute(turnInput(2));
     expect(argAfter(spawned[1]!.args, "--resume")).toBe(argAfter(spawned[0]!.args, "--session-id"));
   });
+});
+
+describe("종료·세션 끝과 놓아준 앞 프로세스, 띄우기 직전의 종료 (T-2278)", () => {
+  /** The CLI ignores SIGTERM: only SIGKILL ends it. Notes whether the record was still there when it closed. */
+  function stubborn(i: number, record: string, seen: boolean[]): Child {
+    const { child } = spawned[i]!;
+    child.kill = vi.fn((signal?: string) => {
+      if (signal === "SIGKILL") setImmediate(() => child.close(null));
+      return true;
+    });
+    child.once("close", () => seen.push(fs.existsSync(record)));
+    return child;
+  }
+  const sigkills = (child: Child) => child.kill.mock.calls.filter((c) => c[0] === "SIGKILL").length;
+
+  /** One conversation whose first process was let go for a changed system prompt and still runs beside the second. */
+  async function twoProcesses() {
+    const { ex, logger } = newExecutor();
+    await ex.execute(turnInput(1));
+    const id = argAfter(spawned[0]!.args, "--session-id")!;
+    const record = path.join(folder, `${id}.jsonl`);
+    const seen: boolean[] = [];
+    const first = stubborn(0, record, seen);
+    await ex.execute(turnInput(2, { systemContext: { stable: "OTHER", variable: "" } }));
+    expect(argAfter(spawned[1]!.args, "--resume")).toBe(id);
+    const second = stubborn(1, record, seen);
+    return { ex, logger, record, seen, first, second };
+  }
+
+  it("P1 멈추면 같은 CLI 세션의 두 프로세스를 모두 SIGKILL 하고, 둘 다 끝난 뒤 기록을 지운다", async () => {
+    const { ex, logger, record, seen, first, second } = await twoProcesses();
+    await ex.endAll();
+    expect([sigkills(first), sigkills(second)]).toEqual([1, 1]);
+    expect(seen).toEqual([true, true]);
+    expect(fs.existsSync(record)).toBe(false);
+    expect(logs(logger, "claudecode.session.shutdown_killed")).toEqual([expect.objectContaining({ killed: 2 })]);
+  });
+
+  it("P2 세션 끝은 놓아준 앞 프로세스가 끝날 때까지도 기록을 지우지 않는다", async () => {
+    const { ex, record, first, second } = await twoProcesses();
+    const ending = ex.endSession(KEY);
+    second.close(0);
+    await flush();
+    expect(fs.existsSync(record)).toBe(true);
+    first.close(0);
+    await ending;
+    expect(fs.existsSync(record)).toBe(false);
+    expect(sigkills(first)).toBe(0);
+  });
+
+  it.each(["abort", "endAll", "endAllNow"] as const)(
+    "A1·A2 살려 둘 프로세스를 띄우기 전에 %s 가 오면 띄우지 않고 임시 파일·토큰을 치운다",
+    async (how) => {
+      const written: string[] = [];
+      const realWrite = fsPromises.writeFile;
+      const spy = vi.spyOn(fsPromises, "writeFile").mockImplementation((async (...args: Parameters<typeof realWrite>) => {
+        written.push(String(args[0]));
+        await realWrite(...args);
+      }) as typeof realWrite);
+      syncBuiltinESMExports();
+      const mcp = stubMcp();
+      const { ex, logger } = newExecutor(undefined, { mcp });
+      const abort = new AbortController();
+      try {
+        // Long enough to go to the CLI as a file, so both temporary files are made.
+        const systemContext = { stable: "S".repeat(5_000), variable: "" };
+        const run = ex.execute(turnInput(1, { abortSignal: abort.signal, systemContext }));
+        expect(mockSpawn).not.toHaveBeenCalled();
+        if (how === "abort") abort.abort();
+        else void ex[how]();
+        await expect(run).rejects.toMatchObject({ name: "AbortError" });
+      } finally {
+        spy.mockRestore();
+        syncBuiltinESMExports();
+      }
+      expect(mockSpawn).not.toHaveBeenCalled();
+      expect(mcp.revoked).toEqual(["tok-1"]);
+      expect(written).toHaveLength(2);
+      expect(written.filter((p) => fs.existsSync(p))).toEqual([]);
+      expect(logs(logger, "claudecode.session.discard_failed")).toHaveLength(0);
+    },
+  );
 });

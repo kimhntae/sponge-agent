@@ -17,7 +17,7 @@ export const BUILTIN_COMMANDS = [
   { name: "session" },
   { name: "model" },
   { name: "project", args: "[list|use <name>|new <name>|delete [<name>]]" },
-  { name: "skills",  args: "[list|show <n>|approve <n> [--user]|new <n>|delete <n>|trash|restore <entry>]" },
+  { name: "skills",  args: "[list|show <n>|approve <n> [--user]|new <n>|delete <n>|trash|restore <entry>|on|off <n>]" },
   { name: "abort" },
   { name: "compact" },
   { name: "usage" },

@@ -171,7 +171,7 @@ CLI가 연결 직후 보내는 세션 확정 요청. **핸드셰이크(`connect`
 | `timeoutMs` | — | 타임아웃 (밀리초) |
 | `maxAttempts` | — | 모델 폴백 최대 시도 횟수 |
 
-표에 없는 필드(`runId`·`projectId`·`models` 등)는 무시합니다(거부하지 않음). 모델을 고르려면 `chat.send`의 `models`를 쓰세요.
+표에 없는 필드(`runId`·`projectId`·`models` 등)는 무시합니다(거부하지 않음). 모델을 고르려면 `chat.send`의 `models`를 쓰세요. `agent` 로 보낸 글의 주소는 사용자가 직접 적은 주소로 세지 않아, 대화에서 웹 글을 읽은 뒤에는 열기 전에 승인을 묻습니다.
 
 ```json
 // 요청
@@ -296,6 +296,12 @@ CLI REPL 전용 채팅 전송. 스트리밍 응답을 `agent` 이벤트로 받�
 { "ok": false, "reason": "project-deleted", "projectId": "…", "text": "…" }
 ```
 
+`message`가 소유자가 끈 내장 스킬을 `/이름`으로 부르면 `chat.send`는 실행하지 않고 다음처럼 답합니다. 모델을 쓰지 않으며, `text`는 켜는 명령을 담은 안내 문장입니다:
+
+```json
+{ "ok": false, "reason": "skill-turned-off", "name": "…", "text": "…" }
+```
+
 `agent` 이벤트는 실행을 보낸 연결, 그 실행의 세션 키를 연 연결, 그리고 세션 키가 지금 그 실행의 대화(`sessionId`)를 가리키는 연결에 한 번씩 갑니다 — 그래서 연결이 보내지 않은 실행(본인 Telegram 1:1 등)도 같은 대화를 보는 연결은 받습니다. 끝난 실행의 늦은 이벤트는 보내지 않습니다.
 
 각 `agent` 이벤트의 payload는 `runId`·`sessionId`·`sessionKey`·`at`(시각)·`stream`(이벤트 종류)·`data`를 가집니다. 표의 필드는 `data` 안에 있습니다:
@@ -350,17 +356,18 @@ CLI REPL 전용 채팅 전송. 스트리밍 응답을 `agent` 이벤트로 받�
 
 ### `skill.new`
 
-CLI `/skills new <이름>` 이 씁니다. 이 메서드는 Gateway 가 스킬 초안 문장을 만들 수 있게 조립됐을 때만 등록됩니다 — `hello-ok` 의 `features.methods` 에 `skill.new` 가 있을 때만 부르세요. 없으면 `unknown method` 로 답합니다. 그 세션에 "대화를 바탕으로 스킬 `<이름>` 초안을 만들라"는 사용자 턴을 넣고 실행합니다.
+CLI `/skills new <이름> [목적]` 이 씁니다. 이 메서드는 Gateway 가 스킬 초안 문장을 만들 수 있게 조립됐을 때만 등록됩니다 — `hello-ok` 의 `features.methods` 에 `skill.new` 가 있을 때만 부르세요. 없으면 `unknown method` 로 답합니다. 그 세션에 "대화를 바탕으로 스킬 `<이름>` 초안을 만들라"는 사용자 턴을 넣고 실행합니다.
 문장은 Gateway 가 만듭니다 — 문장이 도구 이름을 담고, 세션의 모델이 그 도구를 어떤 이름으로 부르는지는 Gateway 만 알기 때문입니다.
 
 | 필드 | 필수 | 설명 |
 |------|:----:|------|
 | `sessionKey` | ✅ | 세션 키 |
 | `name` | ✅ | 만들 스킬 이름 (빈 문자열·공백만 있는 문자열은 거부) |
+| `purpose` | — | 사용자가 적은 스킬의 목적(문자열). 앞뒤 공백만 자르고 지시문 뒤, 턴의 맨 끝에 그대로 붙입니다. 없거나 공백뿐이면 이름만으로 만듭니다. 이 필드를 모르는 이전 릴리스의 Gateway 는 오류 없이 무시합니다 |
 
 ```json
 { "type": "req", "id": "7", "method": "skill.new",
-  "params": { "sessionKey": "project:daily:cli:main", "name": "deploy-check" } }
+  "params": { "sessionKey": "project:daily:cli:main", "name": "deploy-check", "purpose": "배포 전에 헬스체크를 하는 스킬" } }
 ```
 
 응답과 이벤트는 [`chat.send`](#chatsend)와 같습니다(수락 → 최종, `agent` 이벤트, 삭제된 프로젝트면 `project-deleted`). 실행은 기본 모델로 하며, `default-model-mismatch` 로 막지 않습니다.
@@ -948,8 +955,9 @@ user→assistant 쌍으로 삼아 그 세션의 in-memory transcript를 교체�
 //         "entries": [{ "name": "github", "tier": "active", "description": "..." },
 //                     { "name": "deploy-check", "tier": "pending", "description": "..." }],
 //         "needsReapproval": [], "approvalRecordNewer": false,
-//         "catalog": [{ "name": "github", "description": "...", "source": "project" }, { "name": "web-access", "description": "...", "source": "bundled" }] }
-// catalog는 이 세션의 모델이 보는 스킬 전부입니다 — 프로젝트·공용(shared/skills)·번들 중 게이팅을 통과한 것,
+//         "catalog": [{ "name": "github", "description": "...", "source": "project" }, { "name": "web-access", "description": "...", "source": "bundled" }],
+//         "builtin": [{ "name": "weather", "description": "...", "enabled": true, "missingBins": [], "missingEnvs": [] }] }
+// catalog는 이 세션의 모델이 보는 스킬 전부입니다 — 프로젝트·공용(shared/skills)·내장 중 게이팅을 통과한 것,
 // 같은 이름은 하나(프로젝트 층 우선). source 는 읽은 층(project·user=shared/skills·bundled)입니다.
 // CLI의 /help 스킬 목록과 / 자동완성이 이것을 쓰고, /skills list·Telegram /skills 는 user·bundled 를 읽기 전용 줄로 덧붙입니다.
 // 나머지 필드는 /skills 가 다루는(승인·삭제) 프로젝트 층만 담습니다.
@@ -957,6 +965,8 @@ user→assistant 쌍으로 삼아 그 세션의 in-memory transcript를 교체�
 // 승인(skill.approve)하면 빠집니다.
 // approvalRecordNewer 는 더 새 sponge 가 쓴 승인 기록이면 true 입니다 — 그때 활성 스킬은 전부 꺼져 needsReapproval 에 들고,
 // 승인·삭제·되돌리기는 거절됩니다. 목록은 /skills approve 를 권하지 않고 그 이유를 알립니다.
+// builtin 은 상태와 무관하게 내장 스킬 전부입니다. enabled 는 소유자가 껐으면 false, missingBins·missingEnvs 는 없는
+// 실행 파일·환경 변수의 이름(값은 싣지 않음), shadowedBy("project"·"user")는 같은 이름으로 대신 쓰이는 스킬의 층입니다.
 // entries는 CLI 스킬 피커용. frontmatter를 못 읽는 항목도 description 없이 남는다 —
 // 깨진 초안도 사용자가 show로 봐야 하기 때문. active/pending 배열은 텍스트 목록용으로 유지.
 // list 호출마다 만료(TTL 7일)된 .pending 초안을 지연 스윕합니다 — 별도 정리 명령 불필요.
@@ -964,7 +974,7 @@ user→assistant 쌍으로 삼아 그 세션의 in-memory transcript를 교체�
 { "type": "req", "id": "22", "method": "skill.show",
   "params": { "sessionKey": "...", "name": "deploy-check" } }
 // 응답: { "name": "deploy-check", "content": "---\nname: deploy-check\n...", "tier": "pending" }
-// tier: pending(초안) | active(활성) | user(공용)·bundled(번들). 마지막 둘은 목록에 보이는 스킬의 읽기 전용 원문입니다.
+// tier: pending(초안) | active(활성) | user(공용)·bundled(내장). 마지막 둘은 목록에 보이는 스킬의 읽기 전용 원문입니다.
 
 { "type": "req", "id": "23", "method": "skill.approve",
   "params": { "sessionKey": "...", "name": "deploy-check", "toUser": false } }
@@ -996,6 +1006,19 @@ project 승인과 별개로 **다시 스캔**합니다 — 노출 범위가 프�
 지점에서 검사를 건너뛸 이유가 없습니다.
 모델이 쓰는 `skill_create`·`skill_update` 도구는 `.pending/`에만 쓸 수 있고,
 로더가 점 접두 디렉토리를 스캔하지 않으므로 승인 없는 초안은 카탈로그에 진입할 수 없습니다.
+
+#### `skill.setEnabled`
+
+내장 스킬 하나를 켜거나 끕니다. 설정 파일의 `skills.disabled` 에 저장되고, 재시작 없이 다음 턴부터 모든 프로젝트에 적용됩니다.
+
+```json
+{ "type": "req", "id": "28", "method": "skill.setEnabled",
+  "params": { "sessionKey": "...", "name": "weather", "enabled": false } }
+// 응답: { "name": "weather", "description": "...", "enabled": false, "missingBins": [], "missingEnvs": [], "changed": true }
+// skill.list 의 builtin 항목과 같은 모양에 changed 가 붙습니다 — 이미 그 상태였으면 false 입니다.
+// enabled 는 불리언이어야 하고, 내장 스킬이 아닌 이름은 거부합니다. 설정 파일이 파손됐거나 더 새 sponge 가 쓴 것이면
+// 저장하지 않고 오류를 냅니다.
+```
 
 삭제·복구에 대응하는 **도구는 모델에게 제공하지 않습니다** — 둘 다 이 RPC(사람의
 `/skills delete`·`/skills restore`) 전용입니다.

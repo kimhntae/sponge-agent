@@ -8,12 +8,14 @@ import { errorCode, errorMessage } from "../../../contracts/errors.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 import { realTimeTimer, type AwakeTimer } from "../../../platform/clock/wake-signal.js";
 import type { KernelSandbox } from "../../../contracts/security/sandbox.js";
-import { spawnSandboxed, type SandboxStarted } from "../../../platform/sandbox/spawn-sandboxed.js";
+import { pipelessError } from "../../../platform/process/pipeless-child.js";
+import { spawnSandboxed, type SandboxedProcess, type SandboxStarted } from "../../../platform/sandbox/spawn-sandboxed.js";
 import { assertAllAxesConsumed } from "../../../core/security/sandbox-axes.js";
 import { normalizeSandboxSpec } from "../../../platform/sandbox/normalize.js";
 import { childProcessEnv, secretNamesToClear } from "../../../platform/config/env.js";
+import { directGitScript } from "./direct-git.js";
 import type { BashOutput } from "./types.js";
-import { MAX_OUTPUT_BYTES, truncateHeadTail } from "./shared.js";
+import { MAX_OUTPUT_BYTES, StopUnconfirmedError, truncateHeadTail } from "./shared.js";
 
 /**
  * Starts a process inside a kernel boundary — the shape of `spawnSandboxed`. Injected so tests can run the
@@ -44,6 +46,16 @@ export type PersistentShellOptions = {
    * `env`. An empty list clears nothing. Names that are not plain shell identifiers are ignored.
    */
   clearSecretsAfterStartup?: readonly string[];
+  /**
+   * The folder of the real `git`, put before `/usr/bin` in `PATH` after the login profile ran — the profile rebuilds
+   * `PATH`, so passing it in `env` would not hold (`direct-git.ts`). Unset: `PATH` stays as the profile left it.
+   */
+  gitDir?: string;
+  /**
+   * Variables of `env` that must hold whatever the login profile does: set once more after it ran, so `$TMPDIR` is the
+   * folder the bash gate judged with (T-2345). Unset: the profile has the last word.
+   */
+  exports?: Readonly<Record<string, string>>;
   /** Max bytes captured per stream before head…tail truncation. Default `MAX_OUTPUT_BYTES` (1MB). */
   maxOutputBytes?: number;
   logger?: StructuredLogger;
@@ -60,6 +72,11 @@ export type PersistentShellOptions = {
 
 /** Time allowed for the startup step (profile already read, then unset), same as a command's default. */
 const STARTUP_TIMEOUT_MS = 30_000;
+/**
+ * After everything the shell started was signalled, how long to wait to see it gone. The same second the one-shot run
+ * gives its output to close. Bounded, because a child of another user (`sudo`) ignores the signal for good.
+ */
+const END_CONFIRM_MS = 1_000;
 const SHELL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
@@ -72,9 +89,18 @@ const SHELL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * can export sponge's secrets again, the first queued step unsets them before any command runs; a key a
  * profile marks `readonly` cannot be unset and is reported (`bash.env.secret_survived`). A command that
  * sources the profile again brings its keys back — an accepted limit.
+ *
+ * **The end** (spec PM-34, T-2287): an abort, a command's time limit and `dispose` all go through `end`, which kills
+ * everything the shell started — jobs an earlier command left in the background too — and waits to see it gone before
+ * the result is given. Signalling the shell alone did not stop anything: bash waits for the running command and then
+ * goes on to the next step. There is no grace period, and the shell never survives a stop, so the next command gets a
+ * new one. A shell that ends by itself (`exit`, a kill from inside) starts the same close the moment its exit is seen
+ * (T-2364), so what it left in the background does not run on until someone looks at the dead shell.
  */
 export class PersistentShell {
   /** Null when the kernel refused the boundary — then nothing was started (never an unwrapped shell). */
+  private process: SandboxedProcess | null = null;
+  /** Null until the shell runs. */
   private child: ChildProcessWithoutNullStreams | null = null;
   /** True until the sandboxed shell has started (or failed to) — a starting shell counts as alive. */
   private starting = false;
@@ -90,14 +116,19 @@ export class PersistentShell {
   private markerResolver: ((marker: string) => void) | null = null;
   private activeMarker: string | null = null;
   /**
-   * Cause of a spawn failure itself (e.g. missing cwd, ENOENT). The `error` event fires one tick **after**
-   * the spawn call, so commands received before it write to a dead child and the marker never arrives.
-   * Fail pending commands with this error immediately.
+   * Cause of a spawn failure itself (e.g. missing cwd, ENOENT; no file descriptors left, EMFILE). The `error` event
+   * fires one tick **after** the spawn call, so commands received before it write to a dead child and the marker never
+   * arrives. Fail pending commands with this error immediately.
    */
   private spawnError: Error | null = null;
   private failPending: ((err: Error) => void) | null = null;
+  /** Ends the running command by ending the shell; its result comes once the end was seen. */
+  private stopPending: ((reason: Error) => void) | null = null;
   private _alive = true;
-  private _disposed = false;
+  private _hasRun = false;
+  /** The one end of this shell, shared by everyone who asks for it. */
+  private ending: Promise<boolean> | null = null;
+  private disposing: Promise<void> | null = null;
   private readonly nowMs: () => number;
   private readonly awakeTimer: AwakeTimer;
   private _lastActivityAt: number;
@@ -141,9 +172,10 @@ export class PersistentShell {
       },
       ["/bin/bash", "-l"],
       // The start limit counts awake time, like each command's limit (T-1639).
-      { cwd: opts.workingDir, env, stdin: "pipe", timer: this.awakeTimer, ...(this.logger ? { logger: this.logger } : {}) },
+      { cwd: opts.workingDir, env, stdin: "pipe", ownProcessGroup: true, timer: this.awakeTimer, ...(this.logger ? { logger: this.logger } : {}) },
     );
     if (spawned.ok) {
+      this.process = spawned.process;
       started = spawned.process.started;
       staleCheck = spawned.process.isStale;
       this.starting = true;
@@ -166,19 +198,39 @@ export class PersistentShell {
         }
         // Boundary: Node types a spawned child's streams as nullable; stdin/stdout/stderr were all `pipe`.
         const child = result.child as ChildProcessWithoutNullStreams;
-        if (this._disposed) {
-          // Disposed while it was starting — the shell must not outlive its owner.
-          child.kill("SIGKILL");
-          return undefined;
-        }
+        this.listenForError(child, opts.workingDir);
+        // At the file descriptor limit there is no shell and no stream to attach to. The queue waits for the reason
+        // (the next tick), which `listenForError` has kept by then, so every command fails with it.
+        const notStarted = pipelessError(child);
+        if (notStarted !== null) return notStarted.then(() => undefined);
+        // Attached even when it was disposed while starting (`end` waits for the start and kills it): the output has
+        // to be read for the end to be seen.
         this.child = child;
-        this.attach(child, opts.workingDir);
+        this.attach(child);
       }
-      return names.length > 0 ? this.clearSecrets(names) : undefined;
+      const kept = Object.entries(opts.exports ?? {});
+      const corrected = names.length + kept.length > 0 ? this.correctEnv(names, kept) : Promise.resolve();
+      const { gitDir } = opts;
+      return gitDir === undefined ? corrected : corrected.then(() => this.putGitFirst(gitDir));
     });
   }
 
-  private attach(child: ChildProcessWithoutNullStreams, workingDir: string): void {
+  /** The one place a failed spawn becomes `spawnError`, whatever the cause. */
+  private listenForError(child: ChildProcessWithoutNullStreams, workingDir: string): void {
+    child.on("error", (err) => {
+      this._alive = false;
+      // Node reports a missing cwd as `spawn /bin/bash ENOENT`, like a missing bash. Append the cwd,
+      // keep errno.
+      const code = errorCode(err);
+      this.spawnError = Object.assign(new Error(`${err.message} (cwd: ${workingDir})`, { cause: err }), {
+        ...(code ? { code } : {}),
+      });
+      this.logger?.error("bash.shell.error", { message: err.message });
+      this.failPending?.(this.spawnError);
+    });
+  }
+
+  private attach(child: ChildProcessWithoutNullStreams): void {
     // Swallow async stream errors (e.g. EPIPE when the shell has exited) so they
     // never surface as uncaught exceptions; liveness is tracked via exit/error.
     child.stdin.on("error", (err) => {
@@ -193,34 +245,27 @@ export class PersistentShell {
     child.on("exit", (code, signal) => {
       this._alive = false;
       this.logger?.info("bash.shell.exit", { code });
-      // A command waiting for its marker would otherwise wait for its timeout.
+      // A command waiting for its marker would otherwise wait for its timeout. Like a stop, its result comes once the
+      // jobs the shell left behind were seen gone. After a stop of ours nothing waits here and the close is shared.
       const detail = this.shellStderr.trim();
-      this.failPending?.(new Error(`shell exited (${signal ?? String(code)})${detail ? `: ${detail}` : ""}`));
+      this.stopPending?.(new Error(`shell exited (${signal ?? String(code)})${detail ? `: ${detail}` : ""}`));
+      void this.dispose();
     });
-    child.on("error", (err) => {
-      this._alive = false;
-      // Node reports a missing cwd as `spawn /bin/bash ENOENT`, like a missing bash. Append the cwd,
-      // keep errno.
-      const code = errorCode(err);
-      this.spawnError = Object.assign(new Error(`${err.message} (cwd: ${workingDir})`, { cause: err }), {
-        ...(code ? { code } : {}),
-      });
-      this.logger?.error("bash.shell.error", { message: err.message });
-      this.failPending?.(this.spawnError);
-    });
-
   }
 
   /**
-   * Startup step, first in the queue: unset `names` one by one (a `readonly` one fails alone and does not
-   * stop the rest), then print the ones still set. Its output never reaches a command's result.
+   * Startup step, first in the queue: undo what the login profile did to the env. Unset `names` one by one (a
+   * `readonly` one fails alone and does not stop the rest) and print the ones still set, then set `kept` once more.
+   * One step for both, so they hold or fail together. Its output never reaches a command's result.
    */
-  private clearSecrets(names: readonly string[]): Promise<void> {
+  private correctEnv(names: readonly string[], kept: ReadonlyArray<readonly [string, string]>): Promise<void> {
     const list = names.join(" ");
-    const script =
-      `for __sponge_n in ${list}; do unset "$__sponge_n" 2>/dev/null; done\n` +
-      `for __sponge_n in ${list}; do if [ -n "\${!__sponge_n+x}" ]; then printf '%s\\n' "$__sponge_n"; fi; done\n` +
-      `unset __sponge_n`;
+    const script = [
+      `for __sponge_n in ${list}; do unset "$__sponge_n" 2>/dev/null; done`,
+      `for __sponge_n in ${list}; do if [ -n "\${!__sponge_n+x}" ]; then printf '%s\\n' "$__sponge_n"; fi; done`,
+      `unset __sponge_n`,
+      ...kept.map(([name, value]) => `export ${name}=${q(value)}`),
+    ].join("\n");
     return this.runOne(script, STARTUP_TIMEOUT_MS, new AbortController().signal).then(
       (out) => {
         const survived = out.stdout.split("\n").filter((line) => names.includes(line));
@@ -233,10 +278,25 @@ export class PersistentShell {
     );
   }
 
+  /** Startup step after `correctEnv`: `git` reaches the real program. A failure leaves `PATH` as it was. */
+  private putGitFirst(gitDir: string): Promise<void> {
+    return this.runOne(directGitScript(gitDir), STARTUP_TIMEOUT_MS, new AbortController().signal).then(
+      () => undefined,
+      (err: unknown) => {
+        // Like `correctEnv`: a dead shell surfaces with the next command.
+        this.logger?.debug("bash.env.git_path_failed", { error: errorMessage(err) });
+      },
+    );
+  }
+
   get alive(): boolean {
     if (!this._alive) return false;
-    if (this.child === null) return this.starting;
-    return !this.child.killed;
+    return this.child !== null || this.starting;
+  }
+
+  /** A caller's command started in this shell, so it may hold a cwd and variables that are lost when it ends. */
+  get hasRun(): boolean {
+    return this._hasRun;
   }
 
   /** The kernel boundary no longer matches the host (`SandboxedProcess.isStale`) — the manager rebuilds the shell. */
@@ -271,7 +331,10 @@ export class PersistentShell {
    * Run a command and wait for completion. Serialized through the internal queue.
    */
   async execute(command: string, timeoutMs: number, signal: AbortSignal): Promise<BashOutput> {
-    const run = this.queue.then(() => this.runOne(command, timeoutMs, signal));
+    const run = this.queue.then(() => {
+      if (this.alive && !signal.aborted) this._hasRun = true;
+      return this.runOne(command, timeoutMs, signal);
+    });
     // Keep the queue chained regardless of this command's outcome.
     this.queue = run.then(
       () => undefined,
@@ -307,6 +370,8 @@ export class PersistentShell {
       `printf '\\n%s\\n' ${q(marker)}\n`;
 
     return new Promise<BashOutput>((resolve, reject) => {
+      // Settled also means "being stopped": from then on only the end of the shell decides the result, so neither a
+      // late marker nor the exit we caused replaces the reason.
       let settled = false;
       const cleanup = () => {
         cancelTimer();
@@ -314,6 +379,7 @@ export class PersistentShell {
         this.markerResolver = null;
         this.activeMarker = null;
         this.failPending = null;
+        this.stopPending = null;
       };
 
       const finish = () => {
@@ -336,22 +402,26 @@ export class PersistentShell {
         reject(err);
       };
 
-      const onAbort = () => {
-        // Interrupt the running command; if the shell can't recover, mark dead.
-        this.sendInterrupt();
-        this._alive = this.alive; // re-evaluate
-        fail(new DOMException("bash execution aborted", "AbortError"));
+      const stop = (reason: Error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        void this.end().then((confirmed) => {
+          this._lastActivityAt = this.nowMs();
+          reject(confirmed ? reason : new StopUnconfirmedError(reason));
+        });
       };
 
-      const cancelTimer = this.awakeTimer.awakeTimeout(timeoutMs, () => {
-        this.sendInterrupt();
-        this._alive = false; // shell state may be polluted; force recreation
-        fail(new Error(`bash command timed out after ${timeoutMs}ms`));
-      });
+      const onAbort = () => stop(new DOMException("bash execution aborted", "AbortError"));
+
+      const cancelTimer = this.awakeTimer.awakeTimeout(timeoutMs, () =>
+        stop(new Error(`bash command timed out after ${timeoutMs}ms`)),
+      );
 
       this.activeMarker = marker;
       this.markerResolver = () => finish();
       this.failPending = fail;
+      this.stopPending = stop;
       this.streamBuffer = "";
       signal.addEventListener("abort", onAbort, { once: true });
 
@@ -405,55 +475,31 @@ export class PersistentShell {
     }
   }
 
-  private sendInterrupt(): void {
-    try {
-      this.child?.kill("SIGINT");
-    } catch (err) {
-      // Interrupt sent to an already-dead shell. This can happen normally, so log at debug.
-      this.logger?.debug("shell.interrupt_failed", { error: errorMessage(err) });
-    }
+  /**
+   * Ends the shell and everything it started, once; later callers get the same promise. True when all of it was seen
+   * gone. The shell counts as dead from the call on. A shell that already exited is ended too: jobs it left in the
+   * background are still in its group.
+   */
+  private end(): Promise<boolean> {
+    this._alive = false;
+    this.ending ??= (this.process?.endAllAndConfirm(END_CONFIRM_MS) ?? Promise.resolve(true)).then((confirmed) => {
+      if (!confirmed) this.logger?.warn("bash.shell.left_running", { pid: this.child?.pid });
+      return confirmed;
+    });
+    return this.ending;
   }
 
-  async dispose(): Promise<void> {
-    if (this._disposed) return;
-    this._disposed = true;
-    this._alive = false;
+  /** Closes the shell. A second call waits for the same close. */
+  dispose(): Promise<void> {
+    this.disposing ??= this.close();
+    return this.disposing;
+  }
+
+  private async close(): Promise<void> {
     // Every shell starts with the startup step in flight; a shell disposed right away must not keep its
     // timer (and the process) waiting for a marker that will never come.
-    this.failPending?.(new Error("PersistentShell disposed"));
-    // A shell whose spawn failed has no process and emits no `exit`; skip the wait and only remove the
-    // temp dir.
-    const child = this.child;
-    if (this.spawnError || child === null || child.exitCode !== null || child.signalCode !== null) {
-      this.removeTmpDir();
-      return;
-    }
-    if (child.stdin.writable) {
-      try {
-        child.stdin.write("exit\n");
-      } catch (err) {
-        // stdin already closed; this is normal.
-        this.logger?.debug("shell.dispose_exit_failed", { error: errorMessage(err) });
-      }
-    }
-    const killTree = (sig: NodeJS.Signals) => {
-      try {
-        child.kill(sig);
-      } catch (err) {
-        this.logger?.debug("shell.dispose_kill_failed", { signal: sig, error: errorMessage(err) });
-      }
-    };
-    await new Promise<void>((resolve) => {
-      const t = setTimeout(() => {
-        killTree("SIGTERM");
-        setTimeout(() => killTree("SIGKILL"), 500);
-        resolve();
-      }, 200);
-      child.once("exit", () => {
-        clearTimeout(t);
-        resolve();
-      });
-    });
+    this.stopPending?.(new Error("PersistentShell disposed"));
+    await this.end();
     this.removeTmpDir();
   }
 

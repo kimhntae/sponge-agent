@@ -103,18 +103,19 @@ export class RpcChannel {
 
   /**
    * `request()` for a caller that awaits the outcome: the promise always settles — `decide` settles it from the
-   * answer, and a missing answer rejects with `describe(why)`.
+   * answer, and a missing answer rejects with `describe(why)`. `timeoutMs` as in `request()`.
    */
   ask<T>(
     method: string,
     params: Record<string, unknown>,
     decide: (payload: unknown, resolve: (value: T) => void, reject: (error: Error) => void) => void,
+    options: Pick<RpcRequestOptions, "timeoutMs"> = {},
   ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       this.request(method, params, {
         onAnswer: (payload) => decide(payload, resolve, reject),
         onUnanswered: (why) => reject(new Error(this.options.describe(why))),
-      });
+      }, options);
     });
   }
 

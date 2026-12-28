@@ -47,7 +47,9 @@
  * A bind needs an existing source; SBPL rules match missing paths, mounts cannot. So for a missing path:
  * - A personal-layer entry or the project skills folder, directly under a write root, that must be protected
  *   (read-denied or carved out): created empty before the shell starts, then handled like any other. These are
- *   sponge's own managed entries; an empty one carries no memory and no instruction.
+ *   sponge's own managed entries; an empty one carries no memory and no instruction. The code cache folders of the
+ *   temporary zone (`temp-code-caches.ts`, T-2345) are created the same way: an empty one is what their tools make
+ *   themselves, and refusing the plan would stop every shell on a machine that has none yet.
  * - A write root inside a sealed (read-denied) area: created as a folder. That is the project's own shared
  *   folder, which the agent may create anyway (the resolver never puts grants inside a seal).
  * - Any other carve-out the shell could create (its nearest existing ancestor is writable in the sandbox) —
@@ -57,6 +59,12 @@
  *   grant whose target is missing): no mount, no creation, and the path goes on `watchMissing`. The shell
  *   cannot create it itself; if something else does, the caller restarts the shell so the new path gets its
  *   mount.
+ *
+ * ## Closed folders the host removes (T-2345)
+ *
+ * When the host removes or replaces a mounted folder, the mount goes with it, and in a folder the shell can write the
+ * name is free again. Temp cleaners and users do that in `/tmp`. The closed folders placed directly in a writable one are
+ * therefore in `guarded`: the caller compares them with what it mounted and restarts the shell before its next command.
  *
  * ## Network (design D5)
  *
@@ -88,6 +96,7 @@ import { KERNEL_CAPABILITIES } from "./kernel-capabilities.js";
 import { isReadDenied, isWithin, pathDepth } from "./path-boundary.js";
 import { foldersToPin } from "./holder-pins.js";
 import { buildUnixSocketDenyFilter } from "./seccomp-unix.js";
+import { isTempCodeCacheName } from "./temp-code-caches.js";
 import { PERSONAL_LAYER_ENTRIES } from "../projects/personal-layer.js";
 import { PROJECT_SKILLS_DIR } from "../projects/instruction-layer.js";
 import type { SandboxSpec } from "../../contracts/security/sandbox.js";
@@ -106,7 +115,10 @@ export type BwrapEnv = {
   readonly pathKind: (target: string) => PathKind;
   /** The entries of an existing host folder. */
   readonly listDir: (dir: string) => readonly DirEntry[];
-  /** The spawner's private folder. Hidden from the shell at the end of the mount list. */
+  /**
+   * The spawner's private folder, as a real path. The shell never sees it: below a sealed folder it is not there at all,
+   * and anywhere else it is covered at the end of the mount list.
+   */
   readonly auxDir: string;
 };
 
@@ -128,6 +140,8 @@ export type BwrapPlan = {
    * changes nothing the shell can see, so it is not a reason to restart — `~/.claude.json` is rewritten often.
    */
   readonly unbound: readonly string[];
+  /** Mounted folders closed to writes whose parent the shell can write — restart when one is removed or replaced. */
+  readonly guarded: readonly string[];
   readonly network: BwrapNetwork;
   /** Raw seccomp program to pass with `--seccomp <fd>`, or null for none. */
   readonly seccomp: Buffer | null;
@@ -185,6 +199,8 @@ const PLACEHOLDERS: ReadonlyMap<string, "file" | "dir"> = new Map<string, "file"
   ...PERSONAL_LAYER_ENTRIES.map((entry) => [entry.name, entry.kind] as const),
   [PROJECT_SKILLS_DIR, "dir"],
 ]);
+const placeholderKind = (name: string): "file" | "dir" | undefined =>
+  PLACEHOLDERS.get(name) ?? (isTempCodeCacheName(name) ? "dir" : undefined);
 
 type Op = { readonly depth: number; readonly order: number; readonly args: readonly string[] };
 
@@ -304,7 +320,7 @@ export function buildBwrapPlan(spec: SandboxSpec, env: BwrapEnv): BwrapPlanResul
 
     let kind = kindOf(target);
     if (kind === "missing") {
-      const placeholder = PLACEHOLDERS.get(path.basename(target));
+      const placeholder = placeholderKind(path.basename(target));
       const directlyUnderWriteRoot = writePaths.includes(parentOf(target));
       const isProtected = desired !== "writable";
       const insideSeal = denyReadPaths.some((sealed) => sealed !== target && isWithin(target, sealed));
@@ -323,6 +339,10 @@ export function buildBwrapPlan(spec: SandboxSpec, env: BwrapEnv): BwrapPlanResul
     }
     mounted.push({ target, kind, state: desired });
   }
+
+  const guarded = mounted
+    .filter((m) => m.kind === "dir" && m.state !== "writable" && stateOf(parentOf(m.target)) === "writable")
+    .map((m) => m.target);
 
   // Pass 2 — folders holding a file rule are rebuilt (D12). A hidden folder is already an empty read-only
   // tmpfs, so a file rule inside it needs nothing more.
@@ -412,6 +432,10 @@ export function buildBwrapPlan(spec: SandboxSpec, env: BwrapEnv): BwrapPlanResul
 
   ops.sort((a, b) => a.depth - b.depth || a.order - b.order);
 
+  // The sealed folder is an empty tmpfs, so the spawner's folder is gone with it. A mount of its own would only make
+  // bubblewrap create the folder names on the way to it inside the seal.
+  const coverAux = stateOf(env.auxDir) !== "hidden";
+
   const args = [
     "--unshare-all",
     ...(network === "host" ? ["--share-net"] : []),
@@ -427,12 +451,9 @@ export function buildBwrapPlan(spec: SandboxSpec, env: BwrapEnv): BwrapPlanResul
     "/proc",
     ...ops.flatMap((op) => op.args),
     // The spawner's folder last, so the shell never sees its seccomp program.
-    "--perms",
-    "0111",
-    "--tmpfs",
-    env.auxDir,
+    ...(coverAux ? ["--perms", "0111", "--tmpfs", env.auxDir] : []),
     // Remount after every mount point inside these tmpfs folders has been created.
-    ...[...hiddenDirs, ...rebuilt, env.auxDir].flatMap((dir) => ["--remount-ro", dir]),
+    ...[...hiddenDirs, ...rebuilt, ...(coverAux ? [env.auxDir] : [])].flatMap((dir) => ["--remount-ro", dir]),
   ];
 
   if (args.length > BWRAP_PLAN_MAX_ARGS) {
@@ -444,7 +465,7 @@ export function buildBwrapPlan(spec: SandboxSpec, env: BwrapEnv): BwrapPlanResul
     };
   }
 
-  return { ok: true, plan: { args, create, watchMissing, rebuilt, unbound, network, seccomp } };
+  return { ok: true, plan: { args, create, watchMissing, rebuilt, unbound, guarded, network, seccomp } };
 }
 
 /**

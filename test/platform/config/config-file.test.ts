@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ConfigCorruptError, corruptConfigNotice, parseConfigText, readConfigFile, readConfigForWrite, setupBlockedByConfig } from "../../../src/platform/config/config-file.js";
+import { ConfigCorruptError, configReadFailure, corruptConfigNotice, parseConfigText, readConfigFile, readConfigForWrite, setupBlockedByConfig } from "../../../src/platform/config/config-file.js";
 import { loadSpongeConfig, patchSpongeConfig } from "../../../src/platform/config/sponge-config.js";
 import { saveDefaultModel } from "../../../src/platform/config/model-config.js";
 import { saveWizardConfig } from "../../../src/platform/config/wizard-config-store.js";
@@ -149,6 +149,34 @@ describe("T-1711 parseConfigText — 설정 본문 판정", () => {
       for (const body of ["{}", '{"a":1}', ...NOT_OBJECT, ...BROKEN]) {
         fs.writeFileSync(file, body, "utf-8");
         expect(await readConfigFile(file), body).toEqual(parseConfigText(body));
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("T-2329 configReadFailure — 설정을 열지 못한 까닭의 판정", () => {
+  const failure = (code: string) => configReadFailure(Object.assign(new Error(`${code}: x`), { code }));
+
+  it("F1 없음 · 거부 · 그 밖을 나눈다", () => {
+    expect(failure("ENOENT")).toEqual({ kind: "missing" });
+    for (const code of ["EPERM", "EACCES"]) expect(failure(code)).toEqual({ kind: "corrupt", reason: { kind: "refused", code } });
+    for (const code of ["EISDIR", "ENOTDIR", "EIO"]) {
+      expect(failure(code)).toEqual({ kind: "corrupt", reason: { kind: "unreadable", message: `${code}: x` } });
+    }
+    expect(configReadFailure(new Error("boom"))).toEqual({ kind: "corrupt", reason: { kind: "unreadable", message: "boom" } });
+  });
+
+  it("F2 readConfigFile 이 실제 파일에서 같은 판정을 낸다", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cfg-open-"));
+    try {
+      expect(await readConfigFile(path.join(dir, "none.json"))).toEqual({ kind: "missing" });
+      expect(await readConfigFile(dir)).toMatchObject({ kind: "corrupt", reason: { kind: "unreadable" } });
+      if (process.getuid?.() !== 0) {
+        const locked = path.join(dir, "locked.json");
+        fs.writeFileSync(locked, "{}", { mode: 0o000 });
+        expect(await readConfigFile(locked)).toEqual({ kind: "corrupt", reason: { kind: "refused", code: "EACCES" } });
       }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

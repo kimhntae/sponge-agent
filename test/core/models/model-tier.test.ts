@@ -162,3 +162,35 @@ describe("T-2166 부 번호 10 이상", () => {
     expect(sorted("default", "qwen3.5", "qwen3-32b")).toEqual(["qwen3-32b", "qwen3.5"]);
   });
 });
+
+describe("T-2247 번호 없는 gemini 이름", () => {
+  const sorted = (provider: string, ...ids: string[]) =>
+    sortModelsByTier(ids.map((model) => ({ model, provider }))).map((m) => m.model);
+
+  it("S1 내장 네 개 — 첫 항목은 번호 있는 모델", () => {
+    expect(sorted("google", "gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite")).toEqual([
+      "gemini-3.5-flash-lite",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-helium",
+    ]);
+  });
+
+  it("S2 등급이 낮아도 번호가 없으면 뒤", () => {
+    expect(sorted("google", "gemini-flash-latest", "gemini-3.1-pro-preview")).toEqual([
+      "gemini-3.1-pro-preview",
+      "gemini-flash-latest",
+    ]);
+  });
+
+  it("S3 deepseek 순서는 그대로", () => {
+    expect(sorted("deepseek", "deepseek-v4-pro", "deepseek-flash")).toEqual(["deepseek-flash", "deepseek-v4-pro"]);
+  });
+
+  it("S4 gemini- 로 시작하지 않는 이름은 그대로", () => {
+    expect(sorted("openrouter", "google/gemini-4-neon", "~google/gemini-flash-latest")).toEqual([
+      "~google/gemini-flash-latest",
+      "google/gemini-4-neon",
+    ]);
+  });
+});

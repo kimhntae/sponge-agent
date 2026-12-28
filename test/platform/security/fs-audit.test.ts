@@ -2,8 +2,9 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { makeTempDirAsync, cleanupDirAsync } from "../../helpers/temp-dir.js";
-import { checkFsPermissions } from "../../../src/platform/security/fs-audit.js";
+import { checkDataDirPermissions, checkFsPermissions } from "../../../src/platform/security/fs-audit.js";
 import { securityAuditText } from "../../../src/core/security/security-audit-text.js";
+import { auditExitCode } from "../../../src/core/security/audit-exit-code.js";
 
 describe("checkFsPermissions", () => {
   let tmpDir: string;
@@ -196,6 +197,10 @@ describe("T-1679 checkFsPermissions — 없음은 ENOENT 만, 그 밖은 못 읽
     ]);
   });
 
+  it.each(["stateDir", "configPath", "sessionsDir"] as const)("T-2329 X4 %s 를 stat 하지 못하면 종료 코드는 2 다", async (key) => {
+    expect(auditExitCode(await check({ [key]: underFile }))).toBe(2);
+  });
+
   it("T-1679 F6 순환 링크(ELOOP)는 못 읽음 하나 — symlink·없음 발견을 함께 내지 않는다", async () => {
     const a = path.join(tmpDir, "loop-a");
     const b = path.join(tmpDir, "loop-b");
@@ -234,6 +239,76 @@ describe("T-1679 checkFsPermissions — 없음은 ENOENT 만, 그 밖은 못 읽
     expect(ko.map(({ message: _message, ...rest }) => rest)).toEqual(en.map(({ message: _message, ...rest }) => rest));
     expect(ko[0]!.message).toMatch(/[가-힣]/);
     expect(ko[0]!.message).not.toBe(en[0]!.message);
+  });
+});
+
+// T-2337 — the folders are judged like the config file: group counts as someone else.
+describe("T-2337 폴더 권한 — 그룹·기타 사용자", () => {
+  let tmpDir: string;
+  let dir: string;
+
+  beforeEach(async () => {
+    tmpDir = await makeTempDirAsync("sponge-fs-audit-group-");
+    dir = path.join(tmpDir, "d");
+    await fs.mkdir(dir);
+  });
+  afterEach(async () => {
+    await cleanupDirAsync(tmpDir);
+  });
+
+  const missing = () => path.join(tmpDir, "none");
+  /** Each check over the same folder; what else it reports about the missing paths is left out. */
+  const CHECKS = [
+    ["fs.state-dir-permissions", (l: "ko" | "en") => checkFsPermissions({ stateDir: dir, configPath: missing(), sessionsDir: missing() }, l)],
+    ["fs.sessions-dir-permissions", (l: "ko" | "en") => checkFsPermissions({ stateDir: missing(), configPath: missing(), sessionsDir: dir }, l)],
+    ["fs.data-dir-permissions", (l: "ko" | "en") => checkDataDirPermissions([dir], l)],
+  ] as const;
+
+  describe.each(CHECKS)("%s", (checkId, run) => {
+    const found = async (locale: "ko" | "en") => (await run(locale)).filter((f) => f.checkId.endsWith("-permissions"));
+
+    it.each([0o750, 0o710, 0o720, 0o770, 0o701, 0o755])("SA-05·SA-06 %o — 경고 하나, 문구가 그룹을 말한다", async (mode) => {
+      await fs.chmod(dir, mode);
+      for (const [locale, group] of [["ko", "그룹"], ["en", "group"]] as const) {
+        const findings = await found(locale);
+        expect(findings.map((f) => [f.checkId, f.severity, f.path])).toEqual([[checkId, "warning", dir]]);
+        for (const word of [group, mode.toString(8), dir]) expect(findings[0]!.message).toContain(word);
+        expect(findings[0]!.remediation).toContain(`chmod 700 ${dir}`);
+      }
+      expect(auditExitCode(await found("en"))).toBe(0);
+    });
+
+    it("SA-05 700 — 발견 없음", async () => {
+      await fs.chmod(dir, 0o700);
+      expect(await found("en")).toEqual([]);
+    });
+  });
+
+  it("SA-08 넓은 폴더마다 하나씩, 받은 순서대로", async () => {
+    const dirs = ["c", "a", "b"].map((name) => path.join(tmpDir, name));
+    for (const wide of dirs) {
+      await fs.mkdir(wide);
+      await fs.chmod(wide, 0o755);
+    }
+    expect((await checkDataDirPermissions(dirs, "en")).map((f) => f.path)).toEqual(dirs);
+  });
+
+  it("SA-09 없는 폴더와 끊어진 링크는 발견이 아니다", async () => {
+    const dangling = path.join(tmpDir, "dangling");
+    await fs.symlink(missing(), dangling);
+    expect(await checkDataDirPermissions([missing(), dangling], "en")).toEqual([]);
+  });
+
+  it("SA-11 순환 링크(ELOOP)는 검사하지 못한 것이고 종료 코드는 2 다", async () => {
+    const loop = path.join(tmpDir, "loop");
+    await fs.symlink(loop, loop);
+    for (const locale of ["ko", "en"] as const) {
+      const findings = await checkDataDirPermissions([loop], locale);
+      expect(findings).toEqual([
+        { checkId: "fs.path-unreadable", severity: "warning", message: securityAuditText(locale).dataDirUnreadable("ELOOP", loop), path: loop },
+      ]);
+      expect(auditExitCode(findings)).toBe(2);
+    }
   });
 });
 

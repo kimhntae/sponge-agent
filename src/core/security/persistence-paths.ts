@@ -12,7 +12,9 @@
  * paths, so they are out of scope.
  */
 import path from "node:path";
+import { foldPathName } from "./folded-path.js";
 import { isWithin } from "./path-boundary.js";
+import type { FoldedPersistence } from "../../contracts/security/path-tier.js";
 
 /** Relative to home — exactly this file. */
 export const HOME_PERSISTENCE_FILES: readonly string[] = [
@@ -80,12 +82,42 @@ function hasSegment(normalized: string, seg: PersistenceSegment): boolean {
  * (e.g. `.git/hooks` in a project repository) are already free in an earlier branch,
  * regardless of this function. Decision G is a rule that blocks removing the prompt outside,
  * not a new hard rule.
+ *
+ * `folded` adds the names a volume that ignores letter case opens as the same path (T-2347): a file that does not exist
+ * yet and the last entry of a deletion or move keep the letters they were written with.
  */
-export function isPersistencePath(target: string, persistenceRoots: readonly string[]): boolean {
+export function isPersistencePath(
+  target: string,
+  persistenceRoots: readonly string[],
+  folded?: FoldedPersistence,
+): boolean {
   const resolved = path.resolve(target);
-  if (persistenceRoots.some((root) => isWithin(resolved, root))) return true;
+  if (persistenceRoots.some((root) => isWithin(resolved, root)) || inSegment(resolved)) return true;
+  if (folded === undefined) return false;
+  const key = foldPathName(resolved);
+  return folded.roots.some((root) => isWithin(key, root)) || (folded.segments && inSegment(key));
+}
+
+/** The segments are written in their comparable form already (lower-case ASCII), so they match either shape. */
+function inSegment(resolved: string): boolean {
   const normalized = resolved.split(path.sep).join("/");
   return PERSISTENCE_SEGMENTS.some((seg) => hasSegment(normalized, seg));
+}
+
+/**
+ * Whether one of the persistence roots is `target` itself or lies below it, under any spelling `folded` covers:
+ * deleting or moving `target` takes that root along (T-2065).
+ */
+export function holdsPersistencePath(
+  target: string,
+  persistenceRoots: readonly string[],
+  folded?: FoldedPersistence,
+): boolean {
+  const resolved = path.resolve(target);
+  if (persistenceRoots.some((root) => isWithin(root, resolved))) return true;
+  if (folded === undefined || folded.roots.length === 0) return false;
+  const key = foldPathName(resolved);
+  return folded.roots.some((root) => isWithin(root, key));
 }
 
 /**

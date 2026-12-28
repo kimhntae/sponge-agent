@@ -16,8 +16,9 @@ import { normalizeStoreSessionKey } from "../../../src/core/routing/session-key.
 import { makeTextStream } from "../../fixtures/mock-anthropic-stream.js";
 import { makeTextStream as openaiText } from "../../fixtures/mock-openai-stream.js";
 import { message, streamOf, turn } from "../../fixtures/mock-openai-responses-stream.js";
+import { geminiChunk, geminiStream } from "../../fixtures/mock-gemini-stream.js";
 import { allowAllPolicy } from "../../helpers/allow-all-policy.js";
-import { stubMcp } from "../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, stubMcp } from "../../helpers/claudecode-mcp.js";
 
 const anthropicCall = vi.fn();
 const openaiCall = vi.fn();
@@ -31,10 +32,10 @@ vi.mock("openai", () => ({
     return { chat: { completions: { create: openaiCall } }, responses: { create: responsesCall } };
   }),
 }));
-vi.mock("@google/generative-ai", async (original) => ({
-  ...(await original<Record<string, unknown>>()),
-  GoogleGenerativeAI: vi.fn().mockImplementation(function () {
-    return { getGenerativeModel: () => ({ generateContentStream: geminiCall }) };
+vi.mock("@google/genai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@google/genai")>()),
+  GoogleGenAI: vi.fn().mockImplementation(function () {
+    return { models: { generateContentStream: geminiCall } };
   }),
 }));
 vi.mock("node:child_process", () => ({ spawn: vi.fn() }));
@@ -101,12 +102,7 @@ describe("빈 답이 남은 대화의 다음 요청 (T-2044)", () => {
   });
 
   it("E10 Gemini", async () => {
-    geminiCall.mockResolvedValueOnce({
-      stream: (async function* () {
-        yield { text: () => "ok", functionCalls: () => undefined, candidates: [{ finishReason: "STOP" }] };
-      })(),
-      response: Promise.resolve({}),
-    });
+    geminiCall.mockResolvedValueOnce(geminiStream(geminiChunk([{ text: "ok" }], "STOP")));
     await new GeminiAttemptExecutor(common).execute(input("gemini"));
     const { contents } = geminiCall.mock.calls[0]![0] as { contents: Array<{ role: string; parts: Array<{ text?: string }> }> };
     expect(shapeOf(contents.map(({ role, parts }) => ({ role, content: parts })))).toEqual(expected("model"));
@@ -131,7 +127,7 @@ describe("빈 답이 남은 대화의 다음 요청 (T-2044)", () => {
       });
       return child;
     }) as never);
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(input("claudecode", { model: "cc-haiku", toolsDisabled: true }));
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(input("claudecode", { model: "cc-haiku", toolsDisabled: true }));
     const sent = write.mock.calls.map(([chunk]) => String(chunk)).join("");
     expect(sent).toContain(`Human: q1\n\nAssistant: ${NOTICE}\n\nHuman: ${MODEL_COPY.messages.refusedRun.notice}\n\nAssistant: ${NOTICE}\n\nHuman: q3`);
     expect(sent).not.toMatch(/Assistant:\s*(\n|$)/);

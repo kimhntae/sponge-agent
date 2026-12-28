@@ -313,7 +313,7 @@ describe("실행 방식 스텝 (3단계)", () => {
     const path = walk(s, "next", "applying");
     s = { ...s, step: "applying" };
     expect([...path, reduce(s, { type: "apply_done" }).step]).toEqual([
-      "welcome", "provider", "apikey", "model", "tools", "channel", "owner_claim",
+      "welcome", "provider", "apikey", "model", "tools", "skills", "channel", "owner_claim",
       "runmode", "review", "applying", "done",
     ]);
   });
@@ -457,12 +457,12 @@ describe("실행 방식 스텝 (3단계)", () => {
     expect(restartAnswer(reduce(s, { type: "set_restart", answer: "keep" }))).toBe("keep");
   });
 
-  it("S-31 D1 헤더 번호 — runmode·restart 6, review 7, 전체 7", () => {
-    expect(stepProgress("provider")).toEqual([1, 7]);
-    expect(stepProgress("channel")).toEqual([5, 7]);
-    expect(stepProgress("runmode")).toEqual([6, 7]);
-    expect(stepProgress("restart")).toEqual([6, 7]);
-    expect(stepProgress("review")).toEqual([7, 7]);
+  it("S-31 D1 헤더 번호 — runmode·restart 7, review 8, 전체 8", () => {
+    expect(stepProgress("provider")).toEqual([1, 8]);
+    expect(stepProgress("channel")).toEqual([6, 8]);
+    expect(stepProgress("runmode")).toEqual([7, 8]);
+    expect(stepProgress("restart")).toEqual([7, 8]);
+    expect(stepProgress("review")).toEqual([8, 8]);
     for (const step of ["welcome", "owner_claim", "applying", "done"] as const) {
       expect(stepProgress(step)).toBeUndefined();
     }
@@ -471,13 +471,13 @@ describe("실행 방식 스텝 (3단계)", () => {
   it("T-2120 키 단계를 건너뛰면 번호와 총수에서 뺀다 — 거치는 단계만 센다", () => {
     const keyless = { selectedProviders: new Set(["claudecode" as const]) };
     const keyed = { selectedProviders: new Set(["anthropic" as const]) };
-    expect(stepProgress("provider", keyless)).toEqual([1, 6]);
-    expect(stepProgress("model", keyless)).toEqual([2, 6]);
-    expect(stepProgress("channel", keyless)).toEqual([4, 6]);
-    expect(stepProgress("restart", keyless)).toEqual([5, 6]);
-    expect(stepProgress("review", keyless)).toEqual([6, 6]);
-    expect(stepProgress("model", keyed)).toEqual([3, 7]);
-    expect(stepProgress("review", keyed)).toEqual([7, 7]);
+    expect(stepProgress("provider", keyless)).toEqual([1, 7]);
+    expect(stepProgress("model", keyless)).toEqual([2, 7]);
+    expect(stepProgress("channel", keyless)).toEqual([5, 7]);
+    expect(stepProgress("restart", keyless)).toEqual([6, 7]);
+    expect(stepProgress("review", keyless)).toEqual([7, 7]);
+    expect(stepProgress("model", keyed)).toEqual([3, 8]);
+    expect(stepProgress("review", keyed)).toEqual([8, 8]);
     expect(stepProgress("owner_claim", keyless)).toBeUndefined();
   });
 });
@@ -491,14 +491,14 @@ describe("언어 단계", () => {
     expect(STEP_ORDER[0]).toBe("language");
     expect(STEP_ORDER[1]).toBe("welcome");
     expect(STEP_ORDER).toEqual([
-      "language", "welcome", "provider", "apikey", "model", "tools", "channel", "owner_claim",
+      "language", "welcome", "provider", "apikey", "model", "tools", "skills", "channel", "owner_claim",
       "runmode", "restart", "review", "applying", "done",
     ]);
     expect(STEP_NUMBER.language).toBeUndefined();
     expect(stepProgress("language")).toBeUndefined();
-    expect(TOTAL_STEPS).toBe(7);
+    expect(TOTAL_STEPS).toBe(8);
     expect(STEP_NUMBER).toEqual({
-      provider: 1, apikey: 2, model: 3, tools: 4, channel: 5, runmode: 6, restart: 6, review: 7,
+      provider: 1, apikey: 2, model: 3, tools: 4, skills: 5, channel: 6, runmode: 7, restart: 7, review: 8,
     });
   });
 
@@ -654,5 +654,35 @@ describe("T-2118 업체를 바꾸면 옛 업체의 모델을 기본값으로 두
     const both = at(new Set(["anthropic", "claudecode"]), "claude-sonnet-5-5");
     expect(run(both, next).defaultModel).toBe("claude-sonnet-5-5");
     expect(run(both, toggle("anthropic"), next).defaultModel).toBe("");
+  });
+});
+
+describe("T-2235 스킬 선택 스텝", () => {
+  const at = (step: WizardStep): WizardState => ({ ...filled(env(), { apikey: false, telegram: false }), step });
+  const toggle = (s: WizardState, name: string, saved: boolean) => reduce(s, { type: "toggle_skill", name, saved });
+
+  it("T-2235 M1·M2 도구와 채널 사이의 5번 스텝이고, 키 없는 업체면 4번이다", () => {
+    expect(STEP_ORDER.indexOf("skills")).toBe(STEP_ORDER.indexOf("tools") + 1);
+    expect(STEP_ORDER.indexOf("channel")).toBe(STEP_ORDER.indexOf("skills") + 1);
+    expect(stepProgress("skills")).toEqual([5, 8]);
+    expect(stepProgress("skills", { selectedProviders: new Set(["claudecode" as const]) })).toEqual([4, 7]);
+  });
+
+  it("T-2235 M3 앞뒤 이동이 대칭이고 바꾼 값이 남는다", () => {
+    const switched = toggle(reduce(at("tools"), { type: "next" }), "weather", true);
+    expect(switched.step).toBe("skills");
+    const forward = reduce(switched, { type: "next" });
+    expect(forward.step).toBe("channel");
+    const back = reduce(forward, { type: "prev" });
+    expect(back.step).toBe("skills");
+    expect(back.skillSwitches).toEqual({ weather: false });
+    expect(reduce(back, { type: "prev" }).step).toBe("tools");
+  });
+
+  it("T-2235 M4·M5 저장된 값과 달라진 것만 기록하고, 두 번 누르면 빠진다", () => {
+    const off = toggle(at("skills"), "weather", true);
+    expect(off.skillSwitches).toEqual({ weather: false });
+    expect(toggle(off, "github", false).skillSwitches).toEqual({ weather: false, github: true });
+    expect(toggle(off, "weather", true).skillSwitches).toEqual({});
   });
 });

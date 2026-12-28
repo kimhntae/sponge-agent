@@ -1,8 +1,12 @@
+import { formatSkillSwitched } from "../../../src/entrypoints/cli/skill-command.js";
+import { parseBuiltinSkills } from "../../../src/contracts/gateway/command-responses.js";
+import type { BuiltinSkillItem } from "../../../src/contracts/skills/builtin-admin.js";
 import { describe, it, expect } from "vitest";
 import { commandText } from "../../../src/entrypoints/cli/command-text.js";
 import {
   applySkillCatalog,
   chooseSkillListView,
+  builtinPickerEntry,
   formatSkillList,
   formatSkillShow,
   parseSkillCatalog,
@@ -212,7 +216,7 @@ describe("formatSkillList — 공용·번들 읽기 전용 줄 (T-287)", () => {
     expect(KO.listShared("s")).toContain("s");
     expect(KO.listShared("s")).toContain("공용");
     expect(KO.listShared("s")).toContain("읽기 전용");
-    expect(KO.listBundled("b")).toContain("번들");
+    expect(KO.listBundled("b")).toContain("내장");
     expect(KO.listBundled("b")).toContain("읽기 전용");
     const EN = commandText("en").skills;
     expect(EN.listShared("s")).toMatch(/shared/);
@@ -328,5 +332,78 @@ describe("스킬 글이 sponge 의 줄처럼 보이지 않는다 (T-2043)", () =
   it("C4 긴 이름은 자르지 않는다", () => {
     const name = "n".repeat(150);
     expect(formatSkillList([name], [], KO)).toContain(`  ✓ ${name}`);
+  });
+});
+
+describe.each(["ko", "en"] as const)("내장 스킬 상태 표시 (T-2233) — %s", (locale) => {
+  const text = commandText(locale).skills;
+  const item = (name: string, over: Partial<BuiltinSkillItem> = {}): BuiltinSkillItem => ({
+    name, enabled: true, missingBins: [], missingEnvs: [], ...over,
+  });
+  const readable = (output: string) => {
+    if (locale === "en") expect(output).not.toMatch(/[가-힣]/);
+    return output;
+  };
+
+  it("T-2233 K3 K8 켰는데 조건이 안 맞거나 다른 층이 덮었으면 그 말을 덧붙인다", () => {
+    const unmet = readable(formatSkillSwitched("notion", true, { ...item("notion", { missingEnvs: ["NOTION_API_KEY"] }), changed: true }, text));
+    expect(unmet).toContain("NOTION_API_KEY");
+    const project = readable(formatSkillSwitched("a", false, { ...item("a", { enabled: false, shadowedBy: "project" }), changed: true }, text));
+    expect(project).toContain(text.switchShadowed(false, "a"));
+    const shared = readable(formatSkillSwitched("a", false, { ...item("a", { enabled: false, shadowedBy: "user" }), changed: true }, text));
+    expect(shared).toContain(text.switchShadowed(true, "a"));
+  });
+
+  it("T-2233 K1 K8 이미 그 상태면 이미 그렇다고 말한다", () => {
+    expect(readable(formatSkillSwitched("a", true, { ...item("a"), changed: false }, text))).toBe(text.alreadyOn("a"));
+    expect(readable(formatSkillSwitched("a", false, { ...item("a", { enabled: false }), changed: false }, text))).toBe(text.alreadyOff("a"));
+  });
+
+  it("T-2233 K4 K8 web-access 를 끌 때만 경고한다", () => {
+    const say = (name: string, enabled: boolean) => readable(formatSkillSwitched(name, enabled, { ...item(name, { enabled }), changed: true }, text));
+    expect(say("web-access", false)).toContain(text.cautionWebAccess);
+    expect(say("web-access", true)).not.toContain(text.cautionWebAccess);
+    expect(say("weather", false)).not.toContain(text.cautionWebAccess);
+  });
+
+  it("T-2233 K5 builtin 이 없으면 목록 출력이 그대로다", () => {
+    const readOnly = [{ name: "ok", source: "bundled" as const, description: "d" }];
+    expect(formatSkillList(["mine"], ["d"], text, [], readOnly, false, [])).toBe(formatSkillList(["mine"], ["d"], text, [], readOnly));
+    expect(parseBuiltinSkills({ active: [] })).toEqual([]);
+  });
+
+  it("T-2233 K7 K8 꺼진 것과 조건이 안 맞는 것만 사유와 함께 더한다", () => {
+    const readOnly = [{ name: "ok", source: "bundled" as const, description: "d" }];
+    const before = formatSkillList([], [], text, [], readOnly);
+    const after = readable(formatSkillList([], [], text, [], readOnly, false, [
+      item("ok"),
+      item("quiet", { enabled: false }),
+      item("no-bin", { missingBins: ["gh"] }),
+      item("no-env", { missingEnvs: ["NOTION_API_KEY"] }),
+    ]));
+    expect(after).toBe([
+      before,
+      text.listBuiltinOff("quiet"),
+      text.listBuiltinUnmet("no-bin", text.missingBins("gh")),
+      text.listBuiltinUnmet("no-env", text.missingEnvs("NOTION_API_KEY")),
+    ].join("\n"));
+  });
+});
+
+describe("builtinPickerEntry (T-2234)", () => {
+  const skill = { name: "notion", enabled: true, missingBins: [] as string[], missingEnvs: [] as string[] };
+
+  it("T-2234 B1 T-2377 D1·D2 없는 것은 실행 파일·환경 변수로 나눠 옮기고, 없으면 필드도 없다", () => {
+    for (const missing of [{ missingBins: ["jq"], missingEnvs: ["KEY"] }, { missingBins: ["jq"] }, { missingEnvs: ["KEY"] }]) {
+      expect(builtinPickerEntry({ ...skill, ...missing }).unmet)
+        .toEqual({ bins: missing.missingBins ?? [], envs: missing.missingEnvs ?? [] });
+    }
+    expect(builtinPickerEntry(skill)).not.toHaveProperty("unmet");
+  });
+
+  it("T-2234 B2 설명·덮임·꺼짐은 그대로 옮기고 없는 값은 필드도 없다", () => {
+    expect(builtinPickerEntry({ ...skill, enabled: false, description: "d", shadowedBy: "user" }))
+      .toEqual({ tier: "builtin", name: "notion", enabled: false, description: "d", shadowedBy: "user" });
+    expect(Object.keys(builtinPickerEntry(skill)).sort()).toEqual(["enabled", "name", "tier"]);
   });
 });

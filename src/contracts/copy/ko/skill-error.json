@@ -6,6 +6,7 @@
   "injection": "인젝션 시그니처가 감지되어 활성화를 거부했습니다: {{signatureIds}}",
   "io": "파일 작업에 실패했습니다: {{message}}",
   "approvalRecordNewer": "이 프로젝트의 스킬 승인 기록은 더 새 sponge 가 쓴 것이라 이 버전에서는 바꾸지 않습니다 — 아무 스킬도 옮기거나 바꾸지 않았고, 이 버전에서는 프로젝트 스킬이 꺼져 있습니다. 기록은 그대로 남아 있으니 새 버전으로 다시 올리면 이어집니다. 기록 파일은 그대로 두세요.",
+  "notBuiltin": "내장 스킬이 아닙니다 — 켜고 끌 수 있는 것은 sponge 에 들어 있는 내장 스킬뿐입니다. 이름은 /skills list 에서 확인하세요.",
   "metadataReason": {
     "empty": "값이 비어 있음",
     "invalid_json": "JSON 형식 오류",

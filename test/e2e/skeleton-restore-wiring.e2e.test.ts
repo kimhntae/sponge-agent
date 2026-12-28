@@ -89,4 +89,20 @@ describe("명령 뒤 뼈대 확인 배선 (T-1741)", () => {
     expect(readFileSync(at("docs/a.md"), "utf-8")).toBe("archived\n");
     expect(app.logs().map((entry) => entry["event"])).not.toContain("project.skeleton.restored");
   });
+
+  it("E2 WM-03 T-1771 bash `mv` 로 archive 에서 꺼낸 파일은 명령 뒤에 돌아오고 옮겨 간 사본도 남는다 — 알림이 move_file 과 사본을 말한다", async () => {
+    const { app, client } = await scripted.launch();
+    expect((await client.request("session.init", { sessionKey: OWNER_KEY, cwd: "/tmp" }))["ok"]).toBe(true);
+    const home = dataLayout(app.dataDir).projectHome("alpha");
+    const at = (rel: string): string => path.join(home, rel);
+    for (const folder of ["archive", "docs"]) mkdirSync(at(folder), { recursive: true });
+    writeFileSync(at("archive/b.md"), "archived-b\n");
+
+    const requests = await scripted.run(client, OWNER_KEY, [{ name: "bash", input: { command: "mv archive/b.md docs/b.md" } }]);
+
+    expect(readFileSync(at("archive/b.md"), "utf-8")).toBe("archived-b\n");
+    expect(readFileSync(at("docs/b.md"), "utf-8"), "명령은 실제로 옮겼다").toBe("archived-b\n");
+    expect(toolResultOf(requests)).toContain("move_file");
+    expect(toolResultOf(requests), "옮겨 간 사본을 말한다").toContain("the copy you made is still where you put it");
+  });
 });

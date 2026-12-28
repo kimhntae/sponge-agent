@@ -64,7 +64,7 @@ describe("모델 질문 — mdl:pick:<token>:<n> (T-1205)", () => {
     ownerVerified: true,
     isDirect: true,
   };
-  const turn = { message: "원래 메시지", incomingMessageId: 5 };
+  const turn = { message: "원래 메시지", incomingMessageId: 5, forwarded: false };
 
   function makeGate(sendFails = false) {
     const c = clock();

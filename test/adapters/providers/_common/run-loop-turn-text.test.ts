@@ -46,6 +46,7 @@ async function run(script: (index: number) => Turn | Error, options: { picture?:
       });
     },
     submitToolResults: () => undefined,
+    replaceTurn: () => undefined,
     withdrawToolResults: () => undefined,
   });
   expect(chunks.join("")).toBe(output.assistantText);

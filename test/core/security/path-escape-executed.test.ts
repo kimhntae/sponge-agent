@@ -47,4 +47,21 @@ describe("listExecutedPaths", () => {
       expect(paths(command), command).toContain("/z/sh");
     }
   });
+
+  it("EX-1 앞에 온 리다이렉트는 부르는 파일을 가리지 않는다 (T-2327)", () => {
+    expect(paths("> /z/out $TMPDIR/sh -c true")).toEqual(["/z/sh"]);
+    expect(paths("> /z/out $TMPDIR/sh -c true")).toEqual(paths("$TMPDIR/sh -c true > /z/out"));
+  });
+
+  it("EX-3 시스템 프로그램도 같다", () => {
+    expect(paths("> /x/b /usr/bin/ls /x/a")).toEqual(["/usr/bin/ls"]);
+    expect(paths("> /x/b /usr/bin/ls /x/a")).toEqual(paths("/usr/bin/ls /x/a > /x/b"));
+  });
+
+  it.each(["> $TMPDIR/sh $TMPDIR/sh", "> $TMPDIR/sh env ls", "env > $TMPDIR/sh ls"])(
+    "EX-2 앞에 온 리다이렉트가 쓰는 파일은 빠진다: %s",
+    (command) => {
+      expect(paths(command)).not.toContain("/z/sh");
+    },
+  );
 });

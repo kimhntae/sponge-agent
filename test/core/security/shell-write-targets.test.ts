@@ -644,3 +644,37 @@ describe("T-1826 TEE 쓰기 대상의 tee 읽기", () => {
     expect(list("install /x/a /x/b")).toEqual([]);
   });
 });
+
+/** run 20261226_shell-tee-operand-reading §5 LEX — 피연산자 읽기를 어휘 쪽 함수로 옮겨도 렉서의 대상은 그대로다. */
+describe("T-2298 렉서의 tee 쓰기 대상은 그대로", () => {
+  it("LEX-1 리다이렉트 대상이 먼저, tee 피연산자가 뒤", () => {
+    expect(list("tee /x/a /x/b > /x/c")).toEqual(["/x/c", "/x/a", "/x/b"]);
+    expect(list("> /x/b tee /x/a")).toEqual(["/x/b", "/x/a"]);
+  });
+
+  it("LEX-2 대시 낱말은 대상이 아니다", () => {
+    const targets = readShellPieces("tee -a - -- a /x/b > g").flatMap((piece) => piece.writeTargets);
+    expect(targets.map((word) => word.text)).toEqual(["g", "a", "/x/b"]);
+  });
+
+  it.each(['"tee" /x/a', "t\\ee /x/a", "(tee /x/a)", "tee $X /x/a"])("LEX-3 첫 낱말의 글자가 tee 면 읽는다: %s", (command) => {
+    expect(list(command)).toEqual(["/x/a"]);
+  });
+
+  it.each(["sudo tee /x/a", "A=1 tee /x/a", "{ tee /x/a; }", "if true; then tee /x/a; fi", "$T /x/a"])(
+    "LEX-4 그 밖의 명령 위치는 읽지 않는다: %s",
+    (command) => {
+      expect(list(command)).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["env curl -o /x/c u", ["/x/c"]],
+    ["/usr/bin/curl -o /x/c u", ["/x/c"]],
+    ["env wget -O /x/w u", ["/x/w"]],
+    ["sudo sed -i s/a/b/ /x/f", ["/x/f"]],
+    ["curl -o /x/c u > /x/d", ["/x/d", "/x/c"]],
+  ])("LEX-5 옵션 값 대상은 래퍼 뒤에서도 그대로: %s", (command, expected) => {
+    expect(list(command)).toEqual(expected);
+  });
+});

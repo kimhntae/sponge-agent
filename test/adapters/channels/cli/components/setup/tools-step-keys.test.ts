@@ -11,6 +11,7 @@ import { ReviewStep } from "../../../../../../src/adapters/channels/cli/componen
 import { setupText } from "../../../../../../src/adapters/channels/cli/components/setup/setup-text.js";
 import { createInitialState, reduce, type WizardState } from "../../../../../../src/core/setup/wizard-machine.js";
 import { telegramSetupDescriptor } from "../../../../../../src/adapters/channels/telegram/setup-descriptor.js";
+import { lastScreen } from "../../../../../helpers/ink-screen.js";
 
 const noop = () => {};
 const DOWN = "\u001B[B";
@@ -22,10 +23,7 @@ function fakeTerminal() {
   stdout.columns = 100;
   stdout.rows = 40;
   stdout.isTTY = true;
-  let last = "";
-  stdout.on("data", (chunk: Buffer) => {
-    last = chunk.toString();
-  });
+  const last = lastScreen(stdout);
   const stdin = new PassThrough() as PassThrough & {
     isTTY: boolean;
     setRawMode: (on: boolean) => void;
@@ -36,7 +34,7 @@ function fakeTerminal() {
   stdin.setRawMode = noop;
   stdin.ref = noop;
   stdin.unref = noop;
-  return { stdout, stdin, frame: () => last, press: (keys: string) => stdin.write(keys) };
+  return { stdout, stdin, frame: last, press: (keys: string) => stdin.write(keys) };
 }
 
 function start(keyedBackends: KeyedBackendRow<string>[]) {

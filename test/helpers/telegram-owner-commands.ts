@@ -10,6 +10,7 @@ import type { ProjectRemoval } from "../../src/contracts/commands/owner-commands
 import type { StructureReviewAdmin } from "../../src/contracts/projects/structure-review.js";
 import type { GrantAdmin } from "../../src/contracts/security/path-grants.js";
 import type { SessionBypassAdmin } from "../../src/contracts/security/session-bypass.js";
+import type { BuiltinSkillAdmin } from "../../src/contracts/skills/builtin-admin.js";
 import type { SkillDraftAdmin } from "../../src/contracts/skills/draft-admin.js";
 import type { TelegramAdapterOptions } from "../../src/adapters/channels/telegram/adapter.js";
 import type { StructuredLogger } from "../../src/platform/observability/structured-logger.js";
@@ -39,6 +40,7 @@ export type LegacyOwnerCommandStores = {
   projects?: LegacyProjects;
   /** `/skills` 와 초안 버튼 뒤의 초안 서비스 (T-067). */
   skills?: SkillDraftAdmin;
+  builtinSkills?: BuiltinSkillAdmin;
   /** 새 프로젝트의 첫 실행 메시지 (T-162). 없으면 만들기 결과에 `kickoff` 가 없다. */
   projectKickoff?: (name: string) => string;
 };
@@ -81,7 +83,7 @@ export function withOwnerCommands<T extends LegacyOwnerCommandStores & { logger?
   locale: Locale,
   options: T,
 ): Omit<T, keyof LegacyOwnerCommandStores> & Pick<TelegramAdapterOptions, "ownerCommands" | "resolveProject"> {
-  const { grants, bypass, browserLogin, structure, projects, removeProject, skills, projectKickoff, ...rest } = options;
+  const { grants, bypass, browserLogin, structure, projects, removeProject, skills, builtinSkills, projectKickoff, ...rest } = options;
   const wrapped = projects ? projectsFrom(projects) : undefined;
   const ownerCommands = new OwnerCommandService({
     locale,
@@ -93,6 +95,7 @@ export function withOwnerCommands<T extends LegacyOwnerCommandStores & { logger?
     // Required by the service: without an injected one, deletion is the store's folder move (the old default).
     removeProject: removeProject ?? (wrapped ? storeRemoval(wrapped.projects) : noopRemoval),
     ...(skills ? { skills } : {}),
+    ...(builtinSkills ? { builtinSkills } : {}),
     ...(projectKickoff ? { projectKickoff } : {}),
     ...(options.logger ? { logger: options.logger } : {}),
   });

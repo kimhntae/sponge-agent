@@ -13,6 +13,7 @@ import {
   type ConversationList,
 } from "../../../src/core/sessions/conversation-list.js";
 import type { ConversationItem, ConversationKind } from "../../../src/contracts/sessions/conversation-list-file.js";
+import { markForwarded } from "../../../src/core/sessions/forwarded-message.js";
 import { renderProjectKickoff } from "../../../src/core/projects/kickoff.js";
 import { realPrompts } from "../../helpers/prompt-templates.js";
 
@@ -283,5 +284,33 @@ describe("conversation-list — 새 프로젝트의 시작 지시문은 미리�
     expect(isPreviewKnown(previewOf(kickoffOf("crawl")))).toBe(false);
     expect(isPreviewKnown(previewOf(kickoffOf("긴".repeat(100))))).toBe(false);
     expect(isPreviewKnown("크롤러 만들어 줘")).toBe(true);
+  });
+});
+
+describe("conversation-list — 전달된 글의 미리보기는 표시가 아니라 글의 첫 줄이다 (T-2256)", () => {
+  const forwarded = (text: string, runId = "run-1") => ({ role: "user", text: markForwarded(text), runId });
+
+  it.each([
+    ["장보기 목록\n우유", "장보기 목록"],
+    ["[사진 1장]", "[사진 1장]"],
+  ])("첫 글이 전달된 글 %j", (text, preview) => {
+    expect(conversationPreview([forwarded(text)])).toBe(preview);
+  });
+
+  it("직접 친 인용은 떼지 않는다", () => {
+    expect(conversationPreview([{ role: "user", text: "> 인용한 줄", runId: "run-1" }])).toBe("> 인용한 줄");
+  });
+
+  it("직접 친 글이 먼저면 그 글이다", () => {
+    expect(conversationPreview([{ role: "user", text: "내 글", runId: "run-1" }, forwarded("남의 글", "run-2")])).toBe("내 글");
+  });
+
+  it("압축 요약과 시작 지시문 뒤의 전달된 글도 글의 첫 줄이다", () => {
+    const seed = [
+      { role: "user", text: "Continuing from the compact summary", runId: "compact-1" },
+      { role: "assistant", text: "요약 내용", runId: "compact-1" },
+      { role: "user", text: renderProjectKickoff(realPrompts().projectKickoff, "crawl"), runId: "run-1" },
+    ];
+    expect(conversationPreview([...seed, forwarded("남의 글", "run-2")])).toBe("남의 글");
   });
 });

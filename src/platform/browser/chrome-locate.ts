@@ -71,7 +71,8 @@ export function locateChrome(input: LocateChromeInput): BrowserAvailability {
     if (!input.hasDisplay) return { ok: false, reason: "no-display" };
     for (const name of LINUX_NAMES) {
       for (const dir of input.pathDirs) {
-        if (dir === "") continue;
+        // A relative or empty entry would let the folder sponge was started in decide what runs (PM-35).
+        if (!path.isAbsolute(dir)) continue;
         const file = path.join(dir, name);
         if (isExecutable(file)) return { ok: true, chromePath: file };
       }

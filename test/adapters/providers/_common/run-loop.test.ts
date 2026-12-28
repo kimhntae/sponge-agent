@@ -57,6 +57,7 @@ async function run(turns: Array<TurnUsage | undefined>, opts: { warnOnMissingUsa
         ...(usage ? { usage } : {}),
       });
     },
+    replaceTurn: () => undefined,
     withdrawToolResults: () => undefined,
     submitToolResults: () => undefined,
   });

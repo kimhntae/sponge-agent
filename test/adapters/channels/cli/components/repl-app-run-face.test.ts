@@ -13,6 +13,7 @@ import type { ReplEvents } from "../../../../../src/adapters/channels/cli/compon
 import { cliText } from "../../../../../src/adapters/channels/cli/cli-text.js";
 import { SlashCommandHandler } from "../../../../../src/adapters/channels/cli/slash-handler.js";
 import type { PermissionChallengeParams } from "../../../../../src/contracts/gateway/payloads.js";
+import { lastScreen } from "../../../../helpers/ink-screen.js";
 
 const TEXT = cliText("ko").repl;
 const CLEAR = "\u001b[2J";
@@ -32,10 +33,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 function mount({ depth = 24, columns = 80, rows = 30, debug = true } = {}) {
   const stdout = Object.assign(new PassThrough(), { columns, rows, isTTY: true, getColorDepth: () => depth });
   let written = "";
-  let last = "";
+  const last = lastScreen(stdout);
   stdout.on("data", (chunk: Buffer) => {
     written += chunk.toString().replaceAll(INK8_FULL_CLEAR, CLEAR);
-    last = chunk.toString();
   });
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: noop, ref: noop, unref: noop });
   const emitter = new EventEmitter<ReplEvents>();
@@ -50,16 +50,16 @@ function mount({ depth = 24, columns = 80, rows = 30, debug = true } = {}) {
     { stdout: stdout as never, stdin: stdin as never, debug, exitOnCtrlC: false, patchConsole: false, interactive: true },
   );
   /** 얼굴이 있는 줄(`█…█`) — 화면 속은 글자와 빈칸뿐이라 배너의 그림 줄과 갈린다. debug 모드는 프레임마다 화면 전체를 한 번에 쓴다. */
-  const faces = (): string[] => stripVTControlCharacters(last).split("\n").filter((line) => FACE_ROW.test(line));
+  const faces = (): string[] => stripVTControlCharacters(last()).split("\n").filter((line) => FACE_ROW.test(line));
   /** 얼굴 바로 위에 이어진 빈 줄 수. 얼굴이 없으면 -1. */
   const gap = (): number => {
-    const lines = stripVTControlCharacters(last).split("\n");
+    const lines = stripVTControlCharacters(last()).split("\n");
     const at = lines.findIndex((line) => FACE_ROW.test(line));
     let blank = 0;
     while (at > 0 && (lines[at - 1 - blank] ?? "x").trim() === "") blank++;
     return at < 0 ? -1 : blank;
   };
-  return { app, emitter, faces, gap, frame: () => stripVTControlCharacters(last), written: () => written };
+  return { app, emitter, faces, gap, frame: () => stripVTControlCharacters(last()), written: () => written };
 }
 
 describe("ReplApp — 실행 표정 (T-2085)", () => {

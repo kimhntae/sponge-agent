@@ -2,8 +2,10 @@
  * app/agent/runtime-text.ts
  *
  * What the runtime tells the user directly: why `/compact` did nothing, that a run moved on to
- * the next model, that the network could not be reached, that a key or login was refused, and that an answer was cut off. Reason codes (`rate_limit` and the like) and model names are inserted as they are —
- * they are the same values the logs carry, so what the user saw can be found there.
+ * the next model, that the network could not be reached, that a key or login was refused, that an answer was
+ * stopped for holding text shaped like a key, that an answer was cut off, and that the user's pictures did not
+ * reach the model. Reason codes (`rate_limit` and the like), pattern names and model names are inserted as they
+ * are — they are the same values the logs carry, so what the user saw can be found there.
  *
  * The words are in `contracts/copy/<locale>/runtime.json`; this file only binds them.
  */
@@ -47,6 +49,14 @@ function build(locale: Locale) {
           return c.authUnknownRefused;
       }
     },
+    /** The run ended because the answer held text shaped like a key: the pattern's name, never the text (T-2267). */
+    credentialInAnswer: (pattern: string): string => fillTemplate(c.credentialInAnswer, { pattern }),
+    /** The user's pictures could not be read back, so the run goes on without them (T-2229). */
+    picturesUnreadable: c.picturesUnreadable,
+    /** The model that answered takes no pictures: it answered the text alone (T-2229). */
+    picturesUnseen: (model: string): string => fillTemplate(c.picturesUnseen, { model }),
+    /** These pictures did not reach the model that answered; says nothing about what it can take (T-2258). */
+    picturesNotDelivered: (model: string): string => fillTemplate(c.picturesNotDelivered, { model }),
     /** Why the answer the user just got is not the whole answer, one sentence per `AttemptCutOff` value. */
     answerCutOff: {
       "output-limit": c.answerCutOffOutputLimit,

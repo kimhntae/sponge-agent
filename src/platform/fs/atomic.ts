@@ -10,6 +10,9 @@ import path from "node:path";
  * `opts.mode` is the permission of the temporary file, so the renamed target carries it — including
  * when the target already existed with looser permissions (a plain `writeFile` mode applies only on creation).
  *
+ * Folders missing above the target are made owner-only: every caller writes inside sponge's data folder, and any of
+ * them may be what first makes it (T-2337). A folder already there keeps its permissions.
+ *
  * `opts.exclusive` creates the target only when nothing is there: the temporary file is hard-linked
  * into place instead of renamed, so "already exists" is decided by the one system call and a second
  * writer racing in between gets `EEXIST` rather than silently replacing the first (no check-then-write gap).
@@ -39,7 +42,7 @@ export function writeFileAtomic(
   content: string,
   opts: { mode?: number; exclusive?: boolean } = {},
 ): void {
-  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
   const tmp = `${target}.tmp-${process.pid}-${Date.now()}-${randomBytes(4).toString("hex")}`;
   fs.writeFileSync(
     tmp,

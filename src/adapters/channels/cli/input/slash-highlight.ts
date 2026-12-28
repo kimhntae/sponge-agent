@@ -7,6 +7,8 @@
  * `findSkillTokens` colors those. The leading token on the first line stays `findSlashToken`'s.
  */
 
+const GRAPHEMES = new Intl.Segmenter();
+
 export type TokenRange = { readonly start: number; readonly end: number };
 
 export type Run = {
@@ -63,25 +65,18 @@ export function findHighlightTokens(
 }
 
 /**
- * Splits one line into runs by (token × cursor). The cursor character is a one-code-point run;
- * at line end it is one space, the same as the existing render. Without a cursor (`undefined`),
- * there is no cursor run.
+ * Splits one line into runs by (token × cursor). The cursor run is the whole character under the cursor as the
+ * reader sees it (a grapheme cluster, the unit `cursor.ts` moves by), so no emoji or combining mark is cut by
+ * the styling; at line end it is one space, the same as the existing render. A character takes the token color
+ * when it begins inside a token. `cursorColumn` and the ranges are UTF-16 offsets. Without a cursor
+ * (`undefined`), there is no cursor run.
  */
 export function toRuns(
   line: string,
   token: TokenRange | readonly TokenRange[] | null,
   cursorColumn?: number,
 ): Run[] {
-  const chars = Array.from(line);
-  // Unifies all input on code-point indexes, with no conversion to UTF-16 offsets.
   const ranges = token === null ? [] : "start" in token ? [token] : token;
-  const cpRanges = ranges.map((r) => ({
-    start: Array.from(line.slice(0, r.start)).length,
-    end: Array.from(line.slice(0, r.end)).length,
-  }));
-  const atCursor = cursorColumn === undefined
-    ? -1
-    : Array.from(line.slice(0, cursorColumn)).length;
   const runs: Run[] = [];
   const push = (text: string, isToken: boolean, isCursor: boolean) => {
     const last = runs[runs.length - 1];
@@ -91,7 +86,13 @@ export function toRuns(
       runs.push({ text, token: isToken, cursor: isCursor });
     }
   };
-  chars.forEach((ch, i) => push(ch, cpRanges.some((r) => i >= r.start && i < r.end), i === atCursor));
-  if (atCursor >= chars.length && atCursor !== -1) push(" ", false, true);
+  for (const { segment, index } of GRAPHEMES.segment(line)) {
+    push(
+      segment,
+      ranges.some((r) => index >= r.start && index < r.end),
+      cursorColumn !== undefined && cursorColumn >= index && cursorColumn < index + segment.length,
+    );
+  }
+  if (cursorColumn !== undefined && cursorColumn >= line.length) push(" ", false, true);
   return runs;
 }

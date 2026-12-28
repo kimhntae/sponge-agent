@@ -80,7 +80,7 @@ describe("Gemini 실행기의 연결 실패 (T-1982)", () => {
   });
 
   it("GE4 답이 오던 중에 끊기면 연결 실패로 보지 않는다", async () => {
-    // 스트림이 끊기면 SDK 의 `response` 도 거부된다 — 실행기가 그것을 받아 두어 처리되지 않은 거부가 없어야 한다(T-1992).
+    // 끊김은 실행기가 던지는 오류 하나로만 나온다 — 처리되지 않은 거부가 없어야 한다(T-1992).
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown): void => void unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);

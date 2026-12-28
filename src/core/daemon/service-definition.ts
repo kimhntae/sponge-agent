@@ -14,6 +14,12 @@
  * waits `LAUNCHD_THROTTLE_INTERVAL_SECONDS` between quick respawns. Throttling only delays a job that lived
  * shorter than the interval, so a Gateway that crashes after running for a while is still revived at once.
  * A service registered before this change keeps its old file until `sponge gateway install` rewrites it.
+ *
+ * The definition runs `bin/sponge.js gateway run`, never the TypeScript loader: how sponge starts its own code (the
+ * loader, and the pins that keep it off folders the agent can write, spec PM-35) stays out of the saved file. The
+ * service's main process is therefore that wrapper and the Gateway is its child. The wrapper passes signals on and ends
+ * the way the Gateway ended, so the exit codes above reach the service manager unchanged. A definition from before this
+ * (`--import <loader> <Gateway entry>`) still starts a Gateway, without the pins, and reads as stale.
  */
 
 /**
@@ -60,9 +66,7 @@ export interface DaemonSpec {
   readonly label: string;
   /** Absolute path of the node executable (`process.execPath` at install time). */
   readonly nodePath: string;
-  /** Absolute path of the tsx combined CJS+ESM loader (same form as `bin/sponge.js`). */
-  readonly loaderPath: string;
-  /** Absolute path of the Gateway entry point. */
+  /** Absolute path of the installed `bin/sponge.js`. */
   readonly entryPath: string;
   /** Service working directory: the data directory (per the project-home principle, not cwd). */
   readonly workingDir: string;
@@ -120,6 +124,11 @@ export function allowedEnvEntries(env: Readonly<Record<string, string>>): Array<
   return entries;
 }
 
+/** The command line both definitions run. `definition-freshness.ts` reads the two paths back by position. */
+function serviceCommand(spec: DaemonSpec): string[] {
+  return [spec.nodePath, spec.entryPath, "gateway", "run"];
+}
+
 function escapeXml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
@@ -130,7 +139,7 @@ function escapeXml(text: string): string {
 }
 
 export function renderLaunchdPlist(spec: DaemonSpec): string {
-  const programArguments = [spec.nodePath, "--import", spec.loaderPath, spec.entryPath]
+  const programArguments = serviceCommand(spec)
     .map((arg) => `    <string>${escapeXml(arg)}</string>`)
     .join("\n");
   const envEntries = allowedEnvEntries(spec.env)
@@ -180,7 +189,7 @@ function quoteExecArg(arg: string): string {
 }
 
 export function renderSystemdUnit(spec: DaemonSpec): string {
-  const execStart = [spec.nodePath, "--import", spec.loaderPath, spec.entryPath].map(quoteExecArg).join(" ");
+  const execStart = serviceCommand(spec).map(quoteExecArg).join(" ");
   const envLines = allowedEnvEntries(spec.env).map(([key, value]) => `Environment=${quoteSystemd(`${key}=${value}`)}`);
   const log = spec.logPath.replace(/%/g, "%%");
 

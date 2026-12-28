@@ -10,6 +10,8 @@
  * compare across generations. They therefore prioritize tier by exception
  * (provider > tier > version — haiku < sonnet < opus is always guaranteed). Maintaining per-provider
  * price tables is judged too costly until exact constants exist, so name patterns are approximations.
+ * A `gemini-` name with no generation number (`gemini-helium`) is a current model, not version 0.0: it sorts
+ * after the numbered gemini models, so it is not the first entry (the default when none is saved).
  */
 
 import { findProviderDescriptor } from "../../contracts/providers/descriptor.js";
@@ -34,6 +36,9 @@ export function estimateModelTier(modelId: string): number {
   return UNKNOWN_TIER;
 }
 
+/** A gemini name with no generation number right after the prefix. */
+const UNNUMBERED_GEMINI_NAME = /^gemini-(?!\d)/;
+
 /**
  * Groups models by provider (keeping the order in which each provider first appears in the input),
  * then sorts each group by (version, tier) or (tier, version). Claude-family providers put tier first
@@ -51,7 +56,9 @@ export function sortModelsByTier<T extends { model: string; provider: string }>(
       const providerDiff = providerOrder.get(a.model.provider)! - providerOrder.get(b.model.provider)!;
       if (providerDiff !== 0) return providerDiff;
 
-      const versionDiff = compareModelVersions(readModelVersion(a.model.model), readModelVersion(b.model.model));
+      const versionDiff =
+        Number(UNNUMBERED_GEMINI_NAME.test(a.model.model)) - Number(UNNUMBERED_GEMINI_NAME.test(b.model.model)) ||
+        compareModelVersions(readModelVersion(a.model.model), readModelVersion(b.model.model));
       const tierDiff = estimateModelTier(a.model.model) - estimateModelTier(b.model.model);
       const tierFirst = findProviderDescriptor(a.model.provider)?.tierBeforeVersion === true;
       const [primaryDiff, secondaryDiff] = tierFirst ? [tierDiff, versionDiff] : [versionDiff, tierDiff];

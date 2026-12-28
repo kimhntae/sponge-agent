@@ -22,6 +22,7 @@
  */
 import path from "node:path";
 import { assertAllAxesConsumed } from "./sandbox-axes.js";
+import { isTempBunModule } from "./temp-code-caches.js";
 import type { PathAccess } from "../../contracts/security/path-access.js";
 import type { SandboxSpec } from "../../contracts/security/sandbox.js";
 
@@ -74,6 +75,14 @@ export function isReadDenied(
 }
 
 /**
+ * Whether a write to `target` is refused by the carve-out: a listed path or anything below it, or a bun native module in
+ * a temporary zone, which has no fixed path to list (`temp-code-caches.ts`). Every write decision asks this one function.
+ */
+export function isWriteCarvedOut(target: string, spec: Pick<SandboxSpec, "denyWritePaths">): boolean {
+  return spec.denyWritePaths.some((denied) => isWithin(target, denied)) || isTempBunModule(target, spec.denyWritePaths);
+}
+
+/**
  * Judges whether the reported paths stay within the boundary.
  *
  * The boundary model follows `SandboxSpec` as-is: writes are allowlist **− carve-out**
@@ -122,7 +131,7 @@ export function decidePathAccess(
       case "write":
       case "delete":
         // deny beats allow — this order is the whole carve-out.
-        if (sandbox.denyWritePaths.some((denied) => isWithin(target, denied))) {
+        if (isWriteCarvedOut(target, sandbox)) {
           return { ok: false, rule: "write-carved-out" };
         }
         if (!sandbox.writePaths.some((allowed) => isWithin(target, allowed))) {

@@ -300,4 +300,29 @@ describe("BashPermissionGate — /proc 경로 (T-316)", () => {
       expect(accessesOf(approval)).toEqual([[{ path: "/proc/self/status", mode: "read" }]]);
     });
   });
+
+  /** run 20261226_leading-redirect-command-t2327 §5 GT-4·GT-6. */
+  describe("T-2327 앞에 온 리다이렉트 뒤의 /proc", () => {
+    it("PM-05 GT-4 tee 의 /proc 쓰기는 묻지 않고 거부한다", async () => {
+      const approval = fakeApproval();
+      const { check, hardDenied } = setup({}, approval);
+      const result = await check(`> ${f.projectDir}/out env tee /proc/self/oom_score_adj`);
+      expect(result).toMatchObject({ verdict: "deny", rule: "shell-proc-write" });
+      expect(approval).not.toHaveBeenCalled();
+      expect(hardDenied()).toHaveLength(1);
+      expect(hardDenied()[0]?.["rule"]).toBe("shell-proc-write");
+    });
+
+    it("PM-05 GT-6 읽기 명령의 /proc 는 뒤에 쓴 명령과 같이 한 번 묻는다", async () => {
+      const leadingApproval = fakeApproval();
+      const leading = await setup({}, leadingApproval).check(`> ${f.projectDir}/out cat /proc/self/status`);
+      const trailingApproval = fakeApproval();
+      const trailing = await setup({}, trailingApproval).check(`cat /proc/self/status > ${f.projectDir}/out`);
+      expect(leading).toEqual(trailing);
+      expect(leading).not.toMatchObject({ rule: "shell-proc-write" });
+      expect(leadingApproval).toHaveBeenCalledTimes(1);
+      expect(accessesOf(leadingApproval).flat().map((a) => a.path)).toEqual(["/proc/self/status"]);
+      expect(accessesOf(leadingApproval)).toEqual(accessesOf(trailingApproval));
+    });
+  });
 });

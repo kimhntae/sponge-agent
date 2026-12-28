@@ -10,6 +10,7 @@ import type { SetupEnvironment } from "../../../../src/core/setup/run-mode.js";
 import type { KeyCheckResult } from "../../../../src/core/setup/wizard-machine.js";
 import { IDLE_CLAIM_PAUSE } from "../../../helpers/setup-gateway-port.js";
 import { prefillFromRaw } from "../../../helpers/wizard-prefill.js";
+import { lastScreen } from "../../../helpers/ink-screen.js";
 
 const noop = () => {};
 const ENTER = "\r";
@@ -32,6 +33,7 @@ afterEach(() => {
 async function onKeyStep(checkProviderKey?: CheckProviderKey) {
   const stdout = Object.assign(new PassThrough(), { columns: 100, rows: 40, isTTY: true });
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: noop, ref: noop, unref: noop });
+  const frame = lastScreen(stdout);
   const frames: string[] = [];
   let onFrame: (frame: string) => void = noop;
   stdout.on("data", (chunk: Buffer) => {
@@ -39,7 +41,6 @@ async function onKeyStep(checkProviderKey?: CheckProviderKey) {
     frames.push(shown);
     onFrame(shown);
   });
-  const frame = () => frames.at(-1) ?? "";
   const press = (keys: string) => void stdin.write(keys);
   const app = render(
     React.createElement(WizardApp, {

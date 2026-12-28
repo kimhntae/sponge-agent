@@ -4,7 +4,7 @@ import {
   runSlashAction,
   type SlashActionContext,
 } from "../../../../../src/adapters/channels/cli/components/slash-actions.js";
-import { initialState } from "../../../../../src/adapters/channels/cli/components/repl-reducer.js";
+import { createReplReducer, initialState } from "../../../../../src/adapters/channels/cli/components/repl-reducer.js";
 import type { ReplAction, ReplState } from "../../../../../src/adapters/channels/cli/components/repl-reducer.js";
 import { cliText } from "../../../../../src/adapters/channels/cli/cli-text.js";
 
@@ -31,6 +31,7 @@ function makeCtx(stateOverrides: Partial<ReplState> = {}, opts: { sent?: boolean
       }
       return true;
     },
+    keepInput: () => calls.push("keepInput"),
     shellCommand: (cmd) => calls.push(`shell:${cmd}`),
     compact: () => calls.push("compact"),
     resetSession: () => calls.push("resetSession"),
@@ -201,13 +202,14 @@ describe("SLASH_ACTIONS — 디스패치 테이블", () => {
       expect(dispatched).toEqual([{ type: "QUEUE_MESSAGE", text: "hello" }]);
     });
 
-    it("T-181 C5 실행 중 못 보낸 입력은 안내보다 먼저 사용자 줄이 되고 큐에 오르지 않는다", () => {
-      const { ctx, dispatched, calls } = makeCtx({ isRunning: true, currentModel: "m1" }, { sent: false });
-      const dispatch = ctx.dispatch;
-      ctx.dispatch = (a) => { calls.push(`dispatch:${a.type}`); dispatch(a); };
+    it.each([["실행 중", true], ["한가할 때", false]] as const)("T-2273 C3·C4 %s 못 보낸 입력은 안내보다 먼저 입력 줄에 남기고 사용자 줄·큐는 없다", (_name, isRunning) => {
+      const { ctx, dispatched, calls } = makeCtx({ isRunning, currentModel: "m1" }, { sent: false });
       runSlashAction({ kind: "submit", message: "hello" }, ctx);
-      expect(dispatched).toEqual([{ type: "ADD_USER_ENTRY", text: "hello" }]);
-      expect(calls).toEqual(["sendMessage:hello:m1", "dispatch:ADD_USER_ENTRY", "notice:not-sent"]);
+      const before = { ...ctx.state };
+      const after = dispatched.reduce(createReplReducer(ctx.text), before);
+      expect(after.entries).toEqual([]);
+      expect(after.queuedMessages).toEqual([]);
+      expect(calls).toEqual(["sendMessage:hello:m1", "keepInput", "notice:not-sent"]);
     });
 
     it("T-430 D4 실행 중 보낸 입력이 거부되면 그 글자·사유로 QUEUED_SEND_REJECTED 를 낸다", () => {

@@ -12,6 +12,16 @@ import { buildDefaultDenyReadPaths } from "../../../src/core/security/sandbox-de
 describe("dataLayout — 데이터 폴더 배치", () => {
   const layout = dataLayout("/d");
 
+  it("PM-35 T-2366 claude 가 읽을 파일의 폴더 — 상태 폴더 아래, 프로젝트 집·공용 구역 밖", () => {
+    expect(layout.cliFilesDir).toBe("/d/state/cli-files");
+  });
+
+  it("PM-35 B1 T-2367 리눅스 셸 격리가 읽을 파일의 폴더 — 상태 폴더 아래, 프로젝트 집·공용 구역 밖", () => {
+    expect(layout.sandboxFilesDir).toBe("/d/state/sandbox-files");
+    expect(layout.sandboxFilesDir).not.toBe(layout.cliFilesDir);
+    for (const open of [layout.projectsDir, layout.sharedDir]) expect(layout.sandboxFilesDir.startsWith(`${open}/`)).toBe(false);
+  });
+
   it("OW-1 T-1884 CLI 고정 작업 폴더 둘 — state/cli-work 아래, 서로 다르고 프로젝트 집 밖", () => {
     expect(layout.oneshotCliWorkDir).toBe("/d/state/cli-work/oneshot");
     expect(layout.webSearchCliWorkDir).toBe("/d/state/cli-work/web-search");
@@ -94,6 +104,7 @@ describe("dataLayout — 데이터 폴더 배치", () => {
       browserSitesFile: "/d/state/projects/daily/browser-sites.json",
       browserVisitsFile: "/d/state/projects/daily/browser-visits.jsonl",
       browserStepsDir: "/d/state/projects/daily/browser-steps",
+      turnPicturesDir: "/d/state/projects/daily/turn-pictures",
       webGrantsFile: "/d/state/projects/daily/web-grants.json",
     });
   });
@@ -400,5 +411,11 @@ describe("스킬 승인 기록의 자리 (T-1559)", () => {
     const file = layout.projectState("a").skillApprovalsFile;
     expect(file.startsWith(`${layout.stateDir}/`), file).toBe(true);
     expect(file.startsWith(`${layout.projectsDir}/`), file).toBe(false);
+  });
+});
+
+describe("T-2229 턴 사진 폴더", () => {
+  it("프로젝트 상태 폴더 아래에 있다", () => {
+    expect(dataLayout("/d").projectState("p").turnPicturesDir).toBe("/d/state/projects/p/turn-pictures");
   });
 });

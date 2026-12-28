@@ -14,6 +14,10 @@
  * renames, abbreviation, prefixes) reaches the value, and one working tree gives the same value on every read: a
  * Gateway started right after a replacement reads as the same build as the CLI that replaced it.
  *
+ * Git gets the three variables it needs to find the user's settings and its helpers (`GIT_ENV_NAMES`), not sponge's keys
+ * and no `GIT_*`: an inherited `GIT_DIR` would make it read another repository. Which file is started:
+ * `platform/process/developer-tools.ts` (`resolveOwnGit`).
+ *
  * When git fails, or no commit in the history changed a runtime file, the identity is unknown (undefined) and a
  * warning is logged, never a guess: a partial fingerprint would call two different trees the same.
  */
@@ -24,8 +28,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { errorMessage } from "../../contracts/errors.js";
 import { formatBuildIdentity } from "../../core/gateway/build-identity.js";
+import { osCommandEnv } from "../config/os-command-env.js";
 import { processSearchPath } from "../config/search-path.js";
-import { resolveCommand } from "../process/resolve-command.js";
+import { resolveOwnGit } from "../process/developer-tools.js";
 import type { StructuredLogger } from "../observability/structured-logger.js";
 
 /**
@@ -53,6 +58,9 @@ export const RUNTIME_PATHS: readonly string[] = [
 const NAME_LIST_ARGS: readonly string[] = ["--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-color"];
 
 const OWNER_EXECUTE_BIT = 0o100;
+
+/** `HOME` and `XDG_CONFIG_HOME` lead to the user's `safe.directory` and ignore list. */
+const GIT_ENV_NAMES: readonly string[] = ["HOME", "XDG_CONFIG_HOME", "PATH"];
 
 const COMMIT_LENGTH = 12;
 const FINGERPRINT_LENGTH = 12;
@@ -92,18 +100,27 @@ const lstatFile = async (file: string): Promise<FileState | undefined> => {
   }
 };
 
-const runGit: GitRunner = (args, cwd) =>
+const runGit = (gitPath: string, args: readonly string[], cwd: string): Promise<Buffer> =>
   new Promise((resolve, reject) => {
     execFile(
-      resolveCommand("git", processSearchPath()),
+      gitPath,
       [...args],
-      { cwd, encoding: "buffer", timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER },
+      { cwd, env: osCommandEnv(GIT_ENV_NAMES), encoding: "buffer", timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER },
       (error, stdout) => {
         if (error) reject(error);
         else resolve(stdout);
       },
     );
   });
+
+/** Looks `git` up on the first call and keeps the answer, so that one identity is read by one git. */
+function ownGitRunner(): GitRunner {
+  let gitPath: Promise<string> | undefined;
+  return async (args, cwd) => {
+    gitPath ??= resolveOwnGit(processSearchPath());
+    return runGit(await gitPath, args, cwd);
+  };
+}
 
 function splitNames(output: Buffer): string[] {
   return output
@@ -122,7 +139,7 @@ export async function readBuildIdentity(deps: BuildIdentityDeps): Promise<string
   const exists = deps.exists ?? fs.existsSync;
   // `.git` is a directory in a clone and a file in a linked worktree; either marks a checkout.
   if (!exists(path.join(deps.packageRoot, ".git"))) return deps.version;
-  const run = deps.run ?? runGit;
+  const run = deps.run ?? ownGitRunner();
   const readFile = deps.readFile ?? ((file: string) => fs.promises.readFile(file));
   const lstat = deps.lstat ?? lstatFile;
   const readlink = deps.readlink ?? ((file: string) => fs.promises.readlink(file));

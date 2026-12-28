@@ -22,6 +22,7 @@
     "readOnlyGrant": "{{path}} is approved for reading only, so a write there is not opened. To write it, name the write in the command (a redirect such as `> file`) or use the file write tool — the user is then asked for a write."
   },
   "boundaryHint": " The work folder is {{workspaceRoot}}. Take the alternative of creating or copying the files you need inside it, and tell the user. {{shared:noWorkaround}}",
+  "sealedHint": " It cannot be read, and it cannot be copied into the work folder either. {{shared:noWorkaround}}",
   "deleteGuard": {
     "prefix": "This cannot be deleted or moved away:",
     "rules": {

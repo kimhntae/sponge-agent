@@ -99,6 +99,7 @@ describe("조각과 그 자리", () => {
   /** Each place that says a bundle's meaning: the fragment it uses, and the place's own fact that must stay. */
   const PLACES: [string, string, (typeof KEYS)[number], string | undefined][] = [
     ["deny.boundaryHint", MODEL_COPY.deny.boundaryHint, "noWorkaround", "creating or copying the files you need inside it"],
+    ["deny.sealedHint", MODEL_COPY.deny.sealedHint, "noWorkaround", "cannot be copied into the work folder"],
     ["deny.engine.protectedTarget.reason", MODEL_COPY.deny.engine.protectedTarget.reason, "noWorkaround", "unified diff"],
     ["tools.bash", MODEL_COPY.tools.bash, "noWorkaround", "work inside the folder"],
     ["tools.user_profile_update", MODEL_COPY.tools.user_profile_update, "noWorkaround", "Tell the user what was changed"],

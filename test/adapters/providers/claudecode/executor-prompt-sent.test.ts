@@ -14,7 +14,7 @@ vi.mock("node:fs/promises", () => ({
 }));
 
 import { spawn } from "node:child_process";
-import { claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
 
 const order: string[] = [];
 
@@ -65,7 +65,7 @@ async function run(overrides: Partial<AttemptInput>) {
     },
     ...overrides,
   };
-  await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(input);
+  await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(input);
   const child = vi.mocked(spawn).mock.results[0]!.value as ReturnType<typeof makeChild>;
   const stdin = child.stdin.write.mock.calls.map((c) => c[0] as string).join("");
   const args = vi.mocked(spawn).mock.calls[0]![1] as string[];

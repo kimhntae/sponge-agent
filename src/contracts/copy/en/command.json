@@ -47,8 +47,8 @@
     "failed": "Session context failed: {{message}}"
   },
   "skills": {
-    "usage": "Usage: /skills [list | show <name> | approve <name> [--user] | new <name> | delete <name> | trash | restore <entry>]",
-    "usageNew": "Usage: /skills new <skill-name>",
+    "usage": "Usage: /skills [list | show <name> | approve <name> [--user] | new <name> [purpose] | delete <name> | trash | restore <entry> | on <name> | off <name>]",
+    "usageNew": "Usage: /skills new <skill-name> [purpose]",
     "listActive": "Active skills ({{count}}):",
     "listNone": "No active skills",
     "listShared": "  · {{name}} (shared · read-only)",

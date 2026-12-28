@@ -11,6 +11,7 @@ import { TEST_TOOL_SECURITY } from "../../helpers/tool-security.js";
 import { allowAllPolicy } from "../../helpers/allow-all-policy.js";
 import { makeTextStream, makeToolUseStream } from "../../fixtures/mock-anthropic-stream.js";
 import { makeTextStream as openaiText, makeToolCallStream } from "../../fixtures/mock-openai-stream.js";
+import { callParts, geminiChunk, geminiStream } from "../../fixtures/mock-gemini-stream.js";
 import { call, message, streamOf, turn } from "../../fixtures/mock-openai-responses-stream.js";
 import { lastTextOf } from "../../../src/core/text/last-turn-excerpt.js";
 
@@ -28,10 +29,10 @@ vi.mock("openai", () => ({
     return { chat: { completions: { create: openaiCall } }, responses: { create: responsesCall } };
   }),
 }));
-vi.mock("@google/generative-ai", async (original) => ({
-  ...(await original<Record<string, unknown>>()),
-  GoogleGenerativeAI: vi.fn().mockImplementation(function () {
-    return { getGenerativeModel: () => ({ generateContentStream: geminiCall }) };
+vi.mock("@google/genai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@google/genai")>()),
+  GoogleGenAI: vi.fn().mockImplementation(function () {
+    return { models: { generateContentStream: geminiCall } };
   }),
 }));
 
@@ -52,13 +53,7 @@ async function* openaiToolTurn() {
 }
 
 function geminiTurn(texts: string[], withTool: boolean) {
-  return {
-    stream: (async function* () {
-      for (const text of texts) yield { text: () => text, functionCalls: () => undefined, candidates: [{}] };
-      yield { text: () => "", functionCalls: () => (withTool ? [{ name: "echo", args: {} }] : undefined), candidates: [{ finishReason: "STOP" }] };
-    })(),
-    response: Promise.resolve({}),
-  };
+  return geminiStream(...texts.map((text) => geminiChunk([{ text }])), geminiChunk(withTool ? callParts([{ name: "echo", args: {} }]) : [], "STOP"));
 }
 
 type Provider = { call: ReturnType<typeof vi.fn>; queue: () => void; make: () => AttemptExecutor; sent: (request: unknown) => unknown[] };

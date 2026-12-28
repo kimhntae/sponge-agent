@@ -21,6 +21,7 @@ export type WizardStep =
   | "apikey"
   | "model"
   | "tools"
+  | "skills"
   | "channel"
   | "owner_claim"
   | "runmode"
@@ -76,6 +77,12 @@ export type WizardState = {
   /** Whether `channel.ownerId` was confirmed in this wizard. Not a saved value, so it stays out of `channel`. */
   ownerConfirmed: boolean;
   tools: ToolsConfig;
+  /**
+   * Bundled skills the user switched on this screen, by name — only the ones that differ from what the config file
+   * said when the list was read. Saving writes these and nothing else, so a switch made elsewhere while the wizard is
+   * open survives.
+   */
+  skillSwitches: Readonly<Record<string, boolean>>;
   /** which apikey step index we're on (0-based within providersNeedingKey list) */
   apiKeyIndex: number;
   /** Absent when no key is being checked and nothing is left to say about one. */
@@ -108,6 +115,8 @@ export type WizardAction =
   | { type: "confirm_channel_owner"; ownerId: number }
   | { type: "toggle_web_search" }
   | { type: "set_search_api_key"; backend: KeyedSearchBackendId; key: string }
+  /** Flips one bundled skill. `saved` is its state as listed from the config file. */
+  | { type: "toggle_skill"; name: string; saved: boolean }
   | { type: "set_run_mode"; mode: RunMode }
   | { type: "set_restart"; answer: RestartAnswer }
   /** Saving and applying have finished — moves to `done` only from `applying`. */
@@ -126,6 +135,7 @@ export const STEP_ORDER: readonly WizardStep[] = [
   "apikey",
   "model",
   "tools",
+  "skills",
   "channel",
   "owner_claim",
   "runmode",
@@ -135,7 +145,7 @@ export const STEP_ORDER: readonly WizardStep[] = [
   "done",
 ];
 
-export const TOTAL_STEPS = 7;
+export const TOTAL_STEPS = 8;
 
 const API_KEY_STEP_NUMBER = 2;
 
@@ -144,10 +154,11 @@ export const STEP_NUMBER: Partial<Record<WizardStep, number>> = {
   apikey: API_KEY_STEP_NUMBER,
   model: 3,
   tools: 4,
-  channel: 5,
-  runmode: 6,
-  restart: 6,
-  review: 7,
+  skills: 5,
+  channel: 6,
+  runmode: 7,
+  restart: 7,
+  review: 8,
 };
 
 /**
@@ -235,6 +246,7 @@ export function createInitialState(
     // server-side search (auto), so it no longer needs a key to turn on. A dedicated search API key is only
     // an advanced option.
     tools: { webSearch: prefill?.webSearch ?? { enabled: true, apiKeys: {} } },
+    skillSwitches: {},
     apiKeyIndex: 0,
     environment,
     restartChoice: "restart",
@@ -427,6 +439,12 @@ export function reduce(state: WizardState, action: WizardAction): WizardState {
           searchApiKeys: new Set([...state.keptSecrets.searchApiKeys].filter((id) => id !== action.backend)),
         },
       };
+
+    case "toggle_skill": {
+      const { name, saved } = action;
+      const { [name]: current = saved, ...others } = state.skillSwitches;
+      return { ...state, skillSwitches: !current === saved ? others : { ...others, [name]: !current } };
+    }
 
     case "set_run_mode":
       // In an environment where registration is not possible, the always-on (service) mode cannot be chosen.

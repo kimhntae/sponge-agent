@@ -16,6 +16,7 @@ import { createCronDryRun } from "../../../app/cron/dry-run.js";
 import { resolveMaintenanceModel } from "../../../core/models/maintenance-model.js";
 import { homedir, tmpdir } from "node:os";
 import { buildTempZoneRoots } from "../../../core/security/sandbox-defaults.js";
+import { tempCodeCacheNames } from "../../../core/security/temp-code-caches.js";
 import { isExistingDirectory, pathExists } from "../../../platform/sandbox/normalize.js";
 import path from "node:path";
 import { SkeletonRestorePoint, skeletonPointFolderName } from "../../../platform/projects/skeleton-restore-point.js";
@@ -61,6 +62,8 @@ export function assembleSessionExecutor(
     | "injectionScan"
     | "spongeConfig"
     | "gatewayWorkingDir"
+    | "developerTools"
+    | "agentTemp"
     | "wakeSignal"
     | "locale"
     | "globalToolRules"
@@ -83,10 +86,12 @@ export function assembleSessionExecutor(
       | "userProfileStore"
       | "guide"
       | "skillLoader"
+      | "disabledSkills"
       | "runtime"
       | "sandboxParse"
       | "sandboxAvailability"
       | "transcriptWriter"
+      | "turnPictures"
       | "webAddressGate"
     > &
     Pick<ChannelsAndCron, "channels" | "cronScheduler" | "cronRegistrar" | "userCronJobs" | "scheduledResultFiles"> &
@@ -106,6 +111,8 @@ export function assembleSessionExecutor(
     injectionScan,
     spongeConfig,
     gatewayWorkingDir,
+    developerTools,
+    agentTemp,
     locale,
     globalToolRules,
     dataLayoutPaths,
@@ -124,10 +131,12 @@ export function assembleSessionExecutor(
     userProfileStore,
     guide,
     skillLoader,
+    disabledSkills,
     runtime,
     sandboxParse,
     sandboxAvailability,
     transcriptWriter,
+    turnPictures,
     webAddressGate,
     channels,
     cronScheduler,
@@ -159,6 +168,7 @@ export function assembleSessionExecutor(
       approvalsFileFor: (skillsDir) => projectStore.skillApprovalsFileOf(skillsDir),
       logger: projectContextLogger,
       ...(injectionScan ? { injectionScan } : {}),
+      disabledSkills,
     }),
     basePrompt: prompts.base,
     guideToc: guide?.toc,
@@ -311,7 +321,9 @@ export function assembleSessionExecutor(
     // System job history tool (system_jobs_history). The owner's direct conversation only (trust clamp).
     systemJobHistory,
     // Cut-history reader (tool_output): the whole record of the current run's conversation, backups included.
-    conversationRecords: (sessionKey, sessionId) => transcriptWriter.loadAll(sessionKey, sessionId),
+    conversationRecords: (sessionKey, sessionId) => transcriptWriter.loadWhole(sessionKey, sessionId),
+    // The pictures the owner sent (picture_view): the same store the channel saves in and the runtime reads.
+    turnPictures,
     // User profile tool (user_profile_update). Live-owner input sessions only (session-executor clamps
     // this, and the tool checks again).
     // The verifier's time limit counts awake time (T-1564).
@@ -401,8 +413,13 @@ export function assembleSessionExecutor(
       bundledSkillsDir,
       // Temporary zone (spec PM-23): `/tmp` plus the host's `$TMPDIR`. Read once here, at Gateway start —
       // this is the only place that asks the host, so core stays IO-free and the list cannot differ
-      // between sessions. The persistent shell inherits the same `process.env`, so its `TMPDIR` is this one.
+      // between sessions. An agent's shell gets a folder of its own inside it as `TMPDIR` (`agentTempDir` below).
       tempZoneRoots: buildTempZoneRoots(tmpdir()),
+      // The one file of that zone no session may write (T-2331).
+      developerCacheFile: developerTools.cacheFile,
+      // The code caches of that zone no session may write (T-2345). `tsx` names its folder by the effective user number.
+      tempCodeCacheNames: tempCodeCacheNames(process.geteuid?.()),
+      agentTempDir: () => agentTemp.ensure(),
       // An older project's own entry under a skeleton name is the user's: the delete guard, the workspace rules and
       // the pre-exec injection block leave that name alone (T-1431) — the same record the write watch reads.
       heldSkeletonNames: (projectId) => skeletonNames.held(projectId),

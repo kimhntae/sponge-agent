@@ -32,6 +32,7 @@ import {
   protectedFolderHint,
   resolveRunMode,
   startGatewayWithNotices,
+  stopGatewayForRestart,
   stopRunningGateway,
   uninstallService,
   verifyGatewayResponding,
@@ -244,7 +245,7 @@ function createOwnerClaimPause(deps: GatewayCommandDeps, notices: string[]) {
         // Read before stopping: the stopped Gateway removes its pid file, the sign of when it started (launchd
         // holds back a service start that follows it too closely).
         const lastStartMs = deps.lastGatewayStartMs?.();
-        const result = await stopRunningGateway(deps);
+        const result = await stopGatewayForRestart(deps);
         if (result.status === "stuck") return { status: "stuck", pid: result.pid, detail: deps.text.setup.stuck(result.pid) };
         if (result.status === "not-running") return { status: "not-running" };
         stopped = { lastStartMs };

@@ -137,6 +137,15 @@ describe("BashPermissionGate — 등급 판정 (Phase B)", () => {
     expect(approval).not.toHaveBeenCalled();
   });
 
+  it("PM-06 T-2275 S1 readlink 로도 봉인 경로는 묻지 않고 거부", async () => {
+    const approval = vi.fn<RequestPathApproval>();
+    const { check } = setup(approval);
+    for (const command of ["readlink ~/.ssh/id_rsa", "readlink -f /h/.ssh/id_rsa", "readlink /o/x ~/.ssh/id_rsa"]) {
+      expect(await check(command), command).toMatchObject({ verdict: "deny", rule: "read-denied" });
+    }
+    expect(approval).not.toHaveBeenCalled();
+  });
+
   it("T-B66 밖 경로는 파일 도구와 같은 승인 요청 — 명령 전문·경로·쓰기", async () => {
     const approval = vi.fn<RequestPathApproval>(async () => ({ granted: true, scope: "session" }));
     const { check } = setup(approval);
@@ -381,6 +390,44 @@ describe("BashPermissionGate — 가이드 폴더 (PM-21)", () => {
     ]) {
       expect(await check(command), command).toEqual({ verdict: "allow" });
     }
+    expect(approval).not.toHaveBeenCalled();
+  });
+
+  it("PM-06 T-2275 S2 봉인 파일을 가리키는 링크는 readlink 로도 묻지 않고 거부된다", async () => {
+    const sealed = path.join(f.homeDir, ".sponge", "sessions.json");
+    writeFileSync(sealed, "{}\n");
+    const link = path.join(f.projectDir, "sealed-link");
+    symlinkSync(sealed, link);
+    const { check, approval } = guideSetup();
+    for (const command of [`cat ${link}`, `readlink ${link}`]) {
+      expect((await check(command)).verdict, command).toBe("deny");
+    }
+    expect(approval).not.toHaveBeenCalled();
+  });
+
+  it("PM-21 T-2275 D1 소유자 세션 — readlink 는 가이드에서 승인 없이 허용된다", async () => {
+    const { check, approval } = guideSetup();
+    for (const command of [`readlink ${f.doc}`, `readlink -f ${f.doc}`, `readlink ${f.doc}; ls ${f.guideDir}`]) {
+      expect(await check(command), command).toEqual({ verdict: "allow" });
+    }
+    expect(approval).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("PM-21 T-2275 D2 쓰기가 섞인 readlink 는 가이드에서 묻지 않고 거부된다 (bypass %s)", async (bypassOn) => {
+    const { check, approval } = guideSetup({ bypassOn });
+    for (const command of [
+      `readlink ${f.doc} > ${f.doc}`,
+      `readlink ${f.doc} | tee ${f.doc}`,
+      `readlink ${f.doc}; rm ${f.doc}`,
+    ]) {
+      expect(await check(command), command).toMatchObject({ verdict: "deny", rule: "write-carved-out" });
+    }
+    expect(approval).not.toHaveBeenCalled();
+  });
+
+  it("PM-21 T-2275 D3 제3자 세션 — readlink 로도 가이드는 묻지 않고 거부된다", async () => {
+    const { check, approval } = guideSetup({ trust: "third-party" });
+    expect((await check(`readlink ${f.doc}`)).verdict).toBe("deny");
     expect(approval).not.toHaveBeenCalled();
   });
 

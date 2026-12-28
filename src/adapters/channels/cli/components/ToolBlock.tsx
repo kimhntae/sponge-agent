@@ -5,6 +5,7 @@ import { COLOR } from "../theme.js";
 import { isRecord } from "../../../../contracts/parse.js";
 
 import { SPINNER_FRAMES } from "./spinner.js";
+import { bashOutputPreview } from "../bash-output-preview.js";
 import { MIN_VISIBLE_WIDTH, truncateToWidth } from "../truncate-to-width.js";
 
 const OUTPUT_TAIL_LINES = 3;
@@ -54,11 +55,13 @@ export function toolHeader(toolName: string, input: unknown, width: number): str
 /**
  * The last lines of the output, each cut to `width` cells. Lines are counted as the output breaks them, so one long
  * unbroken line (a fetched JSON body) is one row here instead of being folded by the terminal over a whole screen.
+ * A `bash` success shows the end of its stdout, not the exit code and cwd its result text ends with (T-2383).
  */
-function outputTail(output: string, width: number): { lines: string[]; extra: number } {
-  const lines = output.trimEnd().split("\n").filter((l) => l.trim());
+function outputTail(toolName: string, output: string, width: number): { lines: string[]; extra: number } {
+  const preview = toolName === "bash" ? bashOutputPreview(output) : null;
+  const lines = preview?.lines ?? output.trimEnd().split("\n").filter((l) => l.trim());
   const shown = lines.slice(-OUTPUT_TAIL_LINES).map((line) => truncateToWidth(line, width));
-  const extra = Math.max(0, lines.length - OUTPUT_TAIL_LINES);
+  const extra = Math.max(0, lines.length - OUTPUT_TAIL_LINES) + (preview?.otherLines ?? 0);
   return { lines: shown, extra };
 }
 
@@ -82,7 +85,7 @@ export function ToolBlock({ toolName, input, status, output, columns = DEFAULT_C
 
   // Same rule as the header: one column stays free so a tail row never wraps.
   const outputWidth = Math.max(MIN_VISIBLE_WIDTH, columns - 1 - OUTPUT_INDENT - stringWidth(OUTPUT_MARK));
-  const tail = output ? outputTail(output, outputWidth) : null;
+  const tail = output ? outputTail(toolName, output, outputWidth) : null;
 
   return (
     <Box flexDirection="column">

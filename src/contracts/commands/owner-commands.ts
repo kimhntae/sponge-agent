@@ -23,6 +23,7 @@ import type { ChannelType } from "../channels/chat-type.js";
 import type { SessionTrust } from "../projects/context.js";
 import type { StructureCommand } from "../projects/structure-review.js";
 import type { ListedGrant } from "../security/path-grants.js";
+import type { BuiltinSkillSwitched } from "../skills/builtin-admin.js";
 import type { SkillListing, SkillShown } from "../skills/draft-admin.js";
 
 /**
@@ -63,6 +64,7 @@ export type OwnerCommandName =
   | "skills.list"
   | "skills.show"
   | "skills.approve"
+  | "skills.switch"
   | "browser.login"
   | "browser.clear"
   | "browser.history";
@@ -359,7 +361,8 @@ export interface OwnerCommandAdmin {
 
   /**
    * `/skills` on the skills of the project `sessionKey` is bound to: the active skills and the drafts
-   * awaiting approval, followed by the shared and bundled skills the model also uses as read-only lines.
+   * awaiting approval, followed by the shared and bundled skills the model also uses as read-only lines and
+   * the bundled ones it does not have (turned off, or lacking a requirement).
    * The project comes from the key alone, so a caller cannot reach another project's drafts. Async because
    * the model's catalog is loaded, not read from the project folder.
    */
@@ -371,4 +374,15 @@ export interface OwnerCommandAdmin {
   showSkill(caller: OwnerCommandCaller, sessionKey: string, name: string): Promise<OwnerCommandResult<SkillShown>>;
   /** `/skills approve <name>`: the same approval as the CLI's (content check, promotion, approval record). */
   approveSkill(caller: OwnerCommandCaller, sessionKey: string, name: string): Promise<OwnerCommandResult<{ skillName: string }>>;
+  /**
+   * `/skills on|off <name>`: turns a bundled skill on or off for every project, from the next turn — the switch the
+   * CLI's `skill.setEnabled` saves (`BuiltinSkillAdmin`). Unavailable without it, whatever `available.skills` says:
+   * that one is about the drafts. A refused config write is answered, any other failure is thrown.
+   */
+  switchSkill(
+    caller: OwnerCommandCaller,
+    sessionKey: string,
+    name: string,
+    enabled: boolean,
+  ): Promise<OwnerCommandResult<{ switched: BuiltinSkillSwitched }>>;
 }

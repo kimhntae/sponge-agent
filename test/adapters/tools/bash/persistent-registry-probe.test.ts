@@ -41,6 +41,8 @@ describe("PersistentBashToolRegistry — executeProbe (CB-14~CB-18)", () => {
         };
       },
       consumeBoundaryRestart: () => false,
+      consumeEndedRestart: () => false,
+      consumeClosedRestart: () => false,
       runOnce: async (_k: KernelSandbox, command: string) => {
         onceRuns.push(command);
         return { stdout: "once", stderr: "", exitCode: 0, cwd: f.projectDir };
@@ -153,6 +155,8 @@ describe("PersistentBashToolRegistry — 점검의 상대 쓰기 대상 (CB-19~C
         },
       }),
       consumeBoundaryRestart: () => false,
+      consumeEndedRestart: () => false,
+      consumeClosedRestart: () => false,
       runOnce: async () => ({ stdout: "once", stderr: "", exitCode: 0, cwd: workingDir }),
     } as unknown as PersistentShellManager;
     let runId: string | undefined = "run-A";

@@ -58,6 +58,8 @@ export interface World {
    * 돌아오지 않는다(T-1889). 그때까지 시계가 흐르고, 서비스는 돌아온 시각에 뜨기 시작한다. undefined 면 즉시.
    */
   serviceStartReturnsAt: number | undefined;
+  /** 서비스 관리자가 말하는 서비스의 주 프로세스 pid(래퍼, 옛 정의면 Gateway 자신). undefined 면 돌고 있지 않다. */
+  servicePid: number | undefined;
 }
 
 export interface Harness {
@@ -104,6 +106,7 @@ export function harness(
     writesLog: true,
     load: { one: 1.5, five: 2, fifteen: 3, cpus: 8 },
     serviceStartReturnsAt: undefined,
+    servicePid: undefined,
     ...initial,
   };
   const calls: string[] = [];
@@ -134,7 +137,13 @@ export function harness(
     },
     status: async () => ({
       ok: true,
-      value: { status: "ok", installed: world.installed, running: world.pid !== undefined, definitionPath: DEFINITION },
+      value: {
+        status: "ok",
+        installed: world.installed,
+        running: world.pid !== undefined,
+        ...(world.servicePid !== undefined ? { pid: world.servicePid } : {}),
+        definitionPath: DEFINITION,
+      },
     }),
     start: async () => {
       calls.push("service-start");
@@ -164,8 +173,7 @@ export function harness(
       env: { PATH: "/p", HOME: "/home/u" },
       homeDir: "/home/u",
       nodePath: "/usr/local/bin/node",
-      loaderPath: "/opt/sponge/node_modules/tsx/dist/loader.mjs",
-      gatewayEntryPath: "/opt/sponge/src/entrypoints/gateway/index.ts",
+      spongeBinPath: "/opt/sponge/bin/sponge.js",
       gatewayLogPath: LOG,
       bootLogPath: BOOT_LOG,
       readBootLogTail: () => {

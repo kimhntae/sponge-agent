@@ -69,18 +69,23 @@ describe("buildSettingsArgs", () => {
 
   // 샌드박스를 모르는 조립 경로(테스트·CLI 단독)가 깨지지 않아야 한다.
   // 2026-10-13 — 예전에는 `[]` 였다. 언어 키는 커널과 무관하게 나가야 한다(단발 호출·Linux 에도 누수가 있다).
-  it("K2 커널이 없으면 sandbox·permissions 없이 언어만 든 --settings 를 넘긴다", () => {
-    expect(settingsOf(buildSettingsArgs(undefined))).toEqual({ language: "" });
+  // T-2236 — CLI 가 글 속 `@경로` 를 스스로 펼쳐 읽는다. 커널 값이 없는 호출(한 번 호출)에도 읽기 금지가 나가야 한다.
+  it("PM-05 K2·C1 커널이 없으면 sandbox 없이 언어와 모든 읽기 금지만 든 --settings 를 넘긴다", () => {
+    expect(settingsOf(buildSettingsArgs(undefined))).toEqual({ language: "", permissions: { deny: ["Read(//**)"] } });
   });
 
   // 2026-10-13 — 사용자의 Claude Code `language` 설정이 claude -p 로 새지 않게 빈 값으로 덮는다.
-  it("S1 language 를 뺀 나머지는 core 가 만든 샌드박스 설정과 같다", () => {
+  it("PM-06 S1·C2 language 를 뺀 나머지는 샌드박스 설정에 모든 읽기 금지 하나를 끝에 더한 것과 같다", () => {
     const { language: _language, ...rest } = settingsOf(buildSettingsArgs(kernel));
     const expected = claudeSandboxSettings(
         makeSandboxSpec({ writePaths: [rp(writeDir)], denyReadPaths: [rp(denyDir)] }),
         true,
       );
-    expect(rest).toEqual(expected);
+    expect(rest).toEqual({
+      ...expected,
+      permissions: { deny: [...expected.permissions.deny, "Read(//**)"] },
+    });
+    expect(rest["permissions"].deny.filter((rule: string) => rule === "Read(//**)")).toHaveLength(1);
   });
 
   it("S2 최상위 키는 sandbox·permissions·language 셋뿐이다", () => {
@@ -126,6 +131,7 @@ describe("buildSettingsArgs", () => {
     const linux: KernelSandbox = {
       backend: "linux-bwrap",
       tools: { bwrap: "/usr/bin/bwrap", slirp4netns: "/usr/bin/slirp4netns", socat: "/usr/bin/socat" },
+      launchFilesDir: "/unused",
       spec: kernel.spec,
     };
     expect(buildSettingsArgs(linux)).toEqual(buildSettingsArgs(kernel));
@@ -143,17 +149,18 @@ describe("claudeSandboxSkipReason · socat 게이트", () => {
   });
 
   it("G-2 socat 없는 Linux 커널은 socat 을 말하는 사유를 낸다", () => {
-    expect(claudeSandboxSkipReason({ backend: "linux-bwrap", tools: linuxTools, spec: kernel.spec })).toContain("socat");
+    expect(claudeSandboxSkipReason({ backend: "linux-bwrap", tools: linuxTools, launchFilesDir: "/unused", spec: kernel.spec })).toContain("socat");
   });
 
   it("G-3 socat 있는 Linux 커널은 사유가 없다", () => {
-    expect(claudeSandboxSkipReason({ backend: "linux-bwrap", tools: { ...linuxTools, socat: "/usr/bin/socat" }, spec: kernel.spec })).toBeUndefined();
+    expect(claudeSandboxSkipReason({ backend: "linux-bwrap", tools: { ...linuxTools, socat: "/usr/bin/socat" }, launchFilesDir: "/unused", spec: kernel.spec })).toBeUndefined();
   });
 
   it("G-4 socat 없는 Linux 커널의 인자는 커널 없음과 같다 — sandbox 키가 없다", () => {
-    const args = buildSettingsArgs({ backend: "linux-bwrap", tools: linuxTools, spec: kernel.spec });
+    const args = buildSettingsArgs({ backend: "linux-bwrap", tools: linuxTools, launchFilesDir: "/unused", spec: kernel.spec });
     expect(args).toEqual(buildSettingsArgs(undefined));
     expect(settingsOf(args)).not.toHaveProperty("sandbox");
+    expect(settingsOf(args)["permissions"].deny).toContain("Read(//**)");
   });
 
   it("G-5 macOS 커널의 인자는 sandbox 를 싣는다 (K1·S1 과 같은 경로)", () => {

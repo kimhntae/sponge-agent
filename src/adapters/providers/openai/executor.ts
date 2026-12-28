@@ -15,8 +15,12 @@ import { endOfTurn, type OpenAIFinishReason } from "./stop-reason.js";
 import { listToolsForModel } from "../_common/tool-executor.js";
 import { hasReportedUsage, splitCachedPrompt } from "../_common/token-utils.js";
 import { turnWithProjectContext } from "../_common/project-context-turn.js";
+import { pictureStandIn } from "../_common/picture-stand-in.js";
+import { forModelSight } from "../_common/turn-pictures.js";
 import { throwIfContextOverflow, OPENAI_OVERFLOW_PATTERNS } from "../_common/overflow-utils.js";
 import { errorMessage } from "../../../contracts/errors.js";
+import type { TurnPicture } from "../../../contracts/sessions/turn-picture.js";
+import type { ToolPicture } from "../../../contracts/tools/tool-picture.js";
 
 export type OpenAIExecutorOptions = Omit<ApiExecutorOptions, "model"> & {
   /**
@@ -50,6 +54,19 @@ function reasoningContentOf(delta: unknown): string | undefined {
  */
 const OUTPUT_TOKEN_LIMIT = 4096;
 
+/**
+ * This turn's content: the plain string, or the text followed by the user's pictures (T-2230) — OpenRouter, which
+ * serves most of these models, advises to put the text first.
+ */
+function turnContent(text: string, pictures: readonly TurnPicture[] | undefined): OpenAI.Chat.ChatCompletionUserMessageParam["content"] {
+  if (pictures === undefined || pictures.length === 0) return text;
+  return [{ type: "text", text }, ...pictures.map(imagePart)];
+}
+
+function imagePart(picture: ToolPicture): OpenAI.Chat.ChatCompletionContentPartImage {
+  return { type: "image_url", image_url: { url: `data:${picture.mimeType};base64,${picture.data}` } };
+}
+
 type ToolCallAccumulator = {
   id: string;
   name: string;
@@ -65,12 +82,13 @@ export class OpenAIAttemptExecutor {
     this.providerId = options.providerId ?? "openai";
   }
 
-  readonly execute: AttemptExecutor = async (input: AttemptInput): Promise<AttemptOutput> => {
-    const { abortSignal } = input;
+  readonly execute: AttemptExecutor = async (given: AttemptInput): Promise<AttemptOutput> => {
     const { logger, usageAggregator } = this.options;
-    const model = input.model || this.options.model;
+    const model = given.model || this.options.model;
     // Sending no model would end in a server error that does not say why; say it here, before any request.
     if (!model) throw new Error(`Provider ${this.providerId} needs a model name: pick a model for this request.`);
+    const input = forModelSight(given, { provider: this.providerId, model, refusals: this.options.pictureRefusals, logger });
+    const { abortSignal } = input;
     const onChunk = buildAttemptOnChunk(input, {
       provider: this.providerId,
       granularity: "token",
@@ -93,7 +111,12 @@ export class OpenAIAttemptExecutor {
       messages.push({ role: e.role, content: e.content });
     }
     // The history ends before this turn (`AttemptInput.history`), so the turn is appended exactly once.
-    messages.push({ role: "user", content: turnWithProjectContext(input.turn, input.systemContext?.variable) });
+    const turnMessage = (turn: string, pictures?: readonly TurnPicture[]): OpenAI.Chat.ChatCompletionUserMessageParam => ({
+      role: "user",
+      content: turnContent(turnWithProjectContext(turn, input.systemContext?.variable), pictures),
+    });
+    const turnAt = messages.length;
+    messages.push(turnMessage(input.turn, input.pictures));
 
     const registry = resolveTools(input, this.options);
     const toolDefs = await listToolsForModel(registry);
@@ -107,13 +130,19 @@ export class OpenAIAttemptExecutor {
     }));
 
     const deps = buildDeps(this.options, model);
-    // Snapshot: the tool loop grows `messages` after this call. The system message is reported as `system`.
+    // Snapshot: the tool loop grows `messages` after this call. The system message is reported as `system`, and a picture
+    // by type and size, so its bytes are never written to the debug record.
+    const reported = (content: unknown): string => (typeof content === "string" ? content : JSON.stringify(content));
+    const reportedTurn = [
+      turnWithProjectContext(input.turn, input.systemContext?.variable),
+      ...(input.pictures ?? []).map((picture) => pictureStandIn(picture.mimeType, picture.data)),
+    ].join("\n");
     input.onPromptSent?.({
       kind: "messages",
       system: systemPrompt ? [systemPrompt] : [],
-      messages: messages.flatMap((m) =>
+      messages: messages.flatMap((m, at) =>
         m.role === "user" || m.role === "assistant"
-          ? [{ role: m.role, content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) }]
+          ? [{ role: m.role, content: at === turnAt ? reportedTurn : reported(m.content) }]
           : [],
       ),
     });
@@ -269,7 +298,7 @@ export class OpenAIAttemptExecutor {
         const pictureParts = executed.flatMap(({ pictures }) =>
           pictures.flatMap((picture): OpenAI.Chat.ChatCompletionContentPart[] => [
             { type: "text", text: picture.notice },
-            { type: "image_url", image_url: { url: `data:${picture.mimeType};base64,${picture.data}` } },
+            imagePart(picture),
           ]),
         );
         // The loop's trailing text is left out (T-2045): some chat templates (the Mistral family's) may refuse a user
@@ -279,6 +308,10 @@ export class OpenAIAttemptExecutor {
 
       withdrawToolResults: () => {
         messages.length = submittedFrom;
+      },
+
+      replaceTurn: (turn) => {
+        messages[turnAt] = turnMessage(turn);
       },
     });
   };

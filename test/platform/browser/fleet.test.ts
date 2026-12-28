@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { BrowserFleet } from "../../../src/platform/browser/fleet.js";
 import { BrowserPortPool } from "../../../src/platform/browser/port-pool.js";
 import { CdpError } from "../../../src/platform/browser/cdp.js";
+import { InMemoryStructuredLogger } from "../../../src/platform/observability/structured-logger.js";
 import { fakeFleetDeps, flush } from "../../helpers/fake-browser.js";
 
 const MIN = 60_000;
@@ -75,6 +76,41 @@ describe("BrowserFleet — 수명 (R-9)", () => {
       new BrowserFleet(deps).reapLeftovers(["daily"]);
       expect(killed).toEqual([]);
       expect(pidFiles.has(pidFile)).toBe(false);
+    });
+
+    it("T-2335 명령줄을 못 읽은 이유를 로그에 싣는다", () => {
+      const logger = new InMemoryStructuredLogger();
+      const killed: number[] = [];
+      const { deps, pidFiles } = fakeFleetDeps({
+        logger,
+        processes: {
+          alive: () => true,
+          command: (_pid, onUnreadable) => {
+            onUnreadable?.("가짜 이유");
+            return undefined;
+          },
+          kill: (pid) => killed.push(pid),
+        },
+      });
+      pidFiles.set(pidFile, { pid: 4242, profileDir: profile });
+      new BrowserFleet(deps).reapLeftovers(["daily"]);
+      expect(killed).toEqual([]);
+      expect(pidFiles.has(pidFile)).toBe(false);
+      expect(logger.snapshot().filter((entry) => entry.event === "browser.leftover_skipped")).toEqual([
+        expect.objectContaining({ level: "warn", reason: "command-unreadable", detail: "가짜 이유" }),
+      ]);
+    });
+
+    it("T-2335 한글이 든 프로필 경로도 맞으면 그 pid 를 끈다", () => {
+      const korean = "/state/한글 폴더/daily/browser/profile";
+      const killed: number[] = [];
+      const { deps, pidFiles } = fakeFleetDeps({
+        paths: () => ({ pidFile, profileDir: korean }),
+        processes: { alive: () => true, command: () => `/chrome --user-data-dir=${korean}`, kill: (pid) => killed.push(pid) },
+      });
+      pidFiles.set(pidFile, { pid: 4242, profileDir: korean });
+      new BrowserFleet(deps).reapLeftovers(["daily"]);
+      expect(killed).toEqual([4242]);
     });
 
     it("깨진 pid 파일 → 끄지 않고 지운다", () => {

@@ -19,6 +19,7 @@ import {
 } from "../../../../../src/adapters/channels/cli/components/ConfirmDialog.js";
 import { cliText } from "../../../../../src/adapters/channels/cli/cli-text.js";
 import { parsePermissionChallengeParams, type PermissionChallengeParams } from "../../../../../src/contracts/gateway/payloads.js";
+import { lastScreen } from "../../../../helpers/ink-screen.js";
 
 const KO = cliText("ko").confirm;
 
@@ -250,17 +251,14 @@ function live(element: React.ReactElement) {
   stdout.columns = 120;
   stdout.rows = 40;
   stdout.isTTY = true;
-  let last = "";
-  stdout.on("data", (chunk: Buffer) => {
-    last = chunk.toString();
-  });
+  const last = lastScreen(stdout);
   const stdin = new PassThrough() as PassThrough & { isTTY: boolean; setRawMode: (on: boolean) => void; ref: () => void; unref: () => void };
   stdin.isTTY = true;
   stdin.setRawMode = noop;
   stdin.ref = noop;
   stdin.unref = noop;
   const app = inkRender(element, { stdout: stdout as never, stdin: stdin as never, debug: true, exitOnCtrlC: false, patchConsole: false });
-  return { app, frame: () => last, press: (keys: string) => stdin.write(keys) };
+  return { app, frame: last, press: (keys: string) => stdin.write(keys) };
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -763,10 +761,7 @@ describe("ConfirmDialog — 터미널 높이에 맞춰 본문을 자른다 (T-11
       stdout.columns = 80;
       stdout.rows = 20;
       stdout.isTTY = true;
-      let last = "";
-      stdout.on("data", (chunk: Buffer) => {
-        last = chunk.toString();
-      });
+      const last = lastScreen(stdout);
       const stdin = new PassThrough() as PassThrough & { isTTY: boolean; setRawMode: (on: boolean) => void; ref: () => void; unref: () => void };
       stdin.isTTY = true;
       stdin.setRawMode = noop;
@@ -776,7 +771,7 @@ describe("ConfirmDialog — 터미널 높이에 맞춰 본문을 자른다 (T-11
         React.createElement(ConfirmDialog, { challenge: manyPaths, onSelect, text: KO, maxRows: 14, columns: 80 }),
         { stdout: stdout as never, stdin: stdin as never, debug: true, exitOnCtrlC: false, patchConsole: false },
       );
-      return { app, frame: () => last, press: (k: string) => stdin.write(k) };
+      return { app, frame: last, press: (k: string) => stdin.write(k) };
     };
     const first = vi.fn();
     const a = open(first);

@@ -93,7 +93,7 @@ describe("T-2052 runOneShot — 결과 확정", () => {
     return { settled, fire: () => fire(), abort: () => abort.abort(), cancelled: () => cancelled };
   }
 
-  it("B1 한 번 실행은 자기 그룹으로, 상시 셸은 그 옵션 없이 띄운다", async () => {
+  it("B1 한 번 실행도 상시 셸도 자기 그룹으로 띄운다 (PM-34)", async () => {
     const r = await begin();
     expect(recorded[0]!.ownProcessGroup).toBe(true);
     fake.close(0);
@@ -113,7 +113,7 @@ describe("T-2052 runOneShot — 결과 확정", () => {
     manager.getOrCreate("s1", { kernel: fakeKernel() });
     await manager.disposeAll();
     expect(seen).toHaveLength(1);
-    expect(seen[0]!.ownProcessGroup).toBeUndefined();
+    expect(seen[0]!.ownProcessGroup).toBe(true);
   });
 
   it("S1 제한 전에 끝나면 아무것도 끝내지 않고 결과가 그대로다", async () => {

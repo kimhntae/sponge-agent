@@ -34,7 +34,7 @@ const profiles = [
   { profileId: "anthropic/claude-b", provider: "anthropic", model: "claude-b", isDefault: false },
 ];
 const origin: ReselectOrigin = { chatId: 10, topicId: undefined, convKey: "10", sessionKey: normalizeStoreSessionKey("project:daily:tg:10"), ownerVerified: true, isDirect: true };
-const turn = { message: "원래 메시지", incomingMessageId: 5 };
+const turn = { message: "원래 메시지", incomingMessageId: 5, forwarded: false };
 
 /** 보낸 질문의 키보드에서 n번째(1부터) 버튼의 토큰·순번을 꺼낸다 — 데이터는 지어내지 않는다. */
 function buttonOf(api: { sendMessage: { mock: { calls: unknown[][] } } }, n: number): { token: string; position: number } {

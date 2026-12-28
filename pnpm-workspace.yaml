@@ -1,5 +1,7 @@
 ignoredBuiltDependencies:
   - esbuild
+  # via @google/genai; its postinstall only warns about the version scheme
+  - protobufjs
 
 # Security floors for transitive dependencies (pnpm audit high, 2026-10-24).
 # zod: GHSA-mrhx-c7xc-m3w5 — floored as a direct dependency in package.json (it is a peer of both SDKs; overrides do not reach auto-installed peers)

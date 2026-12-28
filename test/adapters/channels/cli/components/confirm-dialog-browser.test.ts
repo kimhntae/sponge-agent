@@ -14,6 +14,7 @@ import {
 } from "../../../../../src/adapters/channels/cli/components/ConfirmDialog.js";
 import { cliText } from "../../../../../src/adapters/channels/cli/cli-text.js";
 import { parsePermissionChallengeParams } from "../../../../../src/contracts/gateway/payloads.js";
+import { lastScreen } from "../../../../helpers/ink-screen.js";
 
 const KO = cliText("ko").confirm;
 
@@ -227,12 +228,9 @@ function live(element: React.ReactElement) {
   const stdout = new PassThrough() as PassThrough & { columns: number; rows: number };
   stdout.columns = 200;
   stdout.rows = 40;
-  let last = "";
-  stdout.on("data", (chunk: Buffer) => {
-    last = chunk.toString();
-  });
+  const last = lastScreen(stdout);
   const app = inkRender(element, { stdin: stdin as never, stdout: stdout as never, patchConsole: false, debug: true });
-  return { app, press: (key: string) => stdin.write(key), frame: () => last };
+  return { app, press: (key: string) => stdin.write(key), frame: last };
 }
 
 describe("CLI 예약용 사이트 승인 창 (PM-30, T-2162)", () => {

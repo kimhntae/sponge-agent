@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildConfirmOptions, ConfirmDialog, ENTER_GUARD_MS } from "../../../../../src/adapters/channels/cli/components/ConfirmDialog.js";
 import { cliText } from "../../../../../src/adapters/channels/cli/cli-text.js";
 import { parsePermissionChallengeParams, type PermissionChallengeParams } from "../../../../../src/contracts/gateway/payloads.js";
+import { lastScreen } from "../../../../helpers/ink-screen.js";
 
 const LANGS = ["ko", "en"] as const;
 const WIDE = ["once", "session", "persistent"];
@@ -82,13 +83,10 @@ function live(element: React.ReactElement) {
   const stdout = new PassThrough() as PassThrough & { columns: number; rows: number };
   stdout.columns = 120;
   stdout.rows = 40;
-  // In debug mode each write is a whole frame, so the last chunk is what the screen shows now.
-  let last = "";
-  stdout.on("data", (chunk: Buffer) => {
-    last = chunk.toString();
-  });
+  // In debug mode each write is a whole frame, so the last one is what the screen shows now.
+  const last = lastScreen(stdout);
   const app = inkRender(element, { stdin: stdin as never, stdout: stdout as never, patchConsole: false, debug: true });
-  return { app, press: (key: string) => stdin.write(key), frame: () => last };
+  return { app, press: (key: string) => stdin.write(key), frame: last };
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

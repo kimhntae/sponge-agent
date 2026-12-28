@@ -80,3 +80,22 @@ describe("UserProfileStore", () => {
     expect(() => store.read()).toThrow();
   });
 });
+
+describe("데이터 폴더를 처음 만드는 자리 — 사용자 프로필 (T-2337)", () => {
+  const mode = (p: string) => (fs.statSync(p).mode & 0o777).toString(8);
+  let umask: number;
+  beforeEach(() => {
+    umask = process.umask();
+  });
+  afterEach(() => {
+    process.umask(umask);
+  });
+
+  it.each([0o022, 0o002])("SA-14·SA-15 umask %o — 만든 폴더는 700, 있던 폴더는 그대로", (mask) => {
+    process.umask(mask);
+    fs.chmodSync(dataDir, 0o755);
+    const layout = dataLayout(path.join(dataDir, "data"));
+    new UserProfileStore(layout.userProfileFile).ensureInitial(INITIAL_USER_PROFILE);
+    expect([dataDir, layout.root, layout.sharedDir].map(mode)).toEqual(["755", "700", "700"]);
+  });
+});

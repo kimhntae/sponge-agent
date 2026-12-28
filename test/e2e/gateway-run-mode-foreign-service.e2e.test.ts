@@ -33,8 +33,7 @@ function foreignService(box: Sandbox): { env: Record<string, string>; log: strin
   const spec: DaemonSpec = {
     label: "com.sponge.gateway",
     nodePath: process.execPath,
-    loaderPath: "/nonexistent/loader.mjs",
-    entryPath: "/nonexistent/gateway.ts",
+    entryPath: "/nonexistent/bin/sponge.js",
     workingDir: otherData,
     env: { SPONGE_DATA_DIR: otherData, PORT: String(box.port + 1), PATH: "/usr/bin" },
     logPath: path.join(otherData, "logs", "daemon.log"),

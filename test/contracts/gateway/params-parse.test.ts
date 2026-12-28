@@ -125,4 +125,21 @@ describe("parseSkillNewParams — skill.new (T-1189)", () => {
   ])("K17 %s 은 거부한다", (_label, params) => {
     expect(parseSkillNewParams(params).ok).toBe(false);
   });
+
+  it.each([undefined, "", "  \n\t "])("T-2321 purpose 가 %j 이면 결과에 칸이 없다 — 옛 클라이언트의 요청과 같다", (purpose) => {
+    const parsed = parseSkillNewParams({ sessionKey: "k", name: "a", ...(purpose !== undefined ? { purpose } : {}) });
+    expect(parsed).toEqual({ ok: true, value: { sessionKey: "k", name: "a" } });
+    expect(parsed.ok && "purpose" in parsed.value).toBe(false);
+  });
+
+  it("T-2321 purpose 는 양끝만 자르고 안쪽 공백·줄바꿈은 그대로 둔다", () => {
+    expect(parseSkillNewParams({ sessionKey: "k", name: "a", purpose: "  첫 줄\n둘째  줄  " })).toEqual({
+      ok: true,
+      value: { sessionKey: "k", name: "a", purpose: "첫 줄\n둘째  줄" },
+    });
+  });
+
+  it.each([[3], [null], [{}], [["a"]]])("T-2321 문자열이 아닌 purpose %j 는 거부한다", (purpose) => {
+    expect(parseSkillNewParams({ sessionKey: "k", name: "a", purpose }).ok).toBe(false);
+  });
 });

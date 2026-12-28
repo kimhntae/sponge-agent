@@ -558,7 +558,7 @@ describe("prompts/base-prompt.md — 공용 구역 (PM-18·PM-19)", () => {
       renderBasePrompt(real(), { project: { name, dir }, reach: "owner-only", guideToc: toc }).length - toc.length,
     );
     expect(length, `조립 결과 − 두 블록 ${String(length)}자`).toBeLessThanOrEqual(BASE_PROMPT_MAX_CHARS);
-    expect(BASE_PROMPT_MAX_CHARS).toBe(4500);
+    expect(BASE_PROMPT_MAX_CHARS).toBe(4650);
   });
 
   it("C-62 상한은 프로젝트 목록 길이에 묶이지 않는다 — 블록이 열 배로 늘어도 블록을 뺀 길이가 같다", () => {
@@ -634,5 +634,28 @@ describe("오늘 날짜 줄 — 실제 문장 (T-2019)", () => {
     for (const name of ["{{date}}", "{{weekday}}"]) expect(today.split(name).length - 1, name).toBe(1);
     const line = renderTodayLine(real(), { atMs: Date.parse("2026-12-14T03:00:00Z"), timeZone: "Asia/Seoul" });
     expect(line).toBe("Today is 2026-12-14 (Monday), the user's local date.");
+  });
+});
+
+describe("기본 태도의 마지막 답 줄 (T-2012)", () => {
+  const LINE =
+    "- Text you write before a tool call may not reach the user, so put everything they asked for in your final reply, after the last tool call.";
+  const TOOL_NAMES = "- Do not write tool names such as {{tool:cron_list}} in replies; say what you did in plain words.";
+
+  it("TB-1 그 줄은 도구 이름 줄 바로 앞이고, 다른 구획에는 없다", () => {
+    const template = real();
+    expect(template.attitude.trimEnd().split("\n").slice(-2)).toEqual([LINE, TOOL_NAMES]);
+    for (const [name, body] of Object.entries(template)) {
+      if (name === "attitude" || typeof body !== "string") continue;
+      expect(body, name).not.toContain("before a tool call");
+    }
+  });
+
+  it.each([
+    ["소유자", { project: DAILY, reach: "owner-only" as const, guideToc: realToc() }],
+    ["제3자", { project: DAILY, reach: "third-party" as const }],
+    ["프로젝트 없음", { reach: "owner-only" as const }],
+  ])("TB-2 %s 조립에 그 줄이 한 번 있다", (_kind, params) => {
+    expect(renderBasePrompt(real(), params).split(LINE).length - 1).toBe(1);
   });
 });

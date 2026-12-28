@@ -53,4 +53,13 @@ describe("BashPermissionGate — 임시 구역 (PM-23)", () => {
     await check(`echo hi > ${Z}-sib/a.txt`);
     expect(approval).toHaveBeenCalledTimes(1);
   });
+
+  it("PM-23 GT-5 앞에 온 리다이렉트 뒤의 tee 도 구역 안은 묻지 않고 형제 폴더는 묻는다 (T-2327)", async () => {
+    const inside = vi.fn<RequestPathApproval>();
+    expect((await setup(inside)(`> ${Z}/r env tee ${Z}/a.txt`)).verdict).toBe("allow");
+    expect(inside).not.toHaveBeenCalled();
+    const sibling = vi.fn<RequestPathApproval>(async () => ({ granted: false, reason: "denied" }));
+    await setup(sibling)(`> ${Z}/r env tee ${Z}-sib/a.txt`);
+    expect(sibling).toHaveBeenCalledTimes(1);
+  });
 });
