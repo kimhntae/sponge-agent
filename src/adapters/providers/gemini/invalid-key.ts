@@ -6,7 +6,8 @@
  * on `ListModels` and on `generateContent`). The message is not read: its words are Google's to change, and another
  * 400 can quote them.
  *
- * The model listing reads the details from the response body, and the executor from the SDK error's `errorDetails`.
+ * The model listing reads the details from the response body, and the executor from the SDK's `ApiError`, whose message
+ * is that same body.
  */
 import { ProviderAuthError } from "../../../contracts/providers/auth-failure.js";
 import { asRecord, parseJsonRecord } from "../../../contracts/parse.js";
@@ -29,5 +30,5 @@ export function bodySaysInvalidKey(body: string): boolean {
 /** The error as a `ProviderAuthError` when Google refused the key; any other value comes back as is. */
 export function asInvalidKeyFailure(error: unknown): unknown {
   if (!(error instanceof Error)) return error;
-  return saysInvalidKey((error as { errorDetails?: unknown }).errorDetails) ? new ProviderAuthError(error.message) : error;
+  return bodySaysInvalidKey(error.message) ? new ProviderAuthError(error.message) : error;
 }

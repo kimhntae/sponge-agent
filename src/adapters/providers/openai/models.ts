@@ -5,7 +5,8 @@
  * lists every id the server returns. OpenAI's own catalog holds models that cannot chat, so its family passes `keep`
  * (`openai-responses/models.ts`).
  *
- * The call is bounded by `input.timeoutMs` and not retried (see `LIST_MODELS_TIMEOUT_MS`).
+ * The whole listing is bounded by `input.timeoutMs` and not retried (see `LIST_MODELS_TIMEOUT_MS`). The signal is what
+ * bounds it: the SDK's `timeout` ends at the response headers.
  */
 import OpenAI from "openai";
 import type { ModelProfileEntry } from "../../../contracts/gateway/payloads.js";
@@ -27,7 +28,7 @@ export async function listOpenAIModels(
       timeout: timeoutMs,
       maxRetries: 0,
     });
-    const page = await client.models.list();
+    const page = await client.models.list({ signal: AbortSignal.timeout(timeoutMs) });
     const entries: ModelProfileEntry[] = [];
     for await (const m of page) {
       if (keep(m)) {

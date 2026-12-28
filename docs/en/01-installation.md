@@ -84,7 +84,11 @@ The wizard's first screen is **language selection** (`English`·`한국어` (Kor
 
 When you enter an API key and move on, the wizard checks Anthropic, OpenAI, and Google keys with the provider. If the provider refuses the key, the same screen shows the reason and asks for it again — this also applies when you keep a saved key. If the network is unreachable or the provider's keys cannot be checked, the wizard shows a warning and moves on.
 
+After the tool settings you choose the **bundled skills** (tools → bundled skills → channels). All are on by default, and only the ones you switch to `[ ]` are saved as off. Running `sponge setup` again keeps what you turned off in the CLI. A skill that is missing a program or an environment variable shows `[-]` (move the cursor to it to see the reason under the list), and Space leaves it alone — this is judged from the shell running setup, which can differ from the environment of an always-on service. What the marks mean and what turning a skill off does → [06-skills.md](06-skills.md#turning-bundled-skills-on-and-off)
+
 At the end, the wizard asks for the **Gateway run mode** — session mode (only while `sponge chat` is open) or always-on mode (registered as an OS service). If Telegram is enabled and this machine can use an OS service, always-on mode is preselected (if a service is already registered, always-on mode is always the default). Pressing Enter on the confirmation screen saves your settings and applies the chosen mode, then shows the run mode, Gateway status, and the command to stop it. Details → [03-gateway.md](03-gateway.md#choosing-the-run-mode-in-setup)
+
+If the wizard that `sponge chat` opened ends without saving your settings (no interactive terminal, cancelled, or an error), it says why and exits with code 1 — it does not ask about a first project or start the Gateway. Run it again and the wizard opens again.
 
 In a terminal with at least 256 colors and 72 columns, the sponge character waves on the welcome screen, and the result screen shows its face smiling or crying depending on whether the run mode was applied. Any other terminal (including one with `NO_COLOR` set) shows the text alone; the content is the same.
 
@@ -93,7 +97,7 @@ All subcommands:
 | Command | Description |
 |--------|------|
 | `sponge chat` | Check settings → auto-start the Gateway → connect the CLI (the default way to use it) |
-| `sponge setup` | Run only the setup wizard (API key · model · channels · Gateway run mode) |
+| `sponge setup` | Run only the setup wizard (API key · model · tools · bundled skills · channels · Gateway run mode) |
 | `sponge project new <name> [description]` | Create a project right away — the description becomes what the project does (Identity); fill in the rest with the agent by entering it in `sponge chat` with `/project use <name>` |
 | `sponge gateway status\|start\|stop\|restart` | Show, start, stop, or restart the Gateway ([03-gateway.md](03-gateway.md#management-commands)) |
 | `sponge gateway install\|uninstall` | Register or remove the Gateway as an OS service — registering enables always-on mode ([03-gateway.md](03-gateway.md#running-continuously-os-service)) |
@@ -106,19 +110,31 @@ The `sponge` command runs `.ts` files directly with `tsx` internally, so source 
 
 #### `sponge security audit`
 
-Checks file permissions, Gateway settings, config secrets, and hook files.
+Checks file permissions, Gateway settings, config secrets, and hook files. It only reads — no flag makes it change a file.
 
 ```bash
-sponge security audit           # human-readable format
-sponge security audit --json    # machine-readable
-sponge security audit --fix     # also print how to fix
+sponge security audit                 # human-readable format
+sponge security audit --how-to-fix    # also print how to fix each finding
+sponge security audit --json          # machine-readable (always includes how to fix)
 ```
 
-Exits with code 1 when a critical finding is reported — you can use it as a gate in CI.
+The exit code tells you the result, so you can use it as a gate in CI.
 
-A missing file or folder is told apart from one that could not be checked. When it cannot be checked for any reason other than being absent (a permission problem, for example), a warning (`fs.path-unreadable`, or `hook.unreadable` for a hook file or the hooks folder) shows the error code and the path — that item's permissions were not audited.
+| Exit code | Meaning |
+|---|---|
+| `0` | Everything was checked and nothing is critical. There may be warnings or information |
+| `1` | There is a critical finding — also when something could not be checked |
+| `2` | Nothing critical was found, but something could not be checked — this does not mean it is safe |
 
-When the config file cannot be read or its content is broken (a JSON syntax error, or JSON that is not an object), the `config.unreadable` warning shows the reason and the path. The plain-text secrets and Gateway settings in the config are then not checked. One risk that the environment variables show by themselves is still reported: when `SPONGE_HOST` is an address outside loopback and there is no `SPONGE_GATEWAY_TOKEN` (an empty value counts as none), the critical `gateway.non-loopback-bind` is reported as well and the command exits with code 1. A `gateway.authToken` written in the config file does not count while the file cannot be read. Otherwise the `config.unreadable` warning does not change the exit code, so even exit code 0 means the config was not audited — fix the config file and run the audit again.
+Critical means **someone else can reach it now**: a config file other users can read or write (`fs.config-world-readable`, `fs.config-world-writable`) and the keys in it, a hook file the group or other users can write (`hook.world-writable`), and a Gateway open beyond this computer without a token (`gateway.non-loopback-bind`). Such a bind with a token is a warning.
+
+A value in the config file shaped like an API key or a token is reported as `config.plain-secret`. In a config file only you can read and write (the way `sponge setup` saves it) it is a warning and does not change the exit code. When the file is open to other users it is critical. A key is named after the provider whose `providers.<provider>.apiKey` field holds it; when it is not known whose key it is, it is reported as just `api_key`. The config file is where keys and tokens belong — keep it readable only by you (mode 600), and leave it out of backups and anything you share. If the file was open, run `chmod 600` on it first, and issue a new key if someone may already have read it.
+
+When the group or other users can access the data folder (`~/.sponge`) or `config/`, `projects/` or `shared/` below it, each such folder gets the warning `fs.data-dir-permissions` (`state/` and `state/projects/` get `fs.state-dir-permissions` and `fs.sessions-dir-permissions`). sponge makes these folders accessible only to you (mode 700), and the Gateway narrows folders that were made wider before when it starts. It does not narrow a folder that is a symbolic link; run the suggested `chmod 700` yourself.
+
+A missing file or folder is told apart from one that could not be checked. When it cannot be checked for any reason other than being absent (a permission problem, for example), a warning (`fs.path-unreadable`, or `hook.unreadable` for a hook file or the hooks folder) shows the error code and the path — that item's permissions were not audited, and the exit code is 2 unless there is a critical finding.
+
+When the config file cannot be read or its content is broken (a JSON syntax error, or JSON that is not an object), the `config.unreadable` warning shows the reason and the path, and the command exits with code 2. The plain-text secrets and Gateway settings in the config are then not checked — fix the config file and run the audit again. One risk that the environment variables show by themselves is still reported: when `SPONGE_HOST` is an address outside loopback and there is no `SPONGE_GATEWAY_TOKEN` (an empty value counts as none), the critical `gateway.non-loopback-bind` is reported as well and the command exits with code 1. A `gateway.authToken` written in the config file does not count while the file cannot be read.
 
 The report header and summary lines and the description and fix text of every finding follow your configured language (the `message` and `remediation` fields of `--json` output too). A finding's `checkId` and `severity` values and the exit code do not depend on the language.
 
@@ -226,6 +242,8 @@ source ~/.zshrc
 
 ## Data directory
 
+Point `SPONGE_DATA_DIR` at a **folder dedicated to sponge**. When it starts, the Gateway narrows this folder and the sponge folders below it to owner-only access (mode 700), so pointing it at your home folder or a folder shared with others cuts off access for other users and groups.
+
 On first run, `~/.sponge/` (or `SPONGE_DATA_DIR`) is created automatically:
 
 ```
@@ -249,6 +267,7 @@ On first run, `~/.sponge/` (or `SPONGE_DATA_DIR`) is created automatically:
 │   │   ├── browser-sites.json ← what the browser remembers about each site it read
 │   │   ├── browser-visits.jsonl ← the browser's visit history (`/browser history`)
 │   │   ├── browser-steps/     ← step log of the screens shown to the model (date folders, deleted after 7 days — the agent cannot read it)
+│   │   ├── turn-pictures/     ← photos you sent on Telegram (date folders — deleted by the daily cleanup once they are more than 7 days old, and the agent's file tools cannot read them)
 │   │   └── …                  ← other state files — schedule run records, missed notices, system job records, copies taken before an overwrite, broken files moved aside (`*.corrupt-*`), etc.
 │   └── archive/<name>-<date>-<time>/ ← where a deleted project is moved as a whole (`home/`, `state/`, `shared/`) — there is no restore command; take it back from here by hand if you need it
 ├── logs/
@@ -291,6 +310,7 @@ The setup wizard creates it, but you can also edit it by hand. Top-level keys:
 | `language` | — | Display language — `"ko"` or `"en"`. Chosen in the wizard's first step; if absent, the operating system language is used |
 | `historyLimit` | — | Number of user turns kept before each LLM call (default **20**). An upper bound that prevents token accumulation. Only a positive integer is accepted; otherwise a warning is logged and the default is used. A scheduled run sends at most the last 5 runs of its schedule, or fewer when this value is smaller |
 | `tools` | — | `web.fetch.*`, `web.search.*` — web tool settings such as the Brave search key ([07-mcp-bash.md](07-mcp-bash.md#web-tools-web_fetch--web_search)) |
+| `skills` | — | `disabled` — array of the names of bundled skills that are off. `/skills on\|off` writes here, and a change applies from the next turn without a restart → [06-skills.md](06-skills.md#turning-bundled-skills-on-and-off) |
 | `projects` | — | `maintenanceModel` — the model that distillation, the daily summary, and the structure review share (`defaultModel` if unset). The provider is always the default model's; this value changes only the model name |
 | `security` | — | `injectionScan.{enabled}` — **enabled** if unset (fail-secure) |
 | `cron` | — | User schedule settings → [11-cron.md](11-cron.md#settings-keys) |
@@ -352,7 +372,7 @@ You can use a model server running on your machine (or your network) without an 
 
 - **`baseUrl`** — set this if the server is at another address or port. It must start with `http://` or `https://`; otherwise it is ignored and a warning is logged at startup. Example: `{ "enabled": true, "baseUrl": "http://192.168.0.20:11434/v1" }`
 - **`contextWindow`** — the model's context window in tokens (an integer). It decides when conversation compaction kicks in, and defaults to **8192** if omitted. It is not detected from the server.
-- **Model list** — fetched from the server's `/v1/models` and shown in `/model`. If the server is off, the Gateway still starts and the list is simply empty. After starting the server or pulling a new model, just reopen the `/model` picker — the local server list is fetched again (no Gateway restart needed). Remote provider lists are also fetched again when you open the picker — a list fetched less than 5 minutes ago is shown as is, and a provider that does not answer keeps its previous list. Even if you never open the picker, they are refreshed once a day in the background. When you switch a provider on or off, the list is fetched again at the next Gateway start instead of waiting for that day. Add a model that is not listed with `"models": ["<model id>"]`.
+- **Model list** — fetched from the server's `/v1/models` and shown in `/model`. If the server is off, the Gateway still starts and the list is simply empty. After starting the server or pulling a new model, just reopen the `/model` picker — the local server list is fetched again (no Gateway restart needed). Remote provider lists are also fetched again when you open the picker — a list fetched less than 5 minutes ago is shown as is, and a provider whose list does not arrive in full within 5 seconds keeps its previous list. When there is no previous list (a first install, `sponge setup`), the default list built into sponge is shown, so a newly released model can be missing. Even if you never open the picker, they are refreshed once a day in the background. When you switch a provider on or off, the list is fetched again at the next Gateway start instead of waiting for that day. Add a model that is not listed with `"models": ["<model id>"]`.
 - **Ollama `num_ctx`** — Ollama cannot set the context length per request, so the model's own default (`num_ctx`) applies. For long conversations, build the model with `PARAMETER num_ctx <tokens>` in its Modelfile and put the same value in `contextWindow`.
 - Servers that require an API key are not supported, and sponge never sends your environment's `OPENAI_API_KEY` to a local server.
 - You can also pick them under the "Local servers" group in the provider step of `sponge setup`, but the wizard only uses the default address — edit the settings file for any other address.

@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { GeminiAttemptExecutor } from "../../../../src/adapters/providers/gemini/executor.js";
 import type { ToolRegistry } from "../../../../src/contracts/tools/registry.js";
 import { PictureToolResult } from "../../../../src/contracts/tools/tool-picture.js";
+import { callParts, geminiChunk, geminiStream } from "../../../fixtures/mock-gemini-stream.js";
 import { allowAllPolicy } from "../../../helpers/allow-all-policy.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
 import { defineTool } from "../../../../src/adapters/tools/define-tool.js";
@@ -13,21 +14,16 @@ import { TEST_TOOL_SECURITY } from "../../../helpers/tool-security.js";
 type Request = { contents: Array<{ role: string; parts: Array<Record<string, unknown>> }> };
 
 const mockGenerate = vi.fn();
-vi.mock("@google/generative-ai", () => ({
-  GoogleGenerativeAI: vi.fn().mockImplementation(function () {
-    return { getGenerativeModel: () => ({ generateContentStream: mockGenerate }) };
+vi.mock("@google/genai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@google/genai")>()),
+  GoogleGenAI: vi.fn().mockImplementation(function () {
+    return { models: { generateContentStream: mockGenerate } };
   }),
 }));
 
 function turnOf(ks: string[]) {
   const calls = ks.map((k) => ({ name: "echo", args: { k } }));
-  return {
-    stream: (async function* () {
-      if (calls.length === 0) yield { text: () => "done", functionCalls: () => undefined, candidates: [{ finishReason: "STOP" }] };
-      else yield { text: () => "", functionCalls: () => calls, candidates: [{ finishReason: "STOP", content: { role: "model", parts: [] } }] };
-    })(),
-    response: Promise.resolve({ usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } }),
-  };
+  return geminiStream(geminiChunk(calls.length === 0 ? [{ text: "done" }] : callParts(calls), "STOP", { promptTokenCount: 1, candidatesTokenCount: 1 }));
 }
 
 async function run(steps: string[][], line: string | undefined) {
@@ -43,7 +39,7 @@ async function run(steps: string[][], line: string | undefined) {
   const turns = [...steps.map(turnOf), turnOf([])];
   mockGenerate.mockReset();
   mockGenerate.mockImplementation(async (request: Request) => {
-    requests.push(structuredClone(request));
+    requests.push(structuredClone({ contents: request.contents }));
     return turns.shift();
   });
   await new GeminiAttemptExecutor({ apiKey: "k", model: "gemini-2.0-flash", toolPolicy: allowAllPolicy(), toolRegistry: registry }).execute({

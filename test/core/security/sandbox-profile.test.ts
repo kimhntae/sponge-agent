@@ -31,6 +31,10 @@ describe("buildSeatbeltProfile", () => {
       (deny file-read* (subpath "/home/u/.ssh"))
       (deny file-read* (subpath "/home/u/.aws"))
 
+      ; network: open — but unix sockets reach programs outside the sandbox, so only the DNS resolver's is left open
+      (deny network-outbound (remote unix-socket))
+      (allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
+
       ; keychain: the daemon serves items outside the sandbox — closed in every shell (the files are sealed already)
       (deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd"))"
     `);
@@ -86,8 +90,9 @@ describe("buildSeatbeltProfile", () => {
     expect(buildSeatbeltProfile(spec).startsWith("(version 1)\n")).toBe(true);
   });
 
-  it("PM-06 denyOutboundPort가 null이면 network-outbound 규칙을 한 줄도 내지 않는다", () => {
-    expect(buildSeatbeltProfile(spec)).not.toContain("network-outbound");
+  // 2026-12-27 T-2360: 이전 기대값은 "network-outbound 가 없다" — 모든 셸에 unix 소켓 줄이 생겼다.
+  it("PM-06 denyOutboundPort가 null이면 TCP 포트 규칙을 한 줄도 내지 않는다", () => {
+    expect(buildSeatbeltProfile(spec)).not.toContain("remote tcp");
   });
 
   // SBPL의 remote tcp 호스트는 리터럴 IP를 거부한다(macOS 실측) — `localhost` 토큰만 쓴다.
@@ -475,8 +480,9 @@ describe("buildSeatbeltProfile — 사용자 프로필 (PM-20)", () => {
 /**
  * 셸 네트워크 축 `denyOutboundNetwork` (명세 PM-25, 2026-10-17).
  *
- * false 는 이 축이 생기기 전과 바이트까지 같아야 한다(소유자 세션 무회귀). true 는 IP 차단 한 줄과
- * 샌드박스 밖 프로세스를 거치는 출구 네 줄을 더한다(2026-10-18 T-084 D3 — 이전 기대값은 "규칙 한 줄만").
+ * true 는 IP 차단 한 줄과 샌드박스 밖 프로세스를 거치는 출구 네 줄을 낸다(2026-10-18 T-084 D3 — 이전 기대값은
+ * "규칙 한 줄만"). false 는 그 가운데 unix 소켓 거부만 내고 이름 조회 소켓을 다시 연다(2026-12-27 T-2360 — 이전
+ * 기대값은 "하나도 없다").
  */
 describe("buildSeatbeltProfile — 셸 네트워크 축 (PM-25)", () => {
   const RULE = "(deny network-outbound (remote ip))";
@@ -486,7 +492,9 @@ describe("buildSeatbeltProfile — 셸 네트워크 축 (PM-25)", () => {
     "(deny lsopen)",
     "(deny appleevent-send)",
   ];
-  const TOKENS = ["remote ip", "com.apple.dnssd.service", "remote unix-socket", "lsopen", "appleevent-send"];
+  const SOCKET_RULE = "(deny network-outbound (remote unix-socket))";
+  const DNS_SOCKET_RULE = '(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))';
+  const TOKENS = ["remote ip", "com.apple.dnssd.service", "lsopen", "appleevent-send"];
   const withoutRule = (profile: string): string =>
     profile
       .split("\n")
@@ -494,6 +502,8 @@ describe("buildSeatbeltProfile — 셸 네트워크 축 (PM-25)", () => {
         (l) =>
           l !== RULE &&
           !EXIT_RULES.includes(l) &&
+          l !== DNS_SOCKET_RULE &&
+          !l.startsWith("; network: open") &&
           !l.startsWith("; network: block every outbound IP") &&
           !l.startsWith("; network: and the exits"),
       )
@@ -502,25 +512,28 @@ describe("buildSeatbeltProfile — 셸 네트워크 축 (PM-25)", () => {
       .replace(/\n{3,}/g, "\n\n")
       .replace(/\n+$/, "");
 
-  it("PM-25 SP-1 false 면 기존 프로필과 같고 네트워크 축의 다섯 규칙이 하나도 없다", () => {
+  it("PM-25 SP-1 false 면 네트워크 축의 규칙 가운데 unix 소켓 거부만 있다", () => {
     const profile = buildSeatbeltProfile(spec);
     for (const token of TOKENS) expect(profile, token).not.toContain(token);
     // 2026-11-09 T-1167: 이전 기대값은 "마지막 줄이 .aws 읽기 거부" — 모든 프로필이 키체인 줄로 끝난다.
-    expect(profile).toContain('(deny file-read* (subpath "/home/u/.aws"))\n\n; keychain:');
+    // 2026-12-27 T-2360: 이전 기대값은 읽기 거부 바로 뒤가 키체인 — 그 사이에 소켓 두 줄이 있다.
+    expect(profile).toContain('(deny file-read* (subpath "/home/u/.aws"))\n\n; network: open');
+    expect(profile).toContain(`${SOCKET_RULE}\n${DNS_SOCKET_RULE}\n\n; keychain:`);
     expect(profile.endsWith('(global-name "com.apple.securityd"))')).toBe(true);
   });
 
   // 2026-10-18 T-084 D3: 이전 기대값은 "규칙 한 줄이 정확히 한 번" — 출구 네 줄이 함께 나온다.
-  it("PM-25 SP-2 true 면 다섯 규칙이 각각 정확히 한 번 나오고, 네트워크 줄들을 빼면 false 결과와 같다", () => {
+  it("PM-25 SP-2 true 면 다섯 규칙이 각각 정확히 한 번 나오고, 네트워크 줄들을 빼면 둘이 같다", () => {
     const off = buildSeatbeltProfile(spec);
     const on = buildSeatbeltProfile({ ...spec, denyOutboundNetwork: true });
     for (const rule of [RULE, ...EXIT_RULES]) expect(on.split("\n").filter((l) => l === rule), rule).toHaveLength(1);
-    expect(withoutRule(on)).toBe(off);
+    // 2026-12-27 T-2360: 이전 기대값은 `off` 그대로 — false 쪽에도 소켓 줄이 있어 둘 다 뺀다.
+    expect(withoutRule(on)).toBe(withoutRule(off));
   });
 
-  it("PM-25 SP-3 승인된 명령 입구(denyOutboundNetwork:false)의 프로필에는 출구 네 줄이 없다", () => {
+  it("PM-25 SP-3 승인된 명령 입구(denyOutboundNetwork:false)의 프로필에는 출구 네 줄 가운데 unix 소켓 거부만 있다", () => {
     const approved = buildSeatbeltProfile({ ...spec, denyOutboundNetwork: false }).split("\n");
-    for (const rule of EXIT_RULES) expect(approved, rule).not.toContain(rule);
+    expect(EXIT_RULES.filter((rule) => approved.includes(rule))).toEqual([SOCKET_RULE]);
   });
 });
 

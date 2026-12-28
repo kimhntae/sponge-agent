@@ -147,7 +147,8 @@
     "blockedByPolicy": "The message was not processed because of the security policy.",
     "partialDelivery": "⚠️ An error occurred while sending the reply, so part of it may be missing.",
     "partialDeliveryHeld": "⚠️ An error occurred while sending the reply, so part of it could not be sent. I will show you the rest before your next message.",
-    "undeliveredHeader": "The rest of a reply that could not be sent:"
+    "undeliveredHeader": "The rest of a reply that could not be sent:",
+    "skillTurnedOff": "The owner turned off the skill '{{name}}' — the message was not run. Turn it on with /skills on {{name}} in the owner's 1:1 chat or the sponge CLI and send it again."
   },
   "toolBoard": {
     "earlierAttempt": "ran in an earlier attempt",
@@ -161,6 +162,23 @@
   "stop": {
     "ownerOnly": "Only the owner can stop a run.",
     "nothingRunning": "Nothing is running."
+  },
+  "photo": {
+    "mark": {
+      "one": "[{{count}} picture]",
+      "other": "[{{count}} pictures]"
+    },
+    "ownerOnly": "I look at pictures only in the owner's 1:1 chat — the picture was left out and only the text is read.",
+    "unused": "The picture sent with it was not used — only the command was handled.",
+    "notKept": "The picture sent with it was not used — send it again once this topic has a project.",
+    "missed": {
+      "one": "⚠️ Could not receive {{count}} picture.",
+      "other": "⚠️ Could not receive {{count}} pictures."
+    },
+    "overLimit": {
+      "one": "⚠️ I look at up to {{limit}} pictures at a time — {{count}} was left out.",
+      "other": "⚠️ I look at up to {{limit}} pictures at a time — {{count}} were left out."
+    }
   },
   "resume": {
     "title": "Pick a conversation to go back to:",
@@ -176,7 +194,7 @@
   },
   "commands": {
     "project": "List, switch, create and delete projects; delete without a name lets you pick one",
-    "skills": "List skills, show one, or approve a draft",
+    "skills": "List skills, show one, approve a draft, or turn a bundled skill on or off",
     "grants": "List and revoke approvals for folders outside the project",
     "bypass": "Turn opening outside folders without approval on or off",
     "structure": "Show, apply, discard or undo the weekly structure proposal",
@@ -214,6 +232,8 @@
     "topicCreateYes": "Yes",
     "topicCreateNo": "No",
     "topicCreateAskName": "Tell me the name of the new project. (lowercase letters and digits, one _ between them — e.g. blog_test)",
+    "topicForwardedNotName": "A forwarded message is not used as the project name. Type the name yourself.",
+    "topicForwardedNotAnswer": "A forwarded message does not answer a question, so it was not handled. Answer the question above yourself first.",
     "topicCreateDeclined": "Okay. When you want one, just tell me its name.",
     "topicProjectDeleted": "Project '{{name}}' was deleted. To start a new one here, tell me a name for it. If you don't need this topic, you can delete it.",
     "topicDeletedSuffix": " (deleted)",

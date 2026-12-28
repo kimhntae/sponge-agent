@@ -19,11 +19,14 @@
  */
 import { mapLocales, type Locale } from "../../../../../contracts/config/locale.js";
 import { CATALOGS } from "../../../../../contracts/copy/catalogs.js";
+import { ownerCommandText } from "../../../../../core/commands/owner-command-text.js";
 import { fillTemplate } from "../../../../../core/text/template.js";
 import { providerKeyEnvNames } from "../../../../../contracts/providers/descriptor.js";
 
 function build(locale: Locale) {
   const c = CATALOGS[locale].setup;
+  const shared = ownerCommandText(locale).skills.builtin;
+  const picker = CATALOGS[locale].cli.skillPicker;
   // `stuckNoPid` is the no-pid wording of `stuck`; only the `stuck` function is exposed.
   const { stuckNoPid, ...gateway } = c.result.gateway;
   return {
@@ -46,6 +49,19 @@ function build(locale: Locale) {
       keyPrompt: (name: string): string => fillTemplate(c.tools.keyPrompt, { name }),
       noBackend: (names: string): string => fillTemplate(c.tools.noBackend, { names }),
       keyEnvHint: (envVar: string): string => fillTemplate(c.tools.keyEnvHint, { envVar }),
+    },
+    // The row words are the ones the `/skills` picker draws, the caution sentence the one the command says, so the
+    // screens cannot drift.
+    skills: {
+      ...c.skills,
+      descriptions: picker.builtinDescriptions,
+      legend: picker.legend,
+      setupDetail: picker.setupDetail,
+      missingPrograms: picker.missingPrograms,
+      missingVars: picker.missingVars,
+      shadowedShared: picker.shadowedShared,
+      shadowedProject: picker.shadowedProject,
+      cautionWebAccess: shared.cautionWebAccess,
     },
     claim: {
       ...c.claim,

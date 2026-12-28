@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Box, Static, Text, measureElement, useApp, useBoxMetrics, type DOMElement } from "ink";
+import { Box, Static, Text, measureElement, useApp, type DOMElement } from "ink";
 import { useTerminalStdout } from "./use-terminal-stdout.js";
 import type { ReplEventEmitter } from "./repl-events.js";
 import { withSkillCatalog, type SlashCommandHandler } from "../slash-handler.js";
@@ -27,7 +27,7 @@ import { releaseHeldMessages } from "./held-messages.js";
 import { SkillPicker } from "./SkillPicker.js";
 import { SessionPicker } from "./SessionPicker.js";
 import { UsageOverlay } from "./UsageOverlay.js";
-import { MultilineInput } from "./MultilineInput.js";
+import { MultilineInput, type SubmitOutcome } from "./MultilineInput.js";
 import { createReplReducer, initialState, isInputActive, mismatchResendMessage, type Modal } from "./repl-reducer.js";
 import { runSlashAction } from "./slash-actions.js";
 import { useGatewayEvents } from "./useGatewayEvents.js";
@@ -41,6 +41,7 @@ import { cliText } from "../cli-text.js";
 import type { Locale } from "../../../../contracts/config/locale.js";
 import type { ChatConnectNotice } from "../../../../contracts/channels/chat-connect-notices.js";
 import { ConnectNotices } from "./ConnectNotices.js";
+import { FootHeightProbe } from "./FootHeightProbe.js";
 
 /** The rules above and below the input rows. */
 const INPUT_RULE_ROWS = 2;
@@ -140,6 +141,11 @@ export type ReplAppProps = {
   onSkillDraftAnswer?: (name: string, yes: boolean) => void;
   onExit: () => void;
   slashHandler: SlashCommandHandler;
+  /**
+   * Makes Ink forget the frame on screen (`Instance.clear()`). Called before every direct clear of the screen;
+   * a screen rendered with `incrementalRendering` needs it (`ink-renderer.tsx`).
+   */
+  forgetFrame?: () => void;
   model?: string;
   version?: string;
   /** Display language, settled once when the CLI process started. */
@@ -194,12 +200,16 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
   const inkStdout = useTerminalStdout();
   const [overflow, setOverflow] = useState<LiveOverflow | null>(null);
   const [printedAnswers, setPrintedAnswers] = useState<readonly PrintedAnswer[]>([]);
+  const { forgetFrame } = props;
   const resetScreen = useCallback(() => {
+    // Ink rewrites only the lines that differ from the frame it remembers, and the clear below goes around it.
+    // Forgetting that frame first makes the next one write every line; without it the unchanged lines stay blank.
+    forgetFrame?.();
     clearScreen(inkStdout);
     setOverflow(null);
     setPrintedAnswers([]);
     bumpStaticKey();
-  }, [bumpStaticKey, inkStdout]);
+  }, [bumpStaticKey, inkStdout, forgetFrame]);
 
   // A width change invalidates the previous frame's wrap baseline. Ink's resized() runs only on shrink,
   // and then only soft-clears (cursor move + erase in log-update), so near-width lines leave debris.
@@ -285,7 +295,8 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
     dispatch({ type: "ADD_SYSTEM_ENTRY", text: text.repl.abortRequested });
   };
 
-  const handleSubmit = (input: string) => {
+  const handleSubmit = (input: string): SubmitOutcome => {
+    let outcome: SubmitOutcome = "taken";
     runSlashAction(slashHandler.handle(input, state.skillCatalog), {
       state,
       text: text.repl,
@@ -295,6 +306,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
       exitApp: () => { onExit(); exit(); },
       fetchModels: onFetchModels,
       sendMessage: onSendMessage,
+      keepInput: () => { outcome = "kept"; },
       shellCommand: onShellCommand,
       compact: onCompact,
       resetSession: props.onResetSession,
@@ -308,6 +320,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
       structureCommand: props.onStructureCommand,
       browserCommand: props.onBrowserCommand,
     });
+    return outcome;
   };
 
   // When the defaultModel mismatch re-selection completes (pendingModelMismatch: value → null),
@@ -487,8 +500,9 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
   const headRef = useRef<DOMElement>(null);
   const headContentRef = useRef<DOMElement>(null);
   const footRef = useRef<DOMElement>(null);
-  // Also redraws this component when only the foot changed height (a slash-command list opening), so that is measured.
-  const footRows = useBoxMetrics(footRef).height;
+  // Set by `FootHeightProbe`. Also redraws this component when only the foot changed height (a slash-command list
+  // opening), so that is measured.
+  const [footRows, setFootRows] = useState(0);
   const rowLimit = inkStdout.isTTY && footRows < terminalRows ? Math.max(1, terminalRows - 1) : undefined;
   const modalId = modalIdOf(modal);
   const leadRows = (showThinking ? 1 : 0) + listedTools.length;
@@ -692,7 +706,13 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
         <ModelPicker
           models={state.availableModels}
           currentProfileId={state.currentModel}
-          onSelect={(profileId) => { onSetModel(profileId); }}
+          onSelect={(profileId) => {
+            // Closed before the save is asked for, like the other pickers: a save that is refused or never answered
+            // would otherwise leave this window taking the keys meant for the input box (T-2271). A forced
+            // re-selection closes too; its held-back message stays in the state and goes out once a save succeeds.
+            dispatch({ type: "MODEL_PICKER_CLOSE" });
+            onSetModel(profileId);
+          }}
           onCancel={() => dispatch({ type: "MODEL_PICKER_CLOSE" })}
           cancelDisabled={state.pendingModelMismatch !== null}
           warning={
@@ -715,6 +735,8 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
             if (tier === "pending") props.onSkillCommand?.(`show ${name}`);
           }}
           onCancel={() => dispatch({ type: "SKILL_PICKER_CLOSE" })}
+          // The switch goes the way of the typed command, so its lines and warning are the same.
+          onToggle={(name, enabled) => props.onSkillCommand?.(`${enabled ? "on" : "off"} ${name}`)}
           text={text.skillPicker}
           maxRows={pickerRows}
           columns={terminalColumns}
@@ -806,6 +828,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
           </Box>
         </Box>
         <Box ref={footRef} flexDirection="column" flexShrink={0}>
+          <FootHeightProbe target={footRef} onHeight={setFootRows} />
           {showInput && (
             <MultilineInput
               onSubmit={stableHandleSubmit}

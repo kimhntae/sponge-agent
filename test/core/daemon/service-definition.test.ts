@@ -14,8 +14,7 @@ import {
 const spec: DaemonSpec = {
   label: "com.sponge.gateway",
   nodePath: "/usr/local/bin/node",
-  loaderPath: "/opt/sponge/node_modules/tsx/dist/loader.mjs",
-  entryPath: "/opt/sponge/src/entrypoints/gateway/index.ts",
+  entryPath: "/opt/sponge/bin/sponge.js",
   workingDir: "/Users/u/.sponge",
   env: { SPONGE_DATA_DIR: "/Users/u/.sponge", PORT: "3000", PATH: "/usr/local/bin:/usr/bin" },
   logPath: "/Users/u/.sponge/logs/daemon.log",
@@ -40,16 +39,12 @@ describe("renderLaunchdPlist", () => {
     expect(plistValue(renderLaunchdPlist(spec), "Label")).toBe("<string>com.sponge.gateway</string>");
   });
 
-  it("ProgramArguments가 node → --import → 로더 → 진입점 순서다", () => {
+  it("PM-35 ProgramArguments가 node → bin/sponge.js → gateway run 이고 로더를 적지 않는다 (T-2304)", () => {
     const plist = renderLaunchdPlist(spec);
     const block = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(plist)?.[1] ?? "";
     const args = [...block.matchAll(/<string>([^<]*)<\/string>/g)].map((m) => m[1]);
-    expect(args).toEqual([
-      "/usr/local/bin/node",
-      "--import",
-      "/opt/sponge/node_modules/tsx/dist/loader.mjs",
-      "/opt/sponge/src/entrypoints/gateway/index.ts",
-    ]);
+    expect(args).toEqual(["/usr/local/bin/node", "/opt/sponge/bin/sponge.js", "gateway", "run"]);
+    for (const text of [plist, renderSystemdUnit(spec)]) expect(text).not.toMatch(/--import|loader|entrypoints/);
   });
 
   it("비정상 종료만 재기동하고 로그인 시 시작하며 로그를 daemon.log로 보낸다", () => {
@@ -120,8 +115,8 @@ describe("renderLaunchdPlist", () => {
   });
 
   it("공백이 든 경로가 ProgramArguments에서 한 인자로 유지된다", () => {
-    const plist = renderLaunchdPlist({ ...spec, entryPath: "/Users/my name/sponge/gateway/index.ts" });
-    expect(plist).toContain("<string>/Users/my name/sponge/gateway/index.ts</string>");
+    const plist = renderLaunchdPlist({ ...spec, entryPath: "/Users/my name/sponge/bin/sponge.js" });
+    expect(plist).toContain("<string>/Users/my name/sponge/bin/sponge.js</string>");
   });
 
   it("같은 입력은 같은 출력이다 — env 키 순서와 무관", () => {
@@ -152,10 +147,10 @@ describe("renderSystemdUnit", () => {
   });
 
   it("ExecStart의 각 인자가 인용되고 내부 따옴표·백슬래시·$·%가 이스케이프된다", () => {
-    const unit = renderSystemdUnit({ ...spec, entryPath: `/Users/my name/a"b\\c$d%e/index.ts` });
+    const unit = renderSystemdUnit({ ...spec, entryPath: `/Users/my name/a"b\\c$d%e/sponge.js` });
     const execStart = unit.split("\n").find((line) => line.startsWith("ExecStart="));
     expect(execStart).toBe(
-      `ExecStart="/usr/local/bin/node" "--import" "/opt/sponge/node_modules/tsx/dist/loader.mjs" "/Users/my name/a\\"b\\\\c$$d%%e/index.ts"`,
+      `ExecStart="/usr/local/bin/node" "/Users/my name/a\\"b\\\\c$$d%%e/sponge.js" "gateway" "run"`,
     );
   });
 

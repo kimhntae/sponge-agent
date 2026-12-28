@@ -176,6 +176,16 @@ describe("WsReplClient — chat.send 답과 error 레코드 리더 (T-672)", () 
     expect(r.onRejected).not.toHaveBeenCalled();
   });
 
+  it("T-2233 N8 다른 응답에는 꺼짐 알림이 없다", () => {
+    for (const payload of [{ runId: "r1", status: "accepted" }, { ok: false, reason: "project-deleted", text: "삭제됨" }, { ...MISMATCH, profiles: [] }]) {
+      const r = setupChat();
+      r.send();
+      r.answer(payload);
+      expect(r.cbs.onNotice).not.toHaveBeenCalledWith("skill-turned-off", expect.anything(), expect.anything());
+      expect(r.onRejected).not.toHaveBeenCalledWith("skill-turned-off");
+    }
+  });
+
   it("T672-C04 error 키가 undefined 여도 rpc-error 갈래다 (키 존재 판정)", () => {
     const r = setupChat();
     r.send();

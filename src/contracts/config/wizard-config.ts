@@ -1,6 +1,7 @@
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { LocaleSchema } from "./locale.js";
+import { SkillsConfigSchema } from "./skills-config.js";
 import { isRecord } from "../parse.js";
 import { knownVersionOf, type NewerFormat } from "../persisted-format.js";
 import { readTelegramChannelConfig } from "./config-readers.js";
@@ -177,6 +178,7 @@ export const WizardConfigSchema = Type.Object(
     tools: Type.Optional(ToolsConfigSchema),
     projects: Type.Optional(ProjectsConfigSchema),
     security: Type.Optional(SecurityConfigSchema),
+    skills: Type.Optional(SkillsConfigSchema),
     historyLimit: Type.Optional(Type.Number({ minimum: 1 })),
   },
   { additionalProperties: true },

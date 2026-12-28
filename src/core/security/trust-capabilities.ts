@@ -28,8 +28,8 @@
  *   apply as reads (spec PM-17).
  * - `bypass` — *only a live owner may turn bypass on* (spec PM-14 decision B). `canEnableBypass` checks the
  *   session key's shape on top.
- * - `trustRoot` — *only live owner input is the trust root*: exempt from the injection scan, and the only input
- *   allowed to set session context entries that enter the system prompt.
+ * - `trustRoot` — *only live owner input is the trust root*: exempt from the injection scan unless the
+ *   owner forwarded the message, and the only input allowed to set session context entries that enter the system prompt.
  * - `rollbackReview` — *only a live owner decides on rollback candidates of managed files*: those files are
  *   writable only by the live owner (PM-15, PM-16, PM-25), so only the live owner may decide to put one back.
  * - `projectSchedules` — *only a live owner sees and changes the whole project's scheduled jobs*; any other

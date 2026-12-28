@@ -159,6 +159,44 @@ describe("claude-native backend — 실측 fixture 재생", () => {
   });
 });
 
+describe("claude-native backend — 글 속 @경로 (T-2236)", () => {
+  it("PM-06 B1 검색용 claude 도 사용자가 0 으로 정했어도 @경로 펼침을 끈 환경으로 뜬다", async () => {
+    vi.stubEnv("CLAUDE_CODE_DISABLE_ATTACHMENTS", "0");
+    try {
+      const child = makeFakeChild();
+      const spawnFn = vi.fn().mockReturnValue(child);
+      emitLines(child, FIXTURE_LINES);
+      await createClaudeNativeBackend(spawnFn as never, searchFolder(WORK_DIR)).run(baseParams());
+      const env = (spawnFn.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv }).env;
+      expect(env["CLAUDE_CODE_DISABLE_ATTACHMENTS"]).toBe("1");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("PM-05 PM-06 T1 봉인된 @경로 가 든 검색어도 모든 읽기 금지 규칙과 끄는 변수를 함께 받은 claude 로 간다 (T-2241)", async () => {
+    const child = makeFakeChild();
+    const spawnFn = vi.fn().mockReturnValue(child);
+    emitLines(child, FIXTURE_LINES);
+    await createClaudeNativeBackend(spawnFn as never, searchFolder(WORK_DIR)).run(baseParams({ query: "@~/.ssh/id_rsa 요약" }));
+    const args = spawnFn.mock.calls[0]?.[1] as string[];
+    expect(args.filter((a) => a === "--settings")).toHaveLength(1);
+    expect(JSON.parse(args[args.indexOf("--settings") + 1]!)).toEqual({ permissions: { deny: ["Read(//**)"] } });
+    const env = (spawnFn.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv }).env;
+    expect(env["CLAUDE_CODE_DISABLE_ATTACHMENTS"]).toBe("1");
+  });
+
+  it("T2 검색용 claude 는 여전히 설정 파일을 하나도 읽지 않는다 (T-2241)", async () => {
+    const child = makeFakeChild();
+    const spawnFn = vi.fn().mockReturnValue(child);
+    emitLines(child, FIXTURE_LINES);
+    await createClaudeNativeBackend(spawnFn as never, searchFolder(WORK_DIR)).run(baseParams());
+    const args = spawnFn.mock.calls[0]?.[1] as string[];
+    expect(args.filter((a) => a === "--setting-sources")).toHaveLength(1);
+    expect(args[args.indexOf("--setting-sources") + 1]).toBe("");
+  });
+});
+
 describe("claude-native backend — 가용성은 켜진 provider 집합으로 (T-222 D4)", () => {
   const cfg: WebSearchConfig = {};
   const available = (ids: ProviderId[]) =>

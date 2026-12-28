@@ -54,7 +54,7 @@
     "to": "New path, including the file name. Nothing may exist there yet. Relative paths resolve against the working directory."
   },
   "cron_create": {
-    "when": "A cron expression (e.g. '0 9 * * *') for a recurring schedule, or an ISO 8601 datetime (e.g. '2026-09-07T09:00:00Z') for a one-shot.",
+    "when": "A cron expression (e.g. '0 9 * * *') for a recurring schedule, or an ISO 8601 datetime (e.g. '2026-09-07T09:00:00') for a one-shot. Both are read in the local time of the computer sponge runs on: write the local time as is, without 'Z' or a UTC offset. Only for a one-shot in another timezone the user names, add that timezone's UTC offset (e.g. '2026-09-07T09:00:00-04:00').",
     "prompt": "The message to deliver to yourself when the schedule fires.",
     "name": "A short name for the job (a few words, e.g. 'Morning news briefing'). It heads every delivered result and is the job's name in {{tool:cron_list}}, so the user can tell jobs apart. If omitted, the first sentence of prompt is used, cut at a word boundary.",
     "recurring": "Whether the job repeats. Default: inferred — true for a cron expression, false for a datetime. Set false with a cron expression to fire only at its next occurrence.",
@@ -105,6 +105,9 @@
     "part": "Which side of the tool call to read: \"result\" (default) or \"input\".",
     "offset": "Character position to start from (default 0); use the next offset a previous piece gave.",
     "limit": "How many characters to return (default and maximum 10000)."
+  },
+  "picture_view": {
+    "id": "The id of the picture to see, exactly as the list gives it. Leave it out to get the list."
   },
   "browser_open": {
     "url": "The http or https address to open.",

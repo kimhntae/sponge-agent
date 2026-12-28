@@ -48,4 +48,23 @@ describe("decideWebAddress", () => {
     expect(decide({ refused }).kind).toBe("refused-before");
     expect(decide({ refused, origins: { readWeb: true, given: new Set([use.key]) } }).kind).toBe("allow");
   });
+
+  it.each(["evil#.trusted.com", "evil?.trusted.com", "evil\\.trusted.com", "u@_a.trusted.com", "한글.trusted.com", "$(…)#.trusted.com", "x:81.trusted.com"])(
+    "PM-33 O1·O3 별난 글자가 든 이름은 도메인 승인이 덮지 않고, 그 이름의 승인만 연다: %s",
+    (site) => {
+      const odd = { url: `/dev/tcp/${site}/80`, site, key: undefined };
+      const domain = [{ site: "trusted.com", domain: true }];
+      expect(decide({ use: odd, grants: { session: domain, persistent: [] } }).kind).toBe("ask");
+      expect(decide({ use: odd, grants: { session: [], persistent: domain } }).kind).toBe("ask");
+      expect(decide({ use: odd, grants: { session: [{ site, domain: false }], persistent: [] } }).kind).toBe("allow");
+    },
+  );
+
+  it.each(["trusted.com", "a.trusted.com", "a_b.trusted.com", "a-1.b.trusted.com", "xn--bj0bj06e.trusted.com"])(
+    "PM-33 O2 평범한 하위 호스트는 전처럼 도메인 승인이 덮는다: %s",
+    (site) => {
+      const grants = { session: [{ site: "trusted.com", domain: true }], persistent: [] };
+      expect(decide({ use: { url: `https://${site}/`, site, key: undefined }, grants }).kind).toBe("allow");
+    },
+  );
 });

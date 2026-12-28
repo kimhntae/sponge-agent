@@ -209,7 +209,8 @@ describeKernel("예약 실행 셸 — 커널 (macOS, PM-25)", () => {
     expect(owner.stdout).toMatch(/\bAdd\b.*localhost/);
   });
 
-  it("PM-25 DK-17 샌드박스 밖에서 연 unix socket 에 예약 실행 셸은 닿지 못하고(접속 0회), 소유자 셸은 닿는다", async () => {
+  // 2026-12-27 T-2360: 이전 기대값은 "소유자 셸은 닿는다" — macOS 는 소유자 셸의 unix 소켓도 막는다. 리눅스는 아직 그대로다.
+  it("PM-25 PM-04 DK-17 샌드박스 밖에서 연 unix socket 에 예약 실행 셸은 닿지 못하고(접속 0회), 소유자 셸은 리눅스에서만 닿는다", async () => {
     // AF_UNIX 경로 길이 제한(104바이트) 때문에 짧은 /tmp 경로를 쓴다.
     const sock = `/tmp/sponge-t084-${process.pid}.sock`;
     let accepted = 0;
@@ -224,8 +225,9 @@ describeKernel("예약 실행 셸 — 커널 (macOS, PM-25)", () => {
       expect(cron.exitCode).not.toBe(0);
       expect(accepted).toBe(0);
       const owner = await sh("live-owner", send);
-      expect(owner.exitCode).toBe(0);
-      expect(accepted).toBe(1);
+      const ownerReaches = machineBackend() === "linux-bwrap";
+      expect(owner.exitCode).toBe(ownerReaches ? 0 : 3);
+      expect(accepted).toBe(ownerReaches ? 1 : 0);
     } finally {
       await new Promise<void>((resolve) => unixServer.close(() => resolve()));
     }

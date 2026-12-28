@@ -29,6 +29,7 @@ async function requestOf(provider: ProviderId): Promise<Record<string, unknown>>
       hookRegistry: new HookRegistry([]),
       mcp: stubMcp(),
       pictureRefusals: new PictureRefusalMemory(),
+      claudeCodeFilesDir: "/x/state/cli-files",
       maxOutputTokens: () => undefined,
     },
   );

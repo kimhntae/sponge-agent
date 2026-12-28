@@ -42,6 +42,13 @@ describe("T-157 sdk families", () => {
       sdk.list = async () => { throw Object.assign(new Error("t"), { name: "APIConnectionTimeoutError" }); };
       expect((await run(fn)).failures).toEqual([{ reason: "timeout" }]);
     });
+    it(`${name}: T-2220 C2a cut by the listing's own signal -> timeout`, async () => {
+      class APIUserAbortError extends Error {}
+      sdk.list = async () => { throw new APIUserAbortError("Request was aborted."); };
+      const { out, failures } = await run(fn);
+      expect(out).toBe(fallback);
+      expect(failures).toEqual([{ reason: "timeout" }]);
+    });
     it(`${name}: 401 -> auth`, async () => {
       sdk.list = async () => { throw Object.assign(new Error("401"), { status: 401 }); };
       const { out, failures } = await run(fn);

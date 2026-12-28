@@ -23,7 +23,17 @@ export type SkillLoaderOptions = {
   logger?: StructuredLogger;
   /** Skill contamination scan. Enabled when not passed (fail-secure, WS-2 D5). */
   injectionScan?: InjectionScanConfig;
+  /**
+   * The bundled skills the owner turned off, read at the moment of each use (`platform/config/skill-switches.ts`).
+   * When not passed, none is off.
+   */
+  disabledSkills?: () => Promise<ReadonlySet<string>>;
 };
+
+const isTurnedOff = (entry: SkillEntry, disabled: ReadonlySet<string>): boolean =>
+  entry.source === "bundled" && disabled.has(entry.name);
+
+const requiredEnv = (entry: SkillEntry): readonly string[] => entry.metadata.sponge?.requires?.env ?? [];
 
 /**
  * Loads SKILL.md files from three directories (bundled → user → project),
@@ -38,6 +48,11 @@ export type SkillLoaderOptions = {
  * chat can write `skills/` with file tools and the shell, so a folder alone is not a person's approval; checking
  * here, where every skill is read, covers every way the file could have been written. The shared and bundled tiers
  * need no record: no model session can write them (the shared skills folder is reserved, spec PM-22 for bundled).
+ *
+ * **The owner can turn bundled skills off.** That is part of the eligibility gate (`selectEligible`), which every
+ * reader goes through — the prompt list, `skill_view`, the shell's environment, the catalog — so none of them can
+ * disagree. Only the bundled tier is affected: a shared or project skill of the same name replaces the bundled one
+ * and stays on.
  *
  * The agent loads a skill body through the `skill_view` tool; `location` in the block is the
  * coordinate of the skill's companion files (scripts, reference docs), not the way to read the body.
@@ -78,11 +93,27 @@ export class SkillLoader {
     return [...skillMap.values()];
   }
 
-  /** The eligibility layer: applies the gate (bins + env) to scanned entries, at the moment of the call. */
-  selectEligible(entries: readonly SkillEntry[]): SkillEntry[] {
+  /**
+   * Every bundled skill on its own, before any gate and whether or not another tier replaces it — what the owner can
+   * turn on and off.
+   */
+  async scanBundled(): Promise<SkillEntry[]> {
+    const skillMap = new Map<string, SkillEntry>();
+    await this.scanDir(this.options.bundledSkillsDir, "bundled", skillMap);
+    return [...skillMap.values()];
+  }
+
+  /**
+   * The eligibility layer: applies the owner's switches and the gate (bins + env) to scanned entries, at the moment
+   * of the call.
+   */
+  async selectEligible(entries: readonly SkillEntry[]): Promise<SkillEntry[]> {
+    const disabled = await this.disabledSkills();
     const eligible: SkillEntry[] = [];
     for (const entry of entries) {
-      if (isEligible(entry.metadata)) {
+      if (isTurnedOff(entry, disabled)) {
+        this.options.logger?.info("skills.turned_off.excluded", { name: entry.name });
+      } else if (isEligible(entry.metadata)) {
         eligible.push(entry);
       } else {
         this.options.logger?.info("skills.gating.excluded", { name: entry.name, source: entry.source });
@@ -112,9 +143,39 @@ export class SkillLoader {
     return skills.find((skill) => skill.name === name);
   }
 
+  /**
+   * Whether `name` is missing from the eligible skills because the owner turned it off. A name another tier provides
+   * is not: that skill is what the name means here.
+   */
+  async isSkillTurnedOff(name: string, overrides?: { projectSkillsDir?: string }): Promise<boolean> {
+    const disabled = await this.disabledSkills();
+    if (!disabled.has(name)) return false;
+    return (await this.scanSkills(overrides)).some((entry) => entry.name === name && isTurnedOff(entry, disabled));
+  }
+
+  /**
+   * The env var names the session's shell loses because the bundled skill that asked for them (`requires.env`) was
+   * turned off. A name an eligible skill still asks for is not among them. The bundled tier is read on its own:
+   * turning off a skill that another tier replaces withdraws its keys too.
+   */
+  async withdrawnEnvNames(overrides?: { projectSkillsDir?: string }): Promise<ReadonlySet<string>> {
+    const disabled = await this.disabledSkills();
+    if (disabled.size === 0) return new Set();
+    const names = new Set(
+      (await this.scanBundled()).filter((entry) => isTurnedOff(entry, disabled)).flatMap(requiredEnv),
+    );
+    if (names.size === 0) return names;
+    for (const key of (await this.loadEligibleSkills(overrides)).flatMap(requiredEnv)) names.delete(key);
+    return names;
+  }
+
   // ---------------------------------------------------------------------------
   // Private
   // ---------------------------------------------------------------------------
+
+  private async disabledSkills(): Promise<ReadonlySet<string>> {
+    return (await this.options.disabledSkills?.()) ?? new Set();
+  }
 
   /**
    * The project tier's approval record. `manifest` is `undefined` when it is broken, unreadable, has no known place

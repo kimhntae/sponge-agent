@@ -25,7 +25,7 @@ import {
   toolResultLine,
   toolUseLine,
 } from "../../helpers/claudecode-lines.js";
-import { claudeInitLine, stubMcp } from "../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../helpers/claudecode-mcp.js";
 import { fakeClaudeChild } from "../../helpers/fake-claude-child.js";
 import { InMemorySessionStore } from "../../helpers/in-memory-session-store.js";
 
@@ -71,7 +71,7 @@ async function run(attempts: string[][] | AttemptExecutor, models = ["cc-sonnet"
     sessionKey: SESSION_KEY,
     message: "m",
     models,
-    runAttempt: typeof attempts === "function" ? attempts : new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute,
+    runAttempt: typeof attempts === "function" ? attempts : inFolder(new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger })),
   });
   const ended = await runtime.wait(runId);
   await vi.waitFor(() => expect(firstLines).toHaveLength(1));
@@ -82,6 +82,10 @@ async function run(attempts: string[][] | AttemptExecutor, models = ["cc-sonnet"
     .flatMap((entry) => (entry.role === "assistant" ? [entry.text] : []));
   return { chunks, answers, recorded, afterRun, ended, events, hooked, transcript, firstLine: firstLines[0], delivered: deliver.mock.calls[0]?.[1] };
 }
+
+/** The session assembly names the folder in the product; these runs call the executor without it (T-2314). */
+const inFolder = (executor: ClaudeCodeAttemptExecutor): AttemptExecutor => (input) =>
+  executor.execute({ ...input, workingDir: "/tmp" });
 
 beforeEach(() => void vi.mocked(spawn).mockReset());
 

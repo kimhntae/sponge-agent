@@ -3,7 +3,7 @@
  * 깨끗하면 "문제 없음" 한 줄·종료코드 0, 걸림이나 읽지 못한 파일이 있으면 종료코드 1.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { dataLayout } from "../../../src/core/config/data-layout.js";
@@ -422,6 +422,15 @@ describe("T-1711 doctor — 객체가 아닌 설정·깨진 설정", () => {
     expect(configLines(out)).toHaveLength(1);
     expect(out).not.toContain("LEAKCHECK");
     expect(out).not.toContain("sk-");
+    expect(code).toBe(1);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("T-2329 D3 설정을 열지 못하면 줄 하나, 문제 없음 없음, 종료코드 1", async () => {
+    writeRaw("{}");
+    chmodSync(configFile(), 0o000);
+    const { code, out } = await doctor();
+    expect(configLines(out)).toHaveLength(1);
+    expect(out).not.toContain(CATALOGS.ko.sponge.doctor.clean);
     expect(code).toBe(1);
   });
 

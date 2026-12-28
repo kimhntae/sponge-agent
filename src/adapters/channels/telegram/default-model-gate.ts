@@ -18,6 +18,7 @@
  * - A number outside the list: the question closes and nothing runs (the user starts over).
  * - Any other text: the question closes, the held message is dropped (the user is told), and the caller
  *   handles that text as an ordinary message. The saved model is still gone, so it is asked again.
+ * - A forwarded message, whatever it says, never reaches the question: it runs and the question stays (T-2255).
  * - `/stop` or another command: `cancel` closes it with a notice; the caller then handles the command.
  * - Time: the question and the held message live `PROMPT_TTL_MS` (`pending-prompts.ts`); after that the buttons
  *   answer as expired and the next message is handled afresh (and asked again).
@@ -179,9 +180,16 @@ export class DefaultModelGate {
       await this.say(question.origin, this.options.text.model.notRecognized);
       return "consumed";
     }
+    await this.closeByMessage(convKey);
+    return "closed";
+  }
+
+  /** Closes the open question because an ordinary message came that is no answer to it (a photo, whatever its caption). */
+  async closeByMessage(convKey: string): Promise<void> {
+    const question = this.openQuestion(convKey);
+    if (!question) return;
     await this.close(convKey, question);
     await this.say(question.origin, this.options.text.model.closedByMessage);
-    return "closed";
   }
 
   /**

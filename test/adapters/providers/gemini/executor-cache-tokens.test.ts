@@ -1,15 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { AttemptInput } from "../../../../src/contracts/execution.js";
 import { GeminiAttemptExecutor } from "../../../../src/adapters/providers/gemini/executor.js";
+import { geminiChunk, geminiStream } from "../../../fixtures/mock-gemini-stream.js";
 import { allowAllPolicy } from "../../../helpers/allow-all-policy.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
 
 const mockGenerateContentStream = vi.fn();
 
-vi.mock("@google/generative-ai", () => ({
-  GoogleGenerativeAI: vi.fn().mockImplementation(function () { return {
-    getGenerativeModel: vi.fn(() => ({ generateContentStream: mockGenerateContentStream })),
-  }; }),
+vi.mock("@google/genai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@google/genai")>()),
+  GoogleGenAI: vi.fn().mockImplementation(function () {
+    return { models: { generateContentStream: mockGenerateContentStream } };
+  }),
 }));
 
 function baseInput(): AttemptInput {
@@ -26,12 +28,7 @@ function baseInput(): AttemptInput {
 }
 
 function streamWith(usageMetadata: Record<string, number>) {
-  return {
-    stream: (async function* () {
-      yield { text: () => "hi", functionCalls: () => undefined };
-    })(),
-    response: Promise.resolve({ usageMetadata, candidates: [{ finishReason: "STOP" }] }),
-  };
+  return geminiStream(geminiChunk([{ text: "hi" }], "STOP", usageMetadata));
 }
 
 function makeExecutor() {

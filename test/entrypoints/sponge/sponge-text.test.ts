@@ -108,17 +108,38 @@ function withVersion(help: string, locale: "ko" | "en"): string {
   return [...lines.slice(0, at + 1), line, ...lines.slice(at + 1)].join("\n");
 }
 
+/**
+ * T-2329 renamed the audit's `--fix` to `--how-to-fix` (it never fixed anything). The baseline keeps the old name, so the
+ * flags line is swapped here — it is there exactly once.
+ */
+const T2329_FLAGS = {
+  ko: { old: T1201_DOCTOR.ko.after, new: "                    플래그: --json, --how-to-fix" },
+  en: { old: T1201_DOCTOR.en.after, new: "                    Flags: --json, --how-to-fix" },
+} as const;
+function withHowToFix(help: string, locale: "ko" | "en"): string {
+  const { old, new: replacement } = T2329_FLAGS[locale];
+  const lines = help.split("\n");
+  expect(lines.filter((l) => l === old)).toHaveLength(1);
+  return lines.map((l) => (l === old ? replacement : l)).join("\n");
+}
+
 /** The path the baseline render printed — passing it keeps the letter-for-letter comparison (T-368). */
 const BASELINE_CONFIG_FILE = "~/.sponge/config/sponge.config.json";
 
 describe("T-130 sponge 도움말 렌더", () => {
-  it("C-38 help 렌더 결과 = 기준값 copy (ko·en) + T-137 provider 5줄 + T-149 2줄 + T-331 project new 두 줄 + T-1201 doctor 한 줄 + T-2117 --version 한 줄", () => {
+  it("C-38 help 렌더 결과 = 기준값 copy (ko·en) + T-137 provider 5줄 + T-149 2줄 + T-331 project new 두 줄 + T-1201 doctor 한 줄 + T-2117 --version 한 줄 + T-2329 플래그 이름", () => {
     expect(spongeText("ko").help(BASELINE_CONFIG_FILE)).toBe(
-      withVersion(withDoctor(withProjectNew(withT137Lines(baseline.copy.ko.help), "ko"), "ko"), "ko"),
+      withHowToFix(withVersion(withDoctor(withProjectNew(withT137Lines(baseline.copy.ko.help), "ko"), "ko"), "ko"), "ko"),
     );
     expect(spongeText("en").help(BASELINE_CONFIG_FILE)).toBe(
-      withVersion(withDoctor(withProjectNew(withT137Lines(baseline.copy.en.help), "en"), "en"), "en"),
+      withHowToFix(withVersion(withDoctor(withProjectNew(withT137Lines(baseline.copy.en.help), "en"), "en"), "en"), "en"),
     );
+  });
+
+  it("T-2329 C12 도움말에 옛 플래그 이름이 없다 (ko·en)", () => {
+    for (const locale of ["ko", "en"] as const) {
+      expect(spongeText(locale).help(BASELINE_CONFIG_FILE)).not.toMatch(/--fix/);
+    }
   });
 
   it("T-1201 C14 도움말에 doctor 명령 줄이 있다 (ko·en)", () => {
@@ -163,5 +184,19 @@ describe("T-368 sponge 도움말의 Config: 줄은 넘긴 설정 파일 경로�
     const file = "/tmp/a$&b/config/sponge.config.json";
     expect(spongeText("ko").help(file)).toContain(file);
     expect(spongeText("en").help(file)).toContain(file);
+  });
+});
+
+describe("T-2357 sponge chat — CLI 를 띄우지 못했다는 줄", () => {
+  it("T-2357 CS-8 ko·en 모두 이유를 담은 한 줄", () => {
+    const ko = spongeText("ko").chat.cliStartFailed("spawn node EMFILE");
+    const en = spongeText("en").chat.cliStartFailed("spawn node EMFILE");
+    expect(ko.trimEnd()).toBe("[sponge] 채팅 화면을 띄우지 못했습니다: spawn node EMFILE");
+    expect(en.trimEnd()).toMatch(/^\[sponge\] .*: spawn node EMFILE$/);
+    expect(en).not.toMatch(HANGUL);
+    for (const line of [ko, en]) {
+      expect(line).not.toContain("{{");
+      expect(line.trimEnd()).not.toContain("\n");
+    }
   });
 });

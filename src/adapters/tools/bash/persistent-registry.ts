@@ -11,7 +11,7 @@ import { narrowShellEnv } from "../../../core/security/shell-env.js";
 import type { PermissionGate } from "../../../contracts/permission/types.js";
 import type { PersistentShellManager } from "./persistent-shell-manager.js";
 import { BashInputSchema } from "../../../contracts/tools/bash-input.js";
-import { formatOutput } from "./shared.js";
+import { formatOutput, STOP_UNCONFIRMED_MARK, StopUnconfirmedError } from "./shared.js";
 import { defineTool, implementTool, type ToolInput } from "../define-tool.js";
 import { newStrayTopLevelFiles, renderStrayFileNotice } from "../../../core/projects/workspace-rules.js";
 import { extendKernelForOnce } from "./one-shot.js";
@@ -32,6 +32,15 @@ const DEFAULT_TIMEOUT = 30_000;
  * are gone.
  */
 const BOUNDARY_RESTART_NOTICE = "[shell restarted — the access boundary changed, so cwd and environment variables were reset]";
+/**
+ * The same for a shell that ended: a stop or a time limit ends the shell (spec PM-34), and so does `exit`. It goes on
+ * the next result, where the new shell is a fact.
+ */
+const ENDED_RESTART_NOTICE =
+  "[shell restarted — the previous shell ended (stopped, timed out, or exited), so cwd and environment variables were reset]";
+/** The same for a live shell the manager closed because it was idle or over the shell limit. */
+const CLOSED_RESTART_NOTICE =
+  "[shell restarted — the previous shell was closed after being unused, so cwd and environment variables were reset]";
 /** A "once"-approved command runs in a separate process — it has no persistent shell state. */
 const ONE_SHOT_NOTICE = "[approved once — this command ran in a separate shell (without the persistent shell's environment variables and functions)]";
 /**
@@ -135,6 +144,12 @@ export type BashToolOptions = {
    */
   getSkillEnvNames?: () => Promise<ReadonlySet<string>>;
   /**
+   * Env var names to take out of the shell because the owner turned off the bundled skill that asked for them. Unlike
+   * sponge's own secrets these are the user's variables, which the shell otherwise passes through, so not keeping
+   * them is not enough. A shell already running with one of them is started again. Called on every execution.
+   */
+  getWithdrawnEnvNames?: () => Promise<ReadonlySet<string>>;
+  /**
    * Asks before a command that names a web address which first appeared after web text was read (spec PM-33), bound to
    * the session by `registrations.ts`. Asked before the path gate: a refused address leaves nothing to approve.
    */
@@ -156,6 +171,7 @@ class PersistentBashTool {
   private readonly listTopLevelFiles: (() => readonly string[]) | undefined;
   private readonly skeletonGuard: SkeletonGuard | undefined;
   private readonly getSkillEnvNames: (() => Promise<ReadonlySet<string>>) | undefined;
+  private readonly getWithdrawnEnvNames: (() => Promise<ReadonlySet<string>>) | undefined;
   private readonly authorizeAddresses: AuthorizeWebAddresses | undefined;
   private readonly logger: StructuredLogger | undefined;
   /** The pre-check's guessed shell folder, per check run (`executeProbe`). Never read by a real run. */
@@ -171,6 +187,7 @@ class PersistentBashTool {
     this.listTopLevelFiles = options.listTopLevelFiles;
     this.skeletonGuard = options.skeletonGuard;
     this.getSkillEnvNames = options.getSkillEnvNames;
+    this.getWithdrawnEnvNames = options.getWithdrawnEnvNames;
     this.authorizeAddresses = options.authorizeAddresses;
     this.logger = options.logger;
   }
@@ -179,15 +196,32 @@ class PersistentBashTool {
    * The shell's env and the secret names its login profile must not bring back, both from the same `keep`
    * (the enabled skills' `requires.env`), so the two never disagree. A failed lookup keeps nothing.
    * A boundary with narrowed reads (a session that is not the live owner's) gets an allowlist on top
-   * (`narrowShellEnv`); the persistent shell and the one-shot shell both take this env.
+   * (`narrowShellEnv`); the persistent shell and the one-shot shell both take this env. `withdrawnEnv` (a turned-off
+   * skill's keys) is already out of both values; it is returned so the manager can tell a shell started before that.
    */
-  private async childEnv(kernel: KernelSandbox): Promise<{ env: NodeJS.ProcessEnv; clearSecretsAfterStartup: string[] }> {
+  private async childEnv(
+    kernel: KernelSandbox,
+  ): Promise<{ env: NodeJS.ProcessEnv; clearSecretsAfterStartup: string[]; withdrawnEnv: ReadonlySet<string> }> {
     const keep = await this.skillKeep();
+    const withdrawnEnv = await this.skillWithdrawn();
     const env = childProcessEnv(keep);
+    for (const name of withdrawnEnv) delete env[name];
     return {
       env: kernel.spec.narrowRead === null ? env : narrowShellEnv(env, keep),
-      clearSecretsAfterStartup: secretNamesToClear(keep),
+      clearSecretsAfterStartup: [...new Set([...secretNamesToClear(keep), ...withdrawnEnv])],
+      withdrawnEnv,
     };
+  }
+
+  /** A failed lookup must not block the command, so it withdraws nothing and is logged. */
+  private async skillWithdrawn(): Promise<ReadonlySet<string>> {
+    if (!this.getWithdrawnEnvNames) return new Set();
+    try {
+      return await this.getWithdrawnEnvNames();
+    } catch (err) {
+      this.logger?.warn("bash.env.withdrawn_keys_failed", { sessionKey: this.sessionKey, message: errorMessage(err) });
+      return new Set();
+    }
   }
 
   /**
@@ -305,9 +339,21 @@ class PersistentBashTool {
     // in the approval window (`boundaryHintAfterApproval`).
     const hint =
       ctx.isOwner && ctx.workspaceRoot && ctx.pathGrants?.outsideAskable === true && boundaryHintAfterApproval(result.approval)
-        ? boundaryDenyHint(ctx.workspaceRoot)
+        ? boundaryDenyHint(ctx.workspaceRoot, result.rule)
         : "";
     return { denied: `[DENIED by permission mode: ${result.reason}${hint}]` };
+  }
+
+  /**
+   * The line saying this session's shell is a new one, or nothing. Taken only when a command's output is returned: a
+   * command that was stopped or failed carries no such line, so the next result still has to say it. One line at most.
+   */
+  private takeRestartNotice(): string {
+    const ended = this.manager.consumeEndedRestart(this.sessionKey);
+    const closed = this.manager.consumeClosedRestart(this.sessionKey);
+    if (this.manager.consumeBoundaryRestart(this.sessionKey)) return `${BOUNDARY_RESTART_NOTICE}\n`;
+    if (ended) return `${ENDED_RESTART_NOTICE}\n`;
+    return closed ? `${CLOSED_RESTART_NOTICE}\n` : "";
   }
 
   private async run(
@@ -345,16 +391,14 @@ class PersistentBashTool {
     this.logger?.info("bash.exec.start", { command, sessionKey: this.sessionKey });
 
     try {
-      const { env, clearSecretsAfterStartup } = await this.childEnv(kernel);
+      const { env, clearSecretsAfterStartup, withdrawnEnv } = await this.childEnv(kernel);
       const shell = this.manager.getOrCreate(this.sessionKey, {
         workingDir: this.workingDir,
         kernel,
         env,
         clearSecretsAfterStartup,
+        ...(withdrawnEnv.size > 0 ? { withdrawnEnv } : {}),
       });
-      const restartNotice = this.manager.consumeBoundaryRestart(this.sessionKey)
-        ? `${BOUNDARY_RESTART_NOTICE}\n`
-        : "";
       const onceWritePaths = oneShotWritePaths ?? [];
       const widenWrite = onceWritePaths.length > 0;
       if (widenWrite) {
@@ -376,7 +420,7 @@ class PersistentBashTool {
         // The skeleton is put back before the top-level listing, so a restored file is never reported as new.
         const restoredNotice = skeletonNotice();
         return (
-          restartNotice +
+          this.takeRestartNotice() +
           `${ONE_SHOT_NOTICE}\n` +
           formatOutput(output.stdout, output.stderr, output.exitCode, output.cwd) +
           strayNotice() +
@@ -392,16 +436,19 @@ class PersistentBashTool {
       });
       const restoredNotice = skeletonNotice();
       return (
-        restartNotice +
+        this.takeRestartNotice() +
         formatOutput(output.stdout, output.stderr, output.exitCode, output.cwd) +
         strayNotice() +
         kernelRefusalNotice(leftNotice, output.exitCode, output.stdout, output.stderr) +
         restoredNotice
       );
-    } catch (err) {
+    } catch (thrown) {
+      const unconfirmed = thrown instanceof StopUnconfirmedError;
+      const err: unknown = unconfirmed ? thrown.stopped : thrown;
+      const unconfirmedNotice = unconfirmed ? `\n${STOP_UNCONFIRMED_MARK}` : "";
       // A command cut short may still have removed skeleton entries, so every way out is checked too.
       if (err instanceof DOMException && err.name === "AbortError") {
-        return `[ABORTED]${skeletonNotice()}`;
+        return `[ABORTED]${unconfirmedNotice}${skeletonNotice()}`;
       }
       if (err instanceof SandboxRefusedError) {
         this.logger?.warn("bash.sandbox.refused", { reason: err.detail.reason, sessionKey: this.sessionKey });
@@ -409,7 +456,7 @@ class PersistentBashTool {
       }
       const message = errorMessage(err);
       this.logger?.error("bash.exec.error", { command, message, sessionKey: this.sessionKey });
-      return `[EXECUTION ERROR: ${message}]${skeletonNotice()}`;
+      return `[EXECUTION ERROR: ${message}]${unconfirmedNotice}${skeletonNotice()}`;
     }
   }
 }

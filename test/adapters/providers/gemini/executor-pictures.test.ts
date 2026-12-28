@@ -3,6 +3,7 @@ import type { AttemptInput } from "../../../../src/contracts/execution.js";
 import { GeminiAttemptExecutor } from "../../../../src/adapters/providers/gemini/executor.js";
 import type { ToolRegistry } from "../../../../src/contracts/tools/registry.js";
 import { PictureToolResult } from "../../../../src/contracts/tools/tool-picture.js";
+import { callParts, geminiChunk, geminiStream } from "../../../fixtures/mock-gemini-stream.js";
 import { allowAllPolicy } from "../../../helpers/allow-all-policy.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
 import { defineTool } from "../../../../src/adapters/tools/define-tool.js";
@@ -15,20 +16,15 @@ type GeminiRequest = { contents: Array<{ role: string; parts: Array<Record<strin
 type Call = { name: string; args: Record<string, unknown> };
 
 const mockGenerateContentStream = vi.fn();
-vi.mock("@google/generative-ai", () => ({
-  GoogleGenerativeAI: vi.fn().mockImplementation(function () {
-    return { getGenerativeModel: () => ({ generateContentStream: mockGenerateContentStream }) };
+vi.mock("@google/genai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@google/genai")>()),
+  GoogleGenAI: vi.fn().mockImplementation(function () {
+    return { models: { generateContentStream: mockGenerateContentStream } };
   }),
 }));
 
 function turnOf(calls: Call[], text = "") {
-  return {
-    stream: (async function* () {
-      if (calls.length === 0) yield { text: () => text, functionCalls: () => undefined, candidates: [{ finishReason: "STOP" }] };
-      else yield { text: () => "", functionCalls: () => calls, candidates: [{ finishReason: "STOP", content: { role: "model", parts: [] } }] };
-    })(),
-    response: Promise.resolve({ usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } }),
-  };
+  return geminiStream(geminiChunk(calls.length === 0 ? [{ text }] : callParts(calls), "STOP", { promptTokenCount: 1, candidatesTokenCount: 1 }));
 }
 
 async function run(calls: Call[], results: Record<string, unknown>) {

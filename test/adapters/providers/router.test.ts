@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { PROVIDER_DESCRIPTORS } from "../../../src/contracts/providers/descriptor.js";
+import { unseenPicturesNote } from "../../../src/core/sessions/turn-input.js";
 import { ProviderRouter } from "../../../src/adapters/providers/router.js";
 import type { AttemptInput, AttemptOutput } from "../../../src/contracts/execution.js";
 import { normalizeStoreSessionKey } from "../../../src/core/routing/session-key.js";
@@ -146,5 +148,65 @@ describe("ProviderRouter — 고른 경로의 provider: 접두사를 executor �
     const seen: AttemptInput[] = [];
     await new ProviderRouter([capturing("openrouter", seen)]).execute(makeInput("openrouter", "openrouter:"));
     expect(seen[0]!.model).toBe("");
+  });
+});
+
+describe("ProviderRouter — 사용자 사진 (T-2229)", () => {
+  const PICTURES = ["a", "b"].map((id) => ({ mimeType: "image/png" as const, data: id, ref: { id } }));
+  const NOTE = unseenPicturesNote(2);
+
+  /** 기술자 그대로 만든 라우터. 받은 입력을 모은다. */
+  function routed(only?: string) {
+    const got: AttemptInput[] = [];
+    const router = new ProviderRouter(
+      PROVIDER_DESCRIPTORS.filter((d) => only === undefined || d.id === only).map((d) => ({
+        provider: d.id,
+        executor: async (input) => {
+          got.push(input);
+          return {} as AttemptOutput;
+        },
+        ...(d.takesTurnPictures ? { takesTurnPictures: true as const } : {}),
+      })),
+    );
+    return { router, got };
+  }
+
+  it("U1 사진 없는 턴은 모든 provider 에 글자 그대로 가고 콜백이 없다", async () => {
+    const { router, got } = routed();
+    const onPicturesUnseen = vi.fn();
+    for (const { id } of PROVIDER_DESCRIPTORS) await router.execute({ ...makeInput(id, "m"), onPicturesUnseen });
+    expect(got.map((i) => i.turn)).toEqual(PROVIDER_DESCRIPTORS.map(() => "hello"));
+    expect(onPicturesUnseen).not.toHaveBeenCalled();
+  });
+
+  const BLIND = ["minimax", "kimi-coding"];
+
+  it.each(PROVIDER_DESCRIPTORS.map((d) => d.id).filter((id) => !BLIND.includes(id)))("U2 %s 은 두 장을 순서대로 받고 안내가 없다", async (id) => {
+    const { router, got } = routed();
+    const onPicturesUnseen = vi.fn();
+    await router.execute({ ...makeInput(id, "m"), pictures: PICTURES, onPicturesUnseen });
+    expect(got[0]).toMatchObject({ turn: "hello", pictures: PICTURES });
+    expect(onPicturesUnseen).not.toHaveBeenCalled();
+  });
+
+  it.each(BLIND)("U3 %s 에는 사진을 빼고 턴 끝에 안내를 붙인다", async (id) => {
+    const { router, got } = routed();
+    const onPicturesUnseen = vi.fn();
+    await router.execute({ ...makeInput(id, "m"), pictures: PICTURES, onPicturesUnseen });
+    expect(got[0]?.pictures).toBeUndefined();
+    expect(got[0]?.turn.startsWith("hello")).toBe(true);
+    expect(got[0]?.turn.endsWith(NOTE)).toBe(true);
+    expect(onPicturesUnseen.mock.calls).toEqual([["model-takes-none"]]);
+  });
+
+  it("U4 default 는 풀린 provider 를 따른다", async () => {
+    const sees = routed("anthropic");
+    await sees.router.execute({ ...makeInput("default", "default"), pictures: PICTURES });
+    expect(sees.got[0]).toMatchObject({ turn: "hello", pictures: PICTURES });
+    const blind = routed("minimax");
+    // U7: 콜백이 없어도 던지지 않고 안내는 붙는다.
+    await blind.router.execute({ ...makeInput("default", "default"), pictures: PICTURES });
+    expect(blind.got[0]?.pictures).toBeUndefined();
+    expect(blind.got[0]?.turn.endsWith(NOTE)).toBe(true);
   });
 });

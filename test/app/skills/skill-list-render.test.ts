@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { approvedWithList, renderSkillList } from "../../../src/app/skills/skill-list-render.js";
 import { ownerCommandText } from "../../../src/core/commands/owner-command-text.js";
+import type { BuiltinSkillItem } from "../../../src/contracts/skills/builtin-admin.js";
 import type { SkillDraftAdmin, SkillListing } from "../../../src/contracts/skills/draft-admin.js";
 
 const notUsed = () => {
@@ -93,5 +94,63 @@ describe("renderSkillList — 폴더 이름 (T-2043)", () => {
       "  • p⟨U+000A⟩q",
     ]);
     expect(rendered.ok && rendered.value.listing.active).toContain("a\n  ✓ b");
+  });
+});
+
+describe("renderSkillList — 내장 스킬의 켜짐·꺼짐·조건 미충족 (T-2244)", () => {
+  const item = (name: string, over: Partial<BuiltinSkillItem> = {}): BuiltinSkillItem => ({
+    name, enabled: true, missingBins: [], missingEnvs: [], ...over,
+  });
+  const builtin = (...items: BuiltinSkillItem[]) => ({ list: async () => items });
+  const withCatalog = (listing: Partial<SkillListing>, catalog: { name: string; source: "project" | "user" | "bundled" }[]) =>
+    ({ ...adminWith(listing), catalog: async () => ({ ok: true, value: catalog }) }) as unknown as SkillDraftAdmin;
+  const linesOf = async (admin: SkillDraftAdmin, locale: "ko" | "en", items?: ReturnType<typeof builtin>) => {
+    const rendered = await renderSkillList(admin, "s", locale, items);
+    if (!rendered.ok) throw new Error("render failed");
+    return rendered.value.text.split("\n");
+  };
+  const NOT_IN_USE = [
+    item("quiet", { enabled: false }),
+    item("no-bin", { missingBins: ["gh"] }),
+    item("no-env", { missingEnvs: ["KEY"] }),
+  ];
+
+  it("L1 쓰이는 내장은 켜짐이라고 말하고 꺼짐 줄이 없다", async () => {
+    const admin = withCatalog({}, [{ name: "weather", source: "bundled" }]);
+    expect(await linesOf(admin, "ko", builtin(item("weather")))).toEqual(["활성 스킬 (1):", "  · weather (내장 · 읽기 전용 · 켜짐)"]);
+    expect((await linesOf(admin, "en", builtin(item("weather"))))[1]).toBe("  · weather (bundled · read-only · on)");
+  });
+
+  it("L2·L3 꺼짐·미충족은 사유와 함께 읽기 전용 줄 뒤, 초안 앞에 오고 활성 수에 들지 않는다", async () => {
+    const admin = withCatalog({ active: ["mine"], pending: ["d"] }, [
+      { name: "mine", source: "project" },
+      { name: "weather", source: "bundled" },
+    ]);
+    expect(await linesOf(admin, "ko", builtin(item("weather"), ...NOT_IN_USE))).toEqual([
+      KO.listActive(2),
+      "  ✓ mine",
+      KO.listBundled("weather"),
+      "  ✗ quiet (내장 · 꺼짐)",
+      "  ⚠ no-bin (내장 · 조건이 맞지 않아 쓰이지 않음) — 없는 실행 파일: gh",
+      "  ⚠ no-env (내장 · 조건이 맞지 않아 쓰이지 않음) — 없는 환경 변수: KEY",
+      "",
+      KO.listPending(1),
+      "  • d",
+    ]);
+  });
+
+  it.each(["project", "user"] as const)("L4 꺼진 내장을 %s 스킬이 덮어도 덮은 스킬은 그대로 보인다", async (source) => {
+    const admin = withCatalog(source === "project" ? { active: ["weather"] } : {}, [{ name: "weather", source }]);
+    const lines = await linesOf(admin, "ko", builtin(item("weather", { enabled: false, shadowedBy: source })));
+    expect(lines).toEqual([
+      KO.listActive(1),
+      source === "project" ? "  ✓ weather" : KO.listShared("weather"),
+      KO.builtin.listBuiltinOff("weather"),
+    ]);
+  });
+
+  it("L5 상태를 넘기지 않으면 그 줄 없이 그리고, 꺼진 내장만 있어도 그 줄은 남는다", async () => {
+    expect(await linesOf(withCatalog({}, [{ name: "weather", source: "bundled" }]), "ko")).toEqual([KO.listActive(1), KO.listBundled("weather")]);
+    expect(await linesOf(adminWith({}), "ko", builtin(NOT_IN_USE[0]!))).toEqual([KO.listNone, KO.builtin.listBuiltinOff("quiet")]);
   });
 });

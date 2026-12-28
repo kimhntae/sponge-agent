@@ -26,6 +26,7 @@ const twoTurns = (said: string, answer: string | Error): AttemptExecutor => (inp
       return turnOf({ text, toolCalls: turn === 0 ? [{ id: "c0", name: "bash", input: {} }] : [] });
     },
     submitToolResults: () => undefined,
+    replaceTurn: () => undefined,
     withdrawToolResults: () => undefined,
   });
 

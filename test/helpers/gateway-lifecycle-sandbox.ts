@@ -12,14 +12,18 @@
 import { afterEach, expect, vi } from "vitest";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { dataLayout } from "../../src/core/config/data-layout.js";
+import { errorMessage } from "../../src/contracts/errors.js";
 import { GATEWAY_LAUNCHED_UP_TIMEOUT_MS } from "../../src/core/gateway/ensure-policy.js";
 import { GATEWAY_STOP_TIMEOUT_MS, queryGatewayStatus } from "../../src/entrypoints/sponge/commands/gateway.js";
 import { CLEARED_ENV } from "./cleared-env.js";
-import { findFreePort } from "./gateway-boot.js";
+import { canConnect, findFreePort } from "./gateway-boot.js";
 import { startSandboxReaper, type SandboxReaper } from "./sandbox-reaper.js";
 import { makeTempDir } from "./temp-dir.js";
 import { resolveBin } from "./git-env.js";
+import { openTerminal, type Terminal } from "../launchd/terminal.js";
 
 const bin = path.resolve(import.meta.dirname, "../../bin/sponge.js");
 
@@ -46,7 +50,9 @@ export interface Sandbox {
   readonly reaper: SandboxReaper;
   /** 아직 도는 명령 — 정리가 pid 파일을 읽기 전에 기다린다. */
   readonly running: Set<Promise<CommandResult>>;
-  /** 끊긴 명령이 있다(한도 초과·`cutWhen`) — 그 CLI 는 자기가 띄운 것을 거두지 못했다. */
+  /** 연 터미널(`openSpongeTerminal`)을 닫는 일 — 정리가 pid 파일을 읽기 전에 부른다. */
+  readonly terminals: Array<() => Promise<void>>;
+  /** 끊긴 명령이 있다(한도 초과·`cutWhen`·끝나기 전에 닫은 터미널) — 그 CLI 는 자기가 띄운 것을 거두지 못했다. */
   cut: boolean;
 }
 
@@ -69,7 +75,7 @@ async function makeSandbox(options: SandboxOptions): Promise<Sandbox> {
     ...(options.ownerPid !== undefined ? { ownerPid: options.ownerPid } : {}),
     ...(options.pollMs !== undefined ? { pollMs: options.pollMs } : {}),
   });
-  return { home, dataDir, port: await findFreePort(), pidFile, reaper, running: new Set(), cut: false };
+  return { home, dataDir, port: await findFreePort(), pidFile, reaper, running: new Set(), terminals: [], cut: false };
 }
 
 /**
@@ -107,6 +113,7 @@ export function useLifecycleSandbox(): {
 
 export async function cleanupSandbox(box: Sandbox): Promise<void> {
   try {
+    await Promise.allSettled(box.terminals.map((close) => close()));
     await Promise.allSettled([...box.running]);
     if (box.cut) {
       box.reaper.handOff();
@@ -143,6 +150,10 @@ export interface CommandOptions {
   readonly cutWhen?: (pgid: number) => boolean;
   /** Variables laid over the sandbox env — e.g. a `PATH` that puts a fake `launchctl` first. */
   readonly env?: Readonly<Record<string, string>>;
+  /** stdout·stderr 조각이 나오는 대로 — 명령이 끝나기 전에 실패를 설명할 때 쓴다. */
+  readonly onOutput?: (chunk: string) => void;
+  /** 끊는 신호를 보내기 직전, 그 명령의 프로세스 그룹 id 로 한 번 — 끊은 뒤에는 무엇이 돌고 있었는지 볼 수 없다. */
+  readonly beforeCut?: (pgid: number) => void;
 }
 
 /**
@@ -161,14 +172,21 @@ export function spongeWith(box: Sandbox, options: CommandOptions, ...args: strin
     }
     let stdout = "";
     let stderr = "";
-    child.stdout.setEncoding("utf-8").on("data", (chunk: string) => (stdout += chunk));
-    child.stderr.setEncoding("utf-8").on("data", (chunk: string) => (stderr += chunk));
+    child.stdout.setEncoding("utf-8").on("data", (chunk: string) => {
+      stdout += chunk;
+      options.onOutput?.(chunk);
+    });
+    child.stderr.setEncoding("utf-8").on("data", (chunk: string) => {
+      stderr += chunk;
+      options.onOutput?.(chunk);
+    });
     let cut = false;
     let killTimer: NodeJS.Timeout | undefined;
     const cutGroup = (): void => {
       if (cut) return;
       cut = true;
       box.cut = true;
+      options.beforeCut?.(pgid);
       signalGroup(pgid, "SIGTERM");
       killTimer = setTimeout(() => signalGroup(pgid, "SIGKILL"), 5_000);
     };
@@ -193,6 +211,28 @@ export function spongeWith(box: Sandbox, options: CommandOptions, ...args: strin
   return result;
 }
 
+/**
+ * 같은 격리로 명령 하나를 진짜 터미널(tmux)에서 돌린다 — 화면을 읽고 키를 누른다. 정리가 터미널을 닫는다. 끝나기 전에 닫힌 터미널의
+ * CLI 는 끊긴 명령과 같다: 띄우던 Gateway 를 거두지 못했을 수 있어 reaper 가 유예 동안 지켜본다.
+ */
+export async function openSpongeTerminal(box: Sandbox, env: Readonly<Record<string, string>>, ...args: string[]): Promise<Terminal> {
+  // 경로가 줄을 넘기지 않는 폭 — 임시 폴더 이름은 길다.
+  const terminal = await openTerminal({ command: [process.execPath, bin, ...args], env: childEnv(box, env), columns: 220 });
+  let ended = false;
+  box.terminals.push(async () => {
+    if (!ended) box.cut = true;
+    await terminal.close();
+  });
+  return {
+    ...terminal,
+    async exit(limitMs) {
+      const code = await terminal.exit(limitMs);
+      ended = true;
+      return code;
+    },
+  };
+}
+
 function signalGroup(pgid: number, signal: NodeJS.Signals): void {
   try {
     process.kill(-pgid, signal);
@@ -213,7 +253,7 @@ export function groupAlive(pgid: number): boolean {
 
 /**
  * 그룹 `pgid` 의 구성원이 낳은 자식 중 자기 프로세스 그룹(pgid = 자기 pid)을 가진 것이 있다 — CLI 가 detached 로 띄운
- * Gateway 래퍼가 따로 섰다는 뜻이다. 그 뒤로는 `pgid` 에 보낸 신호가 그것에 닿지 않는다. boot log 는 spawn 전에 열리므로
+ * Gateway 가 따로 섰다는 뜻이다. 그 뒤로는 `pgid` 에 보낸 신호가 그것에 닿지 않는다. boot log 는 spawn 전에 열리므로
  * 이 사실의 대용이 되지 못한다(T-1457). pid·그룹으로만 찾는다(이름 패턴 아님) — 다른 워커의 Gateway 를 세지 않는다.
  */
 export function detachedChildOf(pgid: number): boolean {
@@ -223,12 +263,6 @@ export function detachedChildOf(pgid: number): boolean {
     .map((line) => line.trim().split(/\s+/).map(Number));
   const members = new Set(rows.filter(([, , group]) => group === pgid).map(([pid]) => pid));
   return rows.some(([pid, ppid, group]) => group === pid && group !== pgid && members.has(ppid!));
-}
-
-/** 살아 있는 pid 의 부모 — pid 로만 찾는다(이름 패턴 아님). */
-function parentPid(pid: number): number | undefined {
-  const ppid = Number.parseInt(execFileSync(resolveBin("ps"), ["-o", "ppid=", "-p", String(pid)], { encoding: "utf-8" }).trim(), 10);
-  return Number.isFinite(ppid) && ppid > 1 ? ppid : undefined;
 }
 
 /** Linux only: a finished child nobody reaped (PID 1 that does not wait, as in some containers) is a zombie, i.e. dead. */
@@ -278,14 +312,51 @@ export function bootLogTail(box: Sandbox): string {
   return fs.existsSync(log) ? fs.readFileSync(log, "utf-8").split("\n").slice(-20).join("\n") : "(boot log 없음)";
 }
 
-/** Gateway(pid 파일 pid)와 그 tsx 래퍼(부모) — 끝난 뒤 둘 다 없어야 하는 한 쌍. */
-export function gatewayPair(box: Sandbox): { gateway: number; wrapper: number | undefined } {
-  const gateway = readPid(box);
-  expect(gateway, "pid 파일").toBeDefined();
-  return { gateway: gateway!, wrapper: parentPid(gateway!) };
+/** 그룹 `pgid` 의 프로세스를 한 줄씩(pid·부모·상태·CPU·돈 시간·명령). 못 읽으면 그 이유 한 줄 — 던지지 않는다. */
+export function groupProcesses(pgid: number): string {
+  try {
+    const [head = "", ...rows] = execFileSync(resolveBin("ps"), ["-A", "-o", "pid,ppid,pgid,stat,pcpu,etime,time,args"], { encoding: "utf-8", maxBuffer: 16 * 1024 * 1024 }).split("\n");
+    const members = rows.filter((row) => Number(row.trim().split(/\s+/)[2]) === pgid);
+    return members.length === 0 ? `(그룹 ${String(pgid)} 에 남은 프로세스 없음)` : [head, ...members].join("\n");
+  } catch (error) {
+    return `(프로세스 표를 읽지 못함: ${errorMessage(error)})`;
+  }
 }
 
-export function expectPairGone(pair: { gateway: number; wrapper: number | undefined }): void {
-  expect(isAlive(pair.gateway), `Gateway ${String(pair.gateway)}`).toBe(false);
-  if (pair.wrapper !== undefined) expect(isAlive(pair.wrapper), `tsx 래퍼 ${String(pair.wrapper)}`).toBe(false);
+/** 파일의 끝 줄들. 없거나 못 읽으면 그렇게 적는다. */
+function tailOf(file: string): string {
+  try {
+    if (!fs.existsSync(file)) return "(없음)";
+    return fs.readFileSync(file, "utf-8").trimEnd().split("\n").slice(-30).join("\n") || "(비어 있음)";
+  } catch (error) {
+    return `(읽지 못함: ${errorMessage(error)})`;
+  }
+}
+
+/**
+ * Gateway 가 뜨는 것을 못 봤을 때 무엇이 어디까지 갔는지 — 느린 것(프로세스가 돌며 CPU 를 쓴다)과 걸린 것(로그가 한 자리에서
+ * 멈췄다)과 이미 끝난 것을 가를 재료 (T-2342). 원래 실패를 가리지 않도록 스스로는 던지지 않는다.
+ */
+export async function describeGatewayFailure(box: Sandbox, seen: { readonly output: string; readonly processes?: string }): Promise<string> {
+  const { gatewayBootLogFile, gatewayLogFile } = dataLayout(box.dataDir);
+  const answers = await canConnect(box.port).then(String, (error: unknown) => `확인 못 함: ${errorMessage(error)}`);
+  return [
+    `── 시각 ${new Date().toISOString()} · 1분 부하 ${os.loadavg()[0]!.toFixed(2)} (코어 ${String(os.cpus().length)})`,
+    `── pid 파일: ${tailOf(box.pidFile)} · 포트 ${String(box.port)} 연결: ${answers}`,
+    `── 끊기 직전 프로세스\n${seen.processes ?? "(찍지 못함 — 명령을 끊지 않았다)"}`,
+    `── 명령 출력\n${seen.output.trimEnd() || "(없음)"}`,
+    `── gateway-boot.log\n${tailOf(gatewayBootLogFile)}`,
+    `── gateway.log\n${tailOf(gatewayLogFile)}`,
+  ].join("\n");
+}
+
+/** Gateway(pid 파일 pid) — 끝난 뒤 없어야 하는 프로세스. */
+export function gatewayPid(box: Sandbox): number {
+  const gateway = readPid(box);
+  expect(gateway, "pid 파일").toBeDefined();
+  return gateway!;
+}
+
+export function expectGatewayGone(gateway: number): void {
+  expect(isAlive(gateway), `Gateway ${String(gateway)}`).toBe(false);
 }

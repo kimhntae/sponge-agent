@@ -11,6 +11,7 @@ import { pickerKeyOf, pickerStep } from "../../../../../src/adapters/channels/cl
 import { ModelPicker } from "../../../../../src/adapters/channels/cli/components/ModelPicker.js";
 import { cliText } from "../../../../../src/adapters/channels/cli/cli-text.js";
 import type { ModelProfileEntry } from "../../../../../src/contracts/gateway/payloads.js";
+import { lastScreen } from "../../../../helpers/ink-screen.js";
 
 describe("pickerStep — 스킬 피커 키 전이", () => {
   it("끝에서 멈춘다 (순환하지 않음)", () => {
@@ -73,10 +74,7 @@ function startModelPicker(models: ModelProfileEntry[], cancelDisabled?: boolean)
   stdout.columns = 120;
   stdout.rows = 40;
   stdout.isTTY = true;
-  let last = "";
-  stdout.on("data", (chunk: Buffer) => {
-    last = chunk.toString();
-  });
+  const last = lastScreen(stdout);
   const stdin = new PassThrough() as PassThrough & { isTTY: boolean; setRawMode: (on: boolean) => void; ref: () => void; unref: () => void };
   stdin.isTTY = true;
   stdin.setRawMode = noop;
@@ -91,7 +89,7 @@ function startModelPicker(models: ModelProfileEntry[], cancelDisabled?: boolean)
     }),
     { stdout: stdout as never, stdin: stdin as never, debug: true, exitOnCtrlC: false, patchConsole: false },
   );
-  return { app, onSelect, onCancel, frame: () => last, press: (keys: string) => stdin.write(keys) };
+  return { app, onSelect, onCancel, frame: last, press: (keys: string) => stdin.write(keys) };
 }
 
 describe("ModelPicker — 공용 pickerStep 위에서 이 run 전 동작 그대로 (T19)", () => {

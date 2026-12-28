@@ -11,6 +11,7 @@
 import { errorCode } from "../../contracts/errors.js";
 import { ProviderAuthError } from "../../contracts/providers/auth-failure.js";
 import { ProviderConnectionError } from "../../contracts/providers/connection-failure.js";
+import { CredentialDetectedError } from "../../contracts/security/monitor.js";
 import { isContextOverflowError } from "../compaction/overflow.js";
 
 export type FailoverReason =
@@ -26,6 +27,8 @@ export type FailoverReason =
   /** HTTP 404: the server has no such model (or endpoint). Named so the user sees why the switch happened. */
   | "not_found"
   | "context_overflow"
+  /** The answer held text shaped like a key, so it was stopped (T-2267). Not `auth`: no key was refused. */
+  | "credential_in_answer"
   | "unknown";
 
 /** Returns true if the error was caused by a timeout (not a user-initiated abort). */
@@ -190,7 +193,7 @@ function classifyByMessage(msg: string): FailoverReason {
  *
  * Priority order (structured signals win over message heuristics):
  *   1. context_overflow — fallback-forbidden signal, always first
- *   2. ProviderConnectionError, ProviderAuthError — the provider itself said what failed
+ *   2. ProviderConnectionError, ProviderAuthError, CredentialDetectedError — the thrower itself said what failed
  *   3. HTTP status code
  *   4. Node.js network error code
  *   5. AbortSignal timeout / DOMException TimeoutError / the SDKs' own time limit
@@ -209,9 +212,10 @@ export function classifyError(error: unknown): FailoverReason {
     return "context_overflow";
   }
 
-  // 2. A provider that recognized its own failure. Before every stage that may read the message.
+  // 2. The thrower recognized the failure by itself. Before every stage that may read the message.
   if (error instanceof ProviderConnectionError) return "network";
   if (error instanceof ProviderAuthError) return "auth";
+  if (error instanceof CredentialDetectedError) return "credential_in_answer";
 
   // 3. HTTP status (structured signal — more reliable than message text).
   const byStatus = classifyByStatus(error);

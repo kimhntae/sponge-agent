@@ -30,6 +30,8 @@ export interface InboundScreenInput {
   text: string;
   /** Trust of the input, from the session-trust decision of the turn. */
   trust: InputTrust;
+  /** Whether the sender passed on a message instead of typing it. A channel with no forwarding says false. */
+  forwarded: boolean;
   /** Session the message goes to — logged with every finding. */
   sessionKey: string;
 }

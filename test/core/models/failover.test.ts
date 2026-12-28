@@ -5,6 +5,8 @@ import * as OpenAISdk from "openai";
 import { classifyError, isTimeoutError, type FailoverReason } from "../../../src/core/models/failover.js";
 import { ContextOverflowError } from "../../../src/contracts/compaction/context-overflow.js";
 import { ProviderConnectionError } from "../../../src/contracts/providers/connection-failure.js";
+import { CredentialDetectedError } from "../../../src/contracts/security/monitor.js";
+import { CredentialMonitor } from "../../../src/app/security/credential-monitor.js";
 
 describe("isTimeoutError", () => {
   it("returns false for non-errors", () => {
@@ -283,4 +285,27 @@ describe("classifyError — provider 가 알아본 인증 실패 (T-2119)", () =
       expect(classifyError(new ProviderAuthError(message))).toBe("auth");
     },
   );
+});
+
+describe("classifyError — 답에서 잡힌 키 모양 (T-2267)", () => {
+  it("K1 실제 모니터가 던진 오류를 알아본다", () => {
+    let thrown: unknown;
+    try {
+      new CredentialMonitor().scan(`${"sk" + "-ant-"}${"aB3x9Z".repeat(5)}`);
+    } catch (error: unknown) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(CredentialDetectedError);
+    expect(classifyError(thrown)).toBe("credential_in_answer");
+  });
+
+  it.each(["bearer_token", "aws_access_key", "telegram_bot_token"])("K1 패턴 이름과 무관하다: %s", (name) => {
+    expect(classifyError(new CredentialDetectedError(name))).toBe("credential_in_answer");
+  });
+
+  it("K2 비슷한 글의 다른 오류는 이 종류가 아니다", () => {
+    const text = "Credential pattern detected: invalid api key";
+    expect(classifyError(Object.assign(new Error(text), { status: 401 }))).toBe("auth");
+    expect(classifyError(new Error(text))).not.toBe("credential_in_answer");
+  });
 });

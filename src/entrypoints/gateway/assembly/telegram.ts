@@ -126,7 +126,7 @@ function optionalExtractor(extractor: ProjectNameExtractor | undefined): { extra
 export async function assembleTelegram(
   deps: Pick<Foundation, "env" | "logger" | "spongeConfig" | "injectionScan" | "gatewayWorkingDir" | "locale" | "configPath"> &
     Partial<Pick<Foundation, "wakeSignal">> &
-    Pick<State, "runtime" | "projectStore" | "missedInbox" | "deliverMissed" | "prompts"> &
+    Pick<State, "runtime" | "turnPictures" | "projectStore" | "missedInbox" | "deliverMissed" | "prompts" | "builtinSkillService"> &
     Pick<ChannelsAndCron, "channels"> &
     Pick<SessionExecutorAssembly, "sessionExecutor"> &
     Pick<GatewayCore, "ownerCommands"> &
@@ -220,6 +220,9 @@ export async function assembleTelegram(
       recordMissedShown: (sessionKey, missed) => recordOutOfBand.recordInbox(sessionKey, missed),
       // The rest of an owner's reply that could not be sent waits in the same inbox for the next message (T-1518).
       holdUndelivered: createUndeliveredKeeper({ projectStore, missedInbox }),
+      turnPictures: deps.turnPictures,
+      // `/name` of a turned-off bundled skill is answered here, without a run (the CLI's is in `chat.send`).
+      turnedOffSkills: deps.builtinSkillService,
       logger: telegramLogger,
       profilesAccessor,
       configPath: deps.configPath,

@@ -12,8 +12,11 @@ import type { CliText } from "../cli-text.js";
 import { wrappedRows } from "./confirm-fit.js";
 import { MIN_VISIBLE_WIDTH } from "../truncate-to-width.js";
 
+/** What became of a submitted text: `kept` — it could not be sent, so it stays in the input box. */
+export type SubmitOutcome = "taken" | "kept";
+
 type Props = {
-  onSubmit: (text: string) => void;
+  onSubmit: (text: string) => SubmitOutcome;
   onExit: () => void;
   isActive: boolean;
   /** Slash command candidates for typeahead (from SlashCommandHandler.listCommands()). */
@@ -106,10 +109,16 @@ export const MultilineInput = React.memo(function MultilineInput({
   // frozen useInput closure (see the memo/stale-closure note above).
   const submitText = (text: string) => {
     if (!text.trim()) return;
-    historyRef.current.push(text);
     navigatingRef.current = false;
     setCursor(Cursor.empty());
-    onSubmit(text);
+    // Put back here, not through `prefill`: that one lands after a render and would overwrite what the same stdin
+    // chunk typed behind the Enter.
+    if (onSubmit(text) === "kept") {
+      setCursor(Cursor.from(text));
+      historyRef.current.reset();
+      return;
+    }
+    historyRef.current.push(text);
   };
 
   // Outcome of one Enter. With candidates, confirm (built-ins run at once; skills only fill the input

@@ -3,6 +3,7 @@ import { turnWithProjectContext } from "../../../../src/adapters/providers/_comm
 import type { AttemptInput, SentPrompt } from "../../../../src/contracts/execution.js";
 import { GeminiAttemptExecutor } from "../../../../src/adapters/providers/gemini/executor.js";
 import type { ToolRegistry } from "../../../../src/contracts/tools/registry.js";
+import { callParts, geminiChunk, geminiStream } from "../../../fixtures/mock-gemini-stream.js";
 import { allowAllPolicy } from "../../../helpers/allow-all-policy.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
 import { defineTool } from "../../../../src/adapters/tools/define-tool.js";
@@ -11,27 +12,18 @@ import { TEST_TOOL_SECURITY } from "../../../helpers/tool-security.js";
 
 // T-1150 — onPromptSent reports the systemInstruction and contents the SDK actually received, once per attempt.
 
-type GeminiRequest = { contents: Array<{ role: string; parts: Array<{ text?: string }> }> };
+type GeminiRequest = { config: { systemInstruction?: string; tools?: unknown }; contents: Array<{ role: string; parts: Array<{ text?: string }> }> };
 
 const mockGenerateContentStream = vi.fn();
-const mockGetGenerativeModel = vi.fn();
-vi.mock("@google/generative-ai", () => ({
-  GoogleGenerativeAI: vi.fn().mockImplementation(function () {
-    return { getGenerativeModel: mockGetGenerativeModel };
+vi.mock("@google/genai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@google/genai")>()),
+  GoogleGenAI: vi.fn().mockImplementation(function () {
+    return { models: { generateContentStream: mockGenerateContentStream } };
   }),
 }));
 
 function turnOf(calls: Array<{ name: string; args: Record<string, unknown> }>, text = "") {
-  return {
-    stream: (async function* () {
-      yield {
-        text: () => text,
-        functionCalls: () => (calls.length > 0 ? calls : undefined),
-        candidates: [{ finishReason: "STOP", content: { role: "model", parts: [] } }],
-      };
-    })(),
-    response: Promise.resolve({ usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } }),
-  };
+  return geminiStream(geminiChunk([...(text ? [{ text }] : []), ...callParts(calls)], "STOP", { promptTokenCount: 1, candidatesTokenCount: 1 }));
 }
 
 const registry: ToolRegistry = {
@@ -47,7 +39,6 @@ async function run(overrides: Partial<AttemptInput>, turns: ReturnType<typeof tu
     order.push("model");
     return turns.shift();
   });
-  mockGetGenerativeModel.mockImplementation(() => ({ generateContentStream: mockGenerateContentStream }));
   const input: AttemptInput = {
     runId: "r1",
     sessionId: "s1",
@@ -71,7 +62,6 @@ async function run(overrides: Partial<AttemptInput>, turns: ReturnType<typeof tu
 describe("GeminiAttemptExecutor — onPromptSent (T-1150)", () => {
   beforeEach(() => {
     mockGenerateContentStream.mockReset();
-    mockGetGenerativeModel.mockReset();
   });
 
   it("T-1366 systemInstruction(stable 만)과 contents 가 SDK 가 받은 요청과 같다 — model 역할은 assistant 로, variable 은 이번 턴 앞에", async () => {
@@ -86,8 +76,8 @@ describe("GeminiAttemptExecutor — onPromptSent (T-1150)", () => {
       [turnOf([], "done")],
     );
     expect(sent).toHaveLength(1);
-    const { systemInstruction } = mockGetGenerativeModel.mock.calls[0]![0] as { systemInstruction?: string };
     const request = mockGenerateContentStream.mock.calls[0]![0] as GeminiRequest;
+    const { systemInstruction } = request.config;
     expect(sent[0]).toEqual({
       kind: "messages",
       system: [systemInstruction],
@@ -128,8 +118,8 @@ describe("GeminiAttemptExecutor — onPromptSent (T-1150)", () => {
       executeTool: async () => "ok",
     };
     await run({ toolRegistry }, [turnOf([], "done")]);
-    const request = mockGenerateContentStream.mock.calls[0]?.[0] as { tools?: unknown };
-    const tools = JSON.stringify(request.tools);
+    const request = mockGenerateContentStream.mock.calls[0]?.[0] as GeminiRequest;
+    const tools = JSON.stringify(request.config.tools);
     expect(tools).toContain("use write_file");
     expect(tools).toContain("see glob");
     expect(tools).not.toContain("{{tool:");

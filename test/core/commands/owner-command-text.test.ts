@@ -78,7 +78,7 @@ describe("ownerCommandText", () => {
     const ko = ownerCommandText("ko").skills;
     const en = ownerCommandText("en").skills;
     expect(ko.listShared("s")).toMatch(/s .*공용.*읽기 전용/);
-    expect(ko.listBundled("b")).toMatch(/b .*번들.*읽기 전용/);
+    expect(ko.listBundled("b")).toMatch(/b .*내장.*읽기 전용/);
     expect(en.listShared("s")).toMatch(/s .*shared.*read-only/);
     expect(en.listBundled("b")).toMatch(/b .*bundled.*read-only/);
     for (const line of [ko.listShared("s"), ko.listBundled("b"), en.listShared("s"), en.listBundled("b")]) {

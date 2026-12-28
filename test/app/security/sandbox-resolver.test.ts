@@ -12,6 +12,7 @@ import { InMemoryStructuredLogger } from "../../../src/platform/observability/st
 import { ProjectStore } from "../../../src/platform/projects/store.js";
 import { TRUST_CLAMP_RULES } from "../../../src/app/security/tool-capability-tables.js";
 import { decidePathTier } from "../../../src/core/security/path-tier.js";
+import { foldPathName } from "../../../src/core/security/folded-path.js";
 import { NARROWEST_TRUST, type InputTrust } from "../../../src/contracts/projects/context.js";
 import { makeSharedZoneFixture, type SharedZoneFixture } from "../../helpers/shared-zone-fixture.js";
 import { realPrompts } from "../../helpers/prompt-templates.js";
@@ -1789,5 +1790,47 @@ describe("T-1826 EQ-SR 신뢰 등급 셋 × 경계 자리", () => {
     else expect(spec.writePaths).not.toContain(rp(out));
     if (trust === "deferred-owner") expect(grants.readGrants).toContain(rp(out));
     if (trust === "third-party") expect(grants.readGrants).not.toContain(rp(out));
+  });
+});
+
+describe("resolvePathBoundary — 글자 크기만 다른 이름으로도 거부할 경로 (T-2344)", () => {
+  let f: SharedZoneFixture;
+  beforeEach(() => {
+    f = makeSharedZoneFixture();
+  });
+  afterEach(() => f.cleanup());
+
+  const boundaries = () =>
+    [{}, { bypassOn: true }, { trust: "deferred-owner" as const }, { trust: "third-party" as const }].map((options) =>
+      f.boundary({
+        ...options,
+        guideDir: path.join(f.tmp, "guide"),
+        bundledSkillsDir: path.join(f.tmp, "bundled"),
+        tempZoneRoots: [path.join(f.tmp, "zone")],
+        developerCacheFile: path.join(f.tmp, "zone", "marker_db"),
+      }),
+    );
+  /** 전제 — 픽스처의 볼륨이 글자 크기를 가리지 않는다. */
+  const expectIgnoringVolume = () => expect(fs.existsSync(f.homeDir.toUpperCase())).toBe(true);
+
+  it.runIf(process.platform === "darwin")("R-1 쓰기 거부 목록의 모든 경로가 실린다", () => {
+    expectIgnoringVolume();
+    for (const { spec, grants } of boundaries()) {
+      expect(spec.denyWritePaths).toContain(path.join(f.tmp, "zone", "marker_db"));
+      expect((grants.foldedPaths ?? []).map((entry) => entry.path)).toEqual(expect.arrayContaining([...spec.denyWritePaths]));
+    }
+  });
+
+  it.runIf(process.platform === "darwin")("PM-06 R-2 봉인 목록의 모든 경로도 접은 이름과 함께 실린다", () => {
+    expectIgnoringVolume();
+    for (const { spec, grants } of boundaries()) {
+      const folded = grants.foldedPaths ?? [];
+      expect(folded.map((entry) => entry.path)).toEqual(expect.arrayContaining([...spec.denyReadPaths]));
+      for (const entry of folded) expect(entry.key).toBe(foldPathName(entry.path));
+    }
+  });
+
+  it.runIf(process.platform !== "darwin")("R-3 macOS 밖에서는 비어 있다", () => {
+    for (const { grants } of boundaries()) expect(grants.foldedPaths ?? []).toEqual([]);
   });
 });

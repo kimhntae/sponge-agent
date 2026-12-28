@@ -6,7 +6,7 @@
  * state root and every project's state folder and applies `RETENTION_RULES`
  * (`core/system-jobs/retention.ts` — what goes and why).
  *
- * It removes those files, point folders and browser step day folders and drops those history lines, logging per rule and scope what went
+ * It removes those files, point folders and day folders (browser steps, turn pictures) and drops those history lines, logging per rule and scope what went
  * (`system_jobs.retention.removed`, paths relative to the state folder). The first release ran a
  * remove-nothing report mode against real data first (TC-SJOB-09); that check is done, so the mode is gone.
  *
@@ -105,16 +105,18 @@ export function createRetentionJob(deps: RetentionJobDeps): SystemJob<void> {
       const live = new Set(deps.liveSessionKeys().map((key) => skeletonPointFolderName(key)));
       return planSkeletonPointRemovals(names, isSkeletonPointFolderName, live).map((name) => path.join(dir, name));
     }
-    if (rule.target === "browser-steps") {
+    if (rule.target === "browser-steps" || rule.target === "turn-pictures") {
       if (projectId === undefined) return [];
-      const dir = layout.projectState(projectId).browserStepsDir;
+      const state = layout.projectState(projectId);
+      const dir = rule.target === "browser-steps" ? state.browserStepsDir : state.turnPicturesDir;
       return planDateFolderRemovals(files.listFolders(dir, layout.stateDir), rule, nowMs).map((name) => path.join(dir, name));
     }
     return [];
   }
 
-  /** Whether a rule removes whole folders (restore points, browser step days) rather than files. */
-  const removesFolders = (rule: RetentionRule): boolean => rule.target === "skeleton-points" || rule.target === "browser-steps";
+  /** Whether a rule removes whole folders (restore points, day folders) rather than files. */
+  const removesFolders = (rule: RetentionRule): boolean =>
+    rule.target === "skeleton-points" || rule.target === "browser-steps" || rule.target === "turn-pictures";
 
   /** Removes one file or folder; a failure is logged and the file is not counted, the rest go on. */
   function removeOne(rule: RetentionRule, projectId: string | undefined, target: string): boolean {
@@ -150,6 +152,7 @@ export function createRetentionJob(deps: RetentionJobDeps): SystemJob<void> {
       let fileCount = 0;
       let pointCount = 0;
       let stepDayCount = 0;
+      let pictureDayCount = 0;
       let lineCount = 0;
       let errors = 0;
       for (const projectId of [undefined, ...projects]) {
@@ -177,6 +180,7 @@ export function createRetentionJob(deps: RetentionJobDeps): SystemJob<void> {
             });
             if (rule.target === "skeleton-points") pointCount += done.length;
             else if (rule.target === "browser-steps") stepDayCount += done.length;
+            else if (rule.target === "turn-pictures") pictureDayCount += done.length;
             else fileCount += done.length;
           } catch (error) {
             errors += 1;
@@ -186,10 +190,11 @@ export function createRetentionJob(deps: RetentionJobDeps): SystemJob<void> {
       }
       const points = pointCount === 0 ? "" : ` · ${pointCount} restore points`;
       const stepDays = stepDayCount === 0 ? "" : ` · ${stepDayCount} browser step days`;
-      const summary = `delete: ${fileCount} files · ${lineCount} history lines${points}${stepDays}`;
+      const pictureDays = pictureDayCount === 0 ? "" : ` · ${pictureDayCount} picture days`;
+      const summary = `delete: ${fileCount} files · ${lineCount} history lines${points}${stepDays}${pictureDays}`;
       const reason = errors > 0 ? `${errors} scope(s) skipped` : undefined;
       return {
-        outcome: fileCount + lineCount + pointCount + stepDayCount === 0 ? "nothing" : "done",
+        outcome: fileCount + lineCount + pointCount + stepDayCount + pictureDayCount === 0 ? "nothing" : "done",
         summary,
         ...(reason === undefined ? {} : { reason }),
       };

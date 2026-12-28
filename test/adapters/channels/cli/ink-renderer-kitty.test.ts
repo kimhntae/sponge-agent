@@ -20,13 +20,13 @@ const base = { onInput: vi.fn(), onPermissionRespond: noop, onFetchModels: noop,
 const lastOptions = (): unknown => vi.mocked(render).mock.calls.at(-1)?.[1];
 
 describe("T-1954 InkRenderer — kitty keyboard detection is Ink's", () => {
-  it("T5-a the render options ask Ink to detect: exactly { kittyKeyboard: { mode: \"auto\" } }", () => {
+  it("T5-a the render options ask Ink to detect: exactly { kittyKeyboard: { mode: \"auto\" }, incrementalRendering: true }", () => {
     new InkRenderer(base);
-    expect(lastOptions()).toEqual({ kittyKeyboard: { mode: "auto" } });
+    expect(lastOptions()).toEqual({ kittyKeyboard: { mode: "auto" }, incrementalRendering: true });
   });
 
   it("T5-b an extra kittyKeyboard flag from a caller does not turn detection into enabled/disabled", () => {
     new InkRenderer({ ...base, ...({ kittyKeyboard: true } as object) });
-    expect(lastOptions()).toEqual({ kittyKeyboard: { mode: "auto" } });
+    expect(lastOptions()).toEqual({ kittyKeyboard: { mode: "auto" }, incrementalRendering: true });
   });
 });

@@ -4,7 +4,8 @@
  * One attempt of a run: hands it to the executor, normalizes the result, and races it against the run's
  * abort. There is no fallback reply — a run whose executor is not set fails instead of answering on its own.
  */
-import type { AttemptExecutor, AttemptOutput, NoticeCallback, RunDate, SentPrompt, ToolResultCallback } from "../../contracts/execution.js";
+import type { TurnPicture } from "../../contracts/sessions/turn-picture.js";
+import type { AttemptExecutor, AttemptOutput, NoticeCallback, PicturesUnseenReason, RunDate, SentPrompt, ToolResultCallback } from "../../contracts/execution.js";
 import type { StoreSessionKey } from "../../contracts/routing/store-session-key.js";
 import type { RunRecord } from "./run-store.js";
 import type { ToolRegistry } from "../../contracts/tools/registry.js";
@@ -26,6 +27,8 @@ export async function executeRunAttempt(params: {
   model: string;
   /** See `AttemptInput.turn`. */
   turn: string;
+  pictures?: readonly TurnPicture[];
+  onPicturesUnseen?: (reason: PicturesUnseenReason) => void;
   sessionKey: StoreSessionKey;
   abortSignal: AbortSignal;
   onChunk?: (text: string) => void;
@@ -49,6 +52,8 @@ export async function executeRunAttempt(params: {
     provider: params.provider,
     model: params.model,
     turn: params.turn,
+    ...(params.pictures !== undefined ? { pictures: params.pictures } : {}),
+    ...(params.onPicturesUnseen !== undefined ? { onPicturesUnseen: params.onPicturesUnseen } : {}),
     sessionKey: params.sessionKey,
     abortSignal: params.abortSignal,
     onChunk: params.onChunk,
@@ -118,6 +123,10 @@ export type AttemptControlParams = {
   model: string;
   /** See `AttemptInput.turn`. */
   turn: string;
+  /** See `AttemptInput.pictures`. */
+  pictures?: readonly TurnPicture[];
+  /** See `AttemptInput.onPicturesUnseen`. */
+  onPicturesUnseen?: (reason: PicturesUnseenReason) => void;
   sessionKey: StoreSessionKey;
   runAttempt?: AttemptExecutor;
   /** See `AttemptInput.runDate`. */

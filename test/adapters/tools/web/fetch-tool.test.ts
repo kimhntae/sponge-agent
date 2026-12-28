@@ -8,6 +8,9 @@ import { extractInProcess } from "../../../helpers/extract-in-process.js";
 import { createPageExtractor, type PageExtractor } from "../../../../src/adapters/tools/web/page-extractor.js";
 import { listedToolForTest } from "../../../helpers/test-tool-registry.js";
 import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, it, expect, vi } from "vitest";
 import { CITE_SOURCES_HINT } from "../../../../src/adapters/tools/web/shared.js";
 import { DEFAULT_USER_AGENT, createWebFetchTools, webFetchTool, type WebFetchPayload } from "../../../../src/adapters/tools/web/fetch-tool.js";
@@ -752,6 +755,38 @@ describe("web_fetch — HTML 변환의 한도 (T-2067)", () => {
     await expect(reg.executeTool("web_fetch", { url: "https://example.com/c" }, controller.signal)).rejects.toThrow();
     expect(extractPage.mock.calls[0]![0].signal).toBe(controller.signal);
     expect(cache.size).toBe(0);
+  });
+
+  it("HPF-07 도구의 로거가 추출기에 간다 (T-1756)", async () => {
+    const extractPage = vi.fn<PageExtractor>(async () => ({ text: "words", extractor: "readability" }));
+    const { reg, logger } = withExtractor(extractPage, fakeTransport(htmlResponse(SAMPLE_HTML)));
+    await reg.executeTool("web_fetch", { url: "https://example.com/l" }, signal());
+    expect(extractPage.mock.calls[0]![0].logger).toBe(logger);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("HPF-07 자식의 임시 폴더를 지우지 못한 경고는 도구의 로거에 남고 결과는 정상이다", async () => {
+    const tmpRoot = mkdtempSync(path.join(tmpdir(), "sponge-fetch-test-"));
+    try {
+      const extractPage = createPageExtractor({ tmpRoot, onStart: () => chmodSync(tmpRoot, 0o555) });
+      const { reg, logger } = withExtractor(extractPage, fakeTransport(htmlResponse(SAMPLE_HTML)));
+      const result = (await reg.executeTool("web_fetch", { url: "https://example.com/l" }, signal())) as Result;
+      expect(result.error).toBeUndefined();
+      expect(result.extractor).toBe("readability");
+      expect(logger.warn.mock.calls.map(([event]) => event)).toEqual(["web_fetch.extract.tmpdir_cleanup_failed"]);
+    } finally {
+      chmodSync(tmpRoot, 0o755);
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("HPF-08 로거 없는 도구는 logger 를 넘기지 않는다", async () => {
+    const extractPage = vi.fn<PageExtractor>(async () => ({ text: "words", extractor: "readability" }));
+    const reg = new CompositeToolRegistry(
+      createWebFetchTools({}, undefined, { extractPage, guardedFetch: fakeTransport(htmlResponse(SAMPLE_HTML)), cache: new TtlCache<WebFetchPayload>({ maxEntries: 10 }) }),
+    );
+    const result = (await reg.executeTool("web_fetch", { url: "https://example.com/n" }, signal())) as Result;
+    expect(result.text).toBe("words");
+    expect(extractPage.mock.calls[0]![0]).not.toHaveProperty("logger");
   });
 
   it.each(["&#0;", "&#xD800;", "&#x110000;", "&#99999999;"])("HPC-03 og:title 의 %s 는 U+FFFD", async (ref) => {

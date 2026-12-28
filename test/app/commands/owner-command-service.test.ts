@@ -37,6 +37,8 @@ import { pathGrantsText } from "../../../src/contracts/security/path-grants-text
 import type { SessionBypassAdmin } from "../../../src/contracts/security/session-bypass.js";
 import { ownerCommandText } from "../../../src/core/commands/owner-command-text.js";
 import type { SkillApproveError, SkillCatalogItem, SkillDraftAdmin } from "../../../src/contracts/skills/draft-admin.js";
+import { ConfigNewerError, describeConfigWriteRefusal } from "../../../src/platform/config/config-file.js";
+import type { BuiltinSkillAdmin } from "../../../src/contracts/skills/builtin-admin.js";
 import { describeSkillError } from "../../../src/core/skills/skill-error-text.js";
 import { InMemoryStructuredLogger } from "../../../src/platform/observability/structured-logger.js";
 
@@ -695,7 +697,7 @@ describe("skills (T-067)", () => {
     expect(lines).toEqual([T.skills.listActive(2), T.skills.listShared("shared-one"), T.skills.listBundled("bundled-one")]);
     expect(result.text).not.toContain(T.skills.listNone);
     expect(lines[1]).toContain("공용");
-    expect(lines[2]).toContain("번들");
+    expect(lines[2]).toContain("내장");
     expect(lines[1]).not.toMatch(/[✓⚠]/);
   });
 
@@ -753,7 +755,7 @@ describe("skills (T-067)", () => {
     const service = new OwnerCommandService({ locale: "ko", skills: fake, removeProject: noopRemoval });
     const bundled = await service.showSkill(TG_OWNER, TG_KEY, "bn");
     expect(bundled).toMatchObject({ ok: true, tier: "bundled", content: "src:bn" });
-    expect(bundled.text).toContain("읽기 전용 (번들)");
+    expect(bundled.text).toContain("읽기 전용 (내장)");
     expect(bundled.text).not.toContain(T.skills.approveHint("bn"));
     const shared = await service.showSkill(TG_OWNER, TG_KEY, "sh");
     expect(shared.text).toContain("읽기 전용 (공용)");
@@ -819,6 +821,108 @@ describe("skills (T-067)", () => {
       text: describeSkillError(error, "en"),
     });
     expect(s.active).toEqual([]);
+  });
+});
+
+/** 켜고 끄기 대역 — `off` 가 꺼진 이름이다. `weather`·`web-access` 만 내장이다. */
+function builtinFake(initial: string[] = []) {
+  const off = new Set(initial);
+  const names = ["weather", "web-access"];
+  const itemOf = (name: string) => ({ name, enabled: !off.has(name), missingBins: [], missingEnvs: [] });
+  const setEnabled = vi.fn<BuiltinSkillAdmin["setEnabled"]>(async (_key, name, enabled) => {
+    if (!names.includes(name)) return { ok: false, error: { kind: "not_builtin" } };
+    const changed = off.has(name) === enabled;
+    if (enabled) off.delete(name);
+    else off.add(name);
+    return { ok: true, value: { ...itemOf(name), enabled, changed } };
+  });
+  const fake: BuiltinSkillAdmin = { list: async () => names.map(itemOf), isTurnedOff: async (_key, name) => off.has(name), setEnabled };
+  return { fake, off, setEnabled };
+}
+
+describe("/skills on|off (T-2244)", () => {
+  const KEY = "project:alpha:telegram:dm:42";
+  const TG_OTHER_DM: OwnerCommandCaller = { source: "channel-message", trust: { reach: "owner-only", trust: "third-party" } };
+  const serviceWith = (builtinSkills?: BuiltinSkillAdmin, skills?: SkillDraftAdmin, locale: "ko" | "en" = "ko") =>
+    new OwnerCommandService({
+      locale,
+      removeProject: noopRemoval,
+      ...(builtinSkills ? { builtinSkills } : {}),
+      ...(skills ? { skills } : {}),
+    });
+
+  it.each([["그룹", TG_GROUP], ["소유자가 아닌 1:1", TG_OTHER_DM], ["gateway 연결", RPC]] as const)(
+    "S1 %s 호출자는 기능이 있든 없든 거부되고 아무것도 바뀌지 않는다",
+    async (_label, caller) => {
+      const b = builtinFake(["web-access"]);
+      for (const service of [serviceWith(b.fake), serviceWith()]) {
+        for (const [name, enabled] of [["weather", false], ["web-access", true]] as const) {
+          expect(await service.switchSkill(caller, KEY, name, enabled)).toEqual({ ok: false, kind: "forbidden", text: T.skills.ownerDmOnly });
+        }
+      }
+      expect(b.setEnabled).not.toHaveBeenCalled();
+      expect([...b.off]).toEqual(["web-access"]);
+    },
+  );
+
+  it("S2·S8 소유자 1:1 — 이름·상태·대화의 키를 그대로 넘기고, 두 번째는 이미 그 상태라고 답한다", async () => {
+    const b = builtinFake();
+    const service = serviceWith(b.fake);
+    expect(await service.switchSkill(TG_OWNER, KEY, "weather", false)).toMatchObject({ ok: true, text: T.skills.builtin.turnedOff("weather") });
+    expect((await service.switchSkill(TG_OWNER, KEY, "weather", false)).text).toBe(T.skills.builtin.alreadyOff("weather"));
+    expect([...b.off]).toEqual(["weather"]);
+    expect((await service.switchSkill(TG_OWNER, KEY, "weather", true)).text).toBe(T.skills.builtin.turnedOn("weather"));
+    expect(b.setEnabled.mock.calls).toEqual([[KEY, "weather", false], [KEY, "weather", false], [KEY, "weather", true]]);
+  });
+
+  it.each(["ko", "en"] as const)("S3 내장이 아닌 이름은 CLI 와 같은 문장으로 거절한다 — %s", async (locale) => {
+    expect(await serviceWith(builtinFake().fake, undefined, locale).switchSkill(TG_OWNER, KEY, "mine", false)).toEqual({
+      ok: false, kind: "invalid", text: describeSkillError({ kind: "not_builtin" }, locale),
+    });
+  });
+
+  it.each(["ko", "en"] as const)("S4 설정 쓰기가 거부되면 그 이유를 답한다 — %s", async (locale) => {
+    const error = new ConfigNewerError("/c/sponge.json", 9, 1);
+    const b = builtinFake();
+    b.setEnabled.mockRejectedValue(error);
+    const result = await serviceWith(b.fake, undefined, locale).switchSkill(TG_OWNER, KEY, "weather", false);
+    expect(result).toEqual({ ok: false, kind: "invalid", text: describeConfigWriteRefusal(error, locale) });
+    if (locale === "en") expect(result.text).not.toMatch(/[가-힣]/);
+  });
+
+  it("S5 다른 오류는 그대로 던진다", async () => {
+    const b = builtinFake();
+    const error = new Error("disk");
+    b.setEnabled.mockRejectedValue(error);
+    await expect(serviceWith(b.fake).switchSkill(TG_OWNER, KEY, "weather", false)).rejects.toBe(error);
+  });
+
+  it("S6 필요한 서비스가 없는 명령만 미제공이다", async () => {
+    const drafts = serviceWith(undefined, skillsFake({ active: ["a"] }).fake);
+    expect(await drafts.switchSkill(TG_OWNER, KEY, "weather", false)).toEqual({ ok: false, kind: "unavailable", text: T.unavailable.skills });
+    expect((await drafts.listSkills(TG_OWNER, KEY)).ok).toBe(true);
+    expect(drafts.available.skills).toBe(true);
+    const switches = serviceWith(builtinFake().fake);
+    expect((await switches.switchSkill(TG_OWNER, KEY, "weather", false)).ok).toBe(true);
+    expect(switches.available.skills).toBe(false);
+  });
+
+  it("S7 꺼짐 줄은 목록과 승인 뒤 목록에서 같다", async () => {
+    const service = serviceWith(builtinFake(["weather"]).fake, skillsFake({ pending: ["x"] }).fake);
+    const approved = await service.approveSkill(TG_OWNER, KEY, "x");
+    const listed = await service.listSkills(TG_OWNER, KEY);
+    expect(listed.text).toContain(T.skills.builtin.listBuiltinOff("weather"));
+    expect(approved.text).toBe(`${T.skills.approved("x")}\n\n${T.skills.approvedNow}\n${listed.text}`);
+  });
+
+  it("S9 web-access 를 끌 때만 경고하고 되묻지 않는다", async () => {
+    const b = builtinFake();
+    const service = serviceWith(b.fake);
+    const caution = T.skills.builtin.cautionWebAccess;
+    expect((await service.switchSkill(TG_OWNER, KEY, "web-access", false)).text).toContain(caution);
+    expect(b.setEnabled).toHaveBeenCalledTimes(1);
+    expect((await service.switchSkill(TG_OWNER, KEY, "web-access", true)).text).not.toContain(caution);
+    expect((await service.switchSkill(TG_OWNER, KEY, "weather", false)).text).not.toContain(caution);
   });
 });
 
@@ -1022,13 +1126,15 @@ describe("하위 명령 메서드의 순서 (T-121 D4)", () => {
       await service.listSkills(TG_GROUP, TG_DM_KEY),
       await service.showSkill(TG_GROUP, TG_DM_KEY, "x"),
       await service.approveSkill(TG_GROUP, TG_DM_KEY, "x"),
+      await service.switchSkill(TG_GROUP, TG_DM_KEY, "x", false),
     ];
     expect(refused.map((r) => (r.ok ? "ok" : r.kind))).toEqual(Array(refused.length).fill("forbidden"));
   });
 
   it("S-M1 기능이 있어도 거부되면 하위 서비스(저장소·관리자) 호출 0회", async () => {
-    const f = full();
-    const spies = [vi.spyOn(f.grants, "revoke"), vi.spyOn(f.grants, "list"), vi.spyOn(f.bypass, "set"), vi.spyOn(f.bypass, "isOn")];
+    const builtin = builtinFake();
+    const f = full({ builtinSkills: builtin.fake });
+    const spies = [builtin.setEnabled, vi.spyOn(f.grants, "revoke"), vi.spyOn(f.grants, "list"), vi.spyOn(f.bypass, "set"), vi.spyOn(f.bypass, "isOn")];
     const s = f.service;
     s.listGrants(TG_GROUP, TG_DM_KEY);
     s.revokeGrant(TG_GROUP, TG_DM_KEY, 1);
@@ -1042,6 +1148,7 @@ describe("하위 명령 메서드의 순서 (T-121 D4)", () => {
     await s.listSkills(TG_GROUP, TG_DM_KEY);
     s.showSkill(TG_GROUP, TG_DM_KEY, "x");
     s.approveSkill(TG_GROUP, TG_DM_KEY, "x");
+    await s.switchSkill(TG_GROUP, TG_DM_KEY, "weather", false);
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     expect(f.structure.calls).toEqual([]);
     expect(f.project.calls).toEqual([]);

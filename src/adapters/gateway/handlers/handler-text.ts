@@ -25,6 +25,11 @@ function build(locale: Locale) {
       missedFileTerminal: (path: string): string => fillTemplate(c.session.missedFileTerminal, { path }),
     },
 
+    skill: {
+      /** `chat.send` with `/name` of a bundled skill the owner turned off. */
+      turnedOff: (name: string): string => fillTemplate(c.skill.turnedOff, { name }),
+    },
+
     context: {
       unavailable: c.context.unavailable,
       /** The session executor is not assembled yet (a request that arrived during startup). */

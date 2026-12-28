@@ -15,6 +15,7 @@ import { closeSync, constants as fsConstants, openSync, rmSync, unlinkSync } fro
 import { Socket } from "node:net";
 import path from "node:path";
 import { errorMessage } from "../../contracts/errors.js";
+import { osCommandEnv } from "../config/os-command-env.js";
 
 /** `mkfifo` is a single syscall; anything longer means something is wrong with the host. */
 const MKFIFO_TIMEOUT_MS = 5_000;
@@ -30,11 +31,19 @@ export class KernelPipeError extends Error {
 /** One kernel pipe: the reader stays with the caller, the write end goes to the child. */
 export type KernelPipe = { readonly reader: Socket; readonly writeFd: number };
 
-/** Makes a FIFO named `<name>.fifo` under `dir` with the `mkfifo` program, opens both ends and removes the name. */
+/**
+ * Makes a FIFO named `<name>.fifo` under `dir` with the `mkfifo` program, opens both ends and removes the name.
+ * `mkfifo` is a path or a bare name; the program gets `PATH` for the latter and starts in `/`, hence the absolute FIFO path.
+ */
 export function makeKernelPipe(mkfifo: string, dir: string, name: string): KernelPipe {
-  const fifo = path.join(dir, `${name}.fifo`);
+  const fifo = path.resolve(dir, `${name}.fifo`);
   try {
-    execFileSync(mkfifo, ["-m", "600", fifo], { stdio: "ignore", timeout: MKFIFO_TIMEOUT_MS });
+    execFileSync(mkfifo, ["-m", "600", fifo], {
+      cwd: "/",
+      env: osCommandEnv(["PATH"]),
+      stdio: "ignore",
+      timeout: MKFIFO_TIMEOUT_MS,
+    });
   } catch (error) {
     throw new KernelPipeError(`mkfifo failed: ${errorMessage(error)}`);
   }

@@ -48,6 +48,7 @@ async function runWith(results: Record<string, unknown>, firstTurn: TurnSpec, re
     providerName: "fake",
     logger,
     callModel: async (turn) => turnOf(turn === 0 ? firstTurn : { text: "done", toolCalls: [] }),
+    replaceTurn: () => undefined,
     withdrawToolResults: () => undefined,
     submitToolResults: (executed) => {
       submitted.push(executed);
@@ -118,6 +119,7 @@ describe("runToolLoop — ToolOutcome 을 싣는다 (T-1217)", () => {
             ? { text: "", toolCalls: [{ id: "bad", name: "noop", input: {}, argsError: "Unexpected token" }, call("good", "a")] }
             : { text: "done", toolCalls: [] },
         ),
+      replaceTurn: () => undefined,
       withdrawToolResults: () => undefined,
       submitToolResults: (executed) => {
         submitted.push(executed);

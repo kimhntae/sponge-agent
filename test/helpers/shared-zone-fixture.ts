@@ -7,6 +7,7 @@ import type { InputTrust } from "../../src/contracts/projects/context.js";
 import type { ProjectManifest } from "../../src/contracts/projects/manifest.js";
 import type { PathGrant, PathTierDecision } from "../../src/contracts/security/path-tier.js";
 import { dataLayout } from "../../src/core/config/data-layout.js";
+import type { StructuredLogger } from "../../src/platform/observability/structured-logger.js";
 import { cleanupDir, makeTempDirOutsideTmp } from "./temp-dir.js";
 import { seedInstructionFiles } from "./project-seed.js";
 
@@ -52,11 +53,20 @@ export interface SharedZoneFixture {
     permanentGrants?: readonly PathGrant[];
     /** 임시 구역 루트(명세 PM-23) — 주지 않으면 없다. */
     tempZoneRoots?: readonly string[];
+    /** 쓰기를 늘 막는 개발 도구 캐시(T-2331) — 표지 파일 경로만 준다. 주지 않으면 없다. */
+    developerCacheFile?: string;
+    /** 구역 루트마다 쓰기를 늘 막는 코드 캐시 폴더 이름(T-2345) — 주지 않으면 없다. */
+    tempCodeCacheNames?: readonly string[];
+    /** 에이전트 셸의 `$TMPDIR` 폴더(T-2345) — 주지 않으면 없다. */
+    agentTempDir?: string | null;
     /** 가이드 문서·번들 스킬 위치(명세 PM-21·PM-22) — 주지 않으면 없다. */
     guideDir?: string;
     bundledSkillsDir?: string;
     /** 셸 커널 백엔드(T-1162) — 주지 않으면 없다(좁힌 세션의 셸 네트워크는 닫힘). */
     shellBackend?: SandboxBackend;
+    /** 승인한 경로를 다른 글자 크기로도 여는지(T-2347) — 주지 않으면 파일 시스템에 묻는다. */
+    everyLetterCaseOpens?: (target: string) => boolean;
+    logger?: StructuredLogger;
   }): ResolvedPathBoundary;
   cleanup(): void;
 }
@@ -122,7 +132,12 @@ export function makeSharedZoneFixture(): SharedZoneFixture {
         bundledSkillsDir: options.bundledSkillsDir ?? null,
         ...(options.sessionGrants ? { sessionGrants: options.sessionGrants } : {}),
         ...(options.tempZoneRoots ? { tempZoneRoots: options.tempZoneRoots } : {}),
+        ...(options.developerCacheFile ? { developerCacheFile: options.developerCacheFile } : {}),
+        ...(options.tempCodeCacheNames ? { tempCodeCacheNames: options.tempCodeCacheNames } : {}),
+        ...(options.agentTempDir === undefined ? {} : { agentTempDir: options.agentTempDir }),
         ...(options.shellBackend ? { shellBackend: options.shellBackend } : {}),
+        ...(options.everyLetterCaseOpens ? { everyLetterCaseOpens: options.everyLetterCaseOpens } : {}),
+        ...(options.logger ? { logger: options.logger } : {}),
       }),
     cleanup: () => cleanupDir(tmp),
   };

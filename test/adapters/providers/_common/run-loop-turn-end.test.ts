@@ -52,6 +52,7 @@ async function runTurns(turns: (turn: number) => ToolLoopTurn) {
       calls += 1;
       return turns(turn);
     },
+    replaceTurn: () => undefined,
     withdrawToolResults: () => undefined,
     submitToolResults: (e) => {
       submitted.push(e);

@@ -5,7 +5,9 @@
  * 실제 조립(`createSessionAwareExecutor` → `tools.ts` → bash 레지스트리)에 대역 셸 매니저와 대역 스킬 로더를 넣고,
  * 매니저가 받은 env 로 확인한다. 배선이 빠지면 조용히 모든 비밀이 빠져 스킬만 깨지므로 조립 경로로 본다.
  */
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { SkillLoader } from "../../../src/platform/skills/loader.js";
+import { testApprovalsFileFor } from "../../helpers/skill-approvals.js";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,18 +51,22 @@ const skill = (name: string, env?: string[]) => ({
   metadata: env ? { sponge: { requires: { env } } } : {},
 });
 
-function harness() {
+function harness(realLoader?: SkillLoader) {
+  const shellWithdrawn: (ReadonlySet<string> | undefined)[] = [];
   const shellEnvs: (NodeJS.ProcessEnv | undefined)[] = [];
   const fakeShell = {
     cwd: base,
     execute: async () => ({ stdout: "ok", stderr: "", exitCode: 0, cwd: base }),
   };
   const shellManager = {
-    getOrCreate: (_key: string, opts?: { env?: NodeJS.ProcessEnv }) => {
+    getOrCreate: (_key: string, opts?: { env?: NodeJS.ProcessEnv; withdrawnEnv?: ReadonlySet<string> }) => {
       shellEnvs.push(opts?.env);
+      shellWithdrawn.push(opts?.withdrawnEnv);
       return fakeShell;
     },
     consumeBoundaryRestart: () => false,
+    consumeEndedRestart: () => false,
+    consumeClosedRestart: () => false,
     runOnce: async () => ({ stdout: "ok", stderr: "", exitCode: 0, cwd: base }),
   } as unknown as PersistentShellManager;
   const loadCalls: ({ projectSkillsDir?: string } | undefined)[] = [];
@@ -74,6 +80,7 @@ function harness() {
       return overrides?.projectSkillsDir ? (bySkillsDir[overrides.projectSkillsDir] ?? []) : [];
     },
     findEligibleSkill: async () => undefined,
+    withdrawnEnvNames: async () => new Set<string>(),
   };
   const logger = new InMemoryStructuredLogger();
   const pending: Array<(out: AttemptOutput) => void> = [];
@@ -94,6 +101,8 @@ function harness() {
       gatewayPort: 39217,
       guideDir: null,
       bundledSkillsDir: null,
+      developerCacheFile: null,
+      tempCodeCacheNames: [],
     },
     router: {
       execute: () => new Promise<AttemptOutput>((resolve) => pending.push(resolve)),
@@ -102,17 +111,17 @@ function harness() {
     logger,
     shellManager,
     permissionGate: { checkTool: async () => ({ verdict: "allow" }) } as unknown as BashPermissionGate,
-    skillLoader: skillLoader as never,
+    skillLoader: realLoader ?? (skillLoader as never),
     projectSkillsDirFor: (key: string) => (key.includes(":a:") ? skillsA : skillsB),
     claimedByChannel: () => false,
     channelConversationLabel: () => "Telegram",
     channelDrawsTables: () => false,
     ownerCommands: [],
   });
-  return { bundle, shellEnvs, loadCalls, pending };
+  return { bundle, shellEnvs, shellWithdrawn, loadCalls, pending };
 }
 
-function runInput(sessionKey: string): AttemptInput {
+function runInput(sessionKey: string, trust: "live-owner" | "deferred-owner" = "live-owner"): AttemptInput {
   return {
     runId: "run",
     sessionId: "s",
@@ -122,12 +131,12 @@ function runInput(sessionKey: string): AttemptInput {
     history: [], turn: "m",
     sessionKey: normalizeStoreSessionKey(sessionKey),
     abortSignal: new AbortController().signal,
-    sessionTrust: { reach: "owner-only", trust: "live-owner" },
+    sessionTrust: { reach: "owner-only", trust },
   };
 }
 
-async function bashOnce(h: ReturnType<typeof harness>, key: string): Promise<void> {
-  const run = h.bundle.execute(runInput(key));
+async function bashOnce(h: ReturnType<typeof harness>, key: string, trust?: "deferred-owner"): Promise<void> {
+  const run = h.bundle.execute(runInput(key, trust));
   await tick();
   const ctx = h.bundle.getSessionToolContext(key, signal());
   await ctx.registry.executeTool("bash", { command: "echo hi" }, signal());
@@ -155,5 +164,68 @@ describe("bash 셸 env — 세션 스킬의 requires.env 배선 (T-097)", () => 
     const env = h.shellEnvs[0]!;
     expect(env["BRAVE_API_KEY"]).toBe("fake-brave");
     expect("OPENAI_API_KEY" in env).toBe(false);
+  });
+});
+
+describe("bash 셸 env — 끈 내장 스킬의 키 (T-2233)", () => {
+  const KEY = "T2233_SKILL_KEY";
+  const BIN = "t2233-no-such-bin";
+  const OWNER = "project:a:cli:1";
+  const requires = (over: { env?: string[]; bins?: string[] }) => `metadata: ${JSON.stringify({ sponge: { requires: over } })}\n`;
+  const NEEDS = requires({ env: [KEY] });
+  const NEEDS_UNMET = requires({ env: [KEY], bins: [BIN] });
+
+  function put(dir: string, name: string, metadata = ""): void {
+    mkdirSync(path.join(dir, name), { recursive: true });
+    writeFileSync(path.join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: d\n${metadata}---\n\n본문\n`);
+    if (dir === skillsA) writeFileSync(testApprovalsFileFor(dir), JSON.stringify({ [name]: { approvedAt: "2026-11-09T00:00:00.000Z" } }));
+  }
+  const tier = (name: "bundled" | "user") => path.join(base, name);
+
+  /** 실제 로더로 조립하고 `off` 를 끈 채 bash 를 한 번 부른 뒤, 셸이 받은 것을 돌려준다. */
+  async function shellWith(off: string[], trust?: "deferred-owner") {
+    const loader = new SkillLoader({
+      approvalsFileFor: testApprovalsFileFor,
+      bundledSkillsDir: tier("bundled"),
+      userSkillsDir: tier("user"),
+      disabledSkills: async () => new Set(off),
+    });
+    const h = harness(loader);
+    await bashOnce(h, OWNER, trust);
+    expect(h.shellEnvs.length).toBe(1);
+    return { value: h.shellEnvs[0]![KEY], hasSecret: "ANTHROPIC_API_KEY" in h.shellEnvs[0]!, withdrawn: [...(h.shellWithdrawn[0] ?? [])] };
+  }
+  beforeEach(() => vi.stubEnv(KEY, "fake-key"));
+
+  it("T-2233 B2 켜져 있으면 값이 있고 끄면 없다", async () => {
+    put(tier("bundled"), "s", NEEDS);
+    expect(await shellWith([])).toMatchObject({ value: "fake-key", withdrawn: [] });
+    expect(await shellWith(["s"])).toMatchObject({ value: undefined, withdrawn: [KEY] });
+  });
+
+  it.each(["bundled", "project"] as const)("T-2233 B4 다른 적격 스킬(%s)이 같은 키를 요구하면 남는다", async (other) => {
+    put(tier("bundled"), "s", NEEDS);
+    const dir = other === "bundled" ? tier("bundled") : skillsA;
+    put(dir, "t", NEEDS);
+    expect((await shellWith(["s"])).value).toBe("fake-key");
+    put(dir, "t", NEEDS_UNMET);
+    expect((await shellWith(["s"])).value).toBeUndefined();
+  });
+
+  it("T-2233 B7 예약 실행의 좁힌 셸도 같다 — sponge 비밀은 어느 쪽에도 없다", async () => {
+    put(tier("bundled"), "s", NEEDS);
+    expect(await shellWith([], "deferred-owner")).toMatchObject({ value: "fake-key", hasSecret: false });
+    expect(await shellWith(["s"], "deferred-owner")).toMatchObject({ value: undefined, hasSecret: false });
+  });
+
+  it.each(["user", "project"] as const)("T-2233 B8 %s 스킬이 덮은 내장을 끄면 덮은 쪽이 요구할 때만 키가 남는다", async (over) => {
+    put(tier("bundled"), "s", NEEDS);
+    const dir = over === "user" ? tier("user") : skillsA;
+    put(dir, "s");
+    expect((await shellWith(["s"])).value).toBeUndefined();
+    put(dir, "s", NEEDS);
+    expect((await shellWith(["s"])).value).toBe("fake-key");
+    put(dir, "s", NEEDS_UNMET);
+    expect((await shellWith(["s"])).value).toBeUndefined();
   });
 });

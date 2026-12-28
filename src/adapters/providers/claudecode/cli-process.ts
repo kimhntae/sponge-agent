@@ -13,10 +13,17 @@
  * **One listener at a time.** The executor sets the listener for the turn it runs and clears it when the turn settles.
  * A line or an exit that arrives with no listener goes to `onIdle` instead: a kept process that talks or ends between
  * turns is no longer known to match sponge's record, and its owner discards it.
+ *
+ * **A spawn that fails is heard, never thrown** — at the file descriptor limit too, where the child has no streams
+ * (`pipeless-child.ts`): the reason comes to the listener's `error`, and until then writes go nowhere. So the owner
+ * always holds a process to let go, with the tool token and temp files that go with it (T-2355).
  */
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { Utf8Lines } from "../../../core/text/utf8-lines.js";
+import { processSearchPath } from "../../../platform/config/search-path.js";
+import { pipelessError } from "../../../platform/process/pipeless-child.js";
+import { resolveTrustedCommand } from "../../../platform/process/resolve-command.js";
 
 /** What the turn being read hears from the process. */
 export type CliProcessListener = {
@@ -33,19 +40,31 @@ export type CliProcessListener = {
 /** Why a process with no listener drew attention: it wrote a line, or it ended. */
 export type CliIdleEvent = "line" | "exited";
 
+/**
+ * What `forceKill` came to. `gone`: nothing was sent, because the process has ended or was already sent SIGKILL.
+ * `failed`: the signal could not be sent, so the process may still be running.
+ */
+export type ForceKillOutcome = "gone" | "killed" | "failed";
+
 export type CliProcessOptions = {
   readonly args: readonly string[];
-  readonly cwd: string | undefined;
+  /** The folder `claude` starts in. Required: without one it would take the gateway's own (T-2314). */
+  readonly cwd: string;
   readonly env: NodeJS.ProcessEnv;
 };
 
 export class CliProcess {
-  private readonly child: ChildProcessWithoutNullStreams;
+  private readonly child: ChildProcess;
+  /** Undefined when the process never started for want of file descriptors. */
+  private readonly stdin: ChildProcessWithoutNullStreams["stdin"] | undefined;
   private listener: CliProcessListener | undefined;
   private readonly stdoutLines = new Utf8Lines();
   private readonly stderrDecoder = new StringDecoder("utf8");
   private stderrTailValue = "";
   private closed = false;
+  /** The process itself has ended; `close` comes later, once its output streams are closed too. */
+  private ended = false;
+  private forceKilled = false;
   /** Set by the owner of a kept process; called at most once per idle event kind. */
   onIdle: ((event: CliIdleEvent) => void) | undefined;
   /** Resolves once the process is gone (closed or failed to spawn). */
@@ -56,22 +75,19 @@ export class CliProcess {
    * later ticks, so nothing can be heard before it.
    */
   constructor(options: CliProcessOptions) {
-    this.child = spawn("claude", [...options.args], {
+    const child = spawn(resolveTrustedCommand("claude", processSearchPath()), [...options.args], {
       stdio: ["pipe", "pipe", "pipe"],
       env: options.env,
-      // If unset (the assembly path does not know the project), the process default applies, not home.
-      ...(options.cwd ? { cwd: options.cwd } : {}),
+      cwd: options.cwd,
     });
+    this.child = child;
     // A spawn that fails emits `error` and may never emit `close`.
     this.exited = new Promise<void>((done) => {
       this.child.once("close", () => done());
       this.child.once("error", () => done());
     });
-    this.child.stdout.on("data", (chunk: Buffer) => this.onStdout(chunk));
-    this.child.stderr.on("data", (chunk: Buffer) => {
-      // Normal output arrives through the stdout JSON stream; stderr is for diagnostics and errors.
-      // Only the last 2KB is kept, and it is exposed to the user on failure.
-      this.stderrTailValue = (this.stderrTailValue + this.stderrDecoder.write(chunk)).slice(-2000);
+    this.child.once("exit", () => {
+      this.ended = true;
     });
     this.child.on("error", (err) => {
       const listener = this.listener;
@@ -87,8 +103,20 @@ export class CliProcess {
       if (listener) listener.close(code);
       else this.onIdle?.("exited");
     });
+    if (pipelessError(child) !== null) {
+      // No process either, so there is nothing for `forceKill` to end.
+      this.ended = true;
+      return;
+    }
+    child.stdout.on("data", (chunk: Buffer) => this.onStdout(chunk));
+    child.stderr.on("data", (chunk: Buffer) => {
+      // Normal output arrives through the stdout JSON stream; stderr is for diagnostics and errors.
+      // Only the last 2KB is kept, and it is exposed to the user on failure.
+      this.stderrTailValue = (this.stderrTailValue + this.stderrDecoder.write(chunk)).slice(-2000);
+    });
+    this.stdin = child.stdin;
     // The CLI can die before the prompt is fully written; the resulting EPIPE is an unhandled `error` event otherwise.
-    this.child.stdin.on("error", (err: Error) => {
+    child.stdin.on("error", (err: Error) => {
       this.listener?.inputError(err);
     });
   }
@@ -109,16 +137,28 @@ export class CliProcess {
   }
 
   write(text: string): void {
-    this.child.stdin.write(text, "utf8");
+    this.stdin?.write(text, "utf8");
   }
 
   /** Closes stdin: the CLI ends once it has answered what it read. */
   endInput(): void {
-    this.child.stdin.end();
+    this.stdin?.end();
   }
 
   kill(): void {
     this.child.kill();
+  }
+
+  /**
+   * Ends the process at once (SIGKILL), for a stopping Gateway: a CLI left running could write its session record again
+   * after it was removed (T-2278). The signal goes to this child only — never its process group, never a name — and
+   * through the child handle, which sends nothing once the child has ended, so a reused pid is never hit.
+   */
+  forceKill(): ForceKillOutcome {
+    if (this.closed || this.ended || this.forceKilled) return "gone";
+    if (!this.child.kill("SIGKILL")) return "failed";
+    this.forceKilled = true;
+    return "killed";
   }
 
   private onStdout(chunk: Buffer): void {

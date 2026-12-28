@@ -10,7 +10,7 @@ import type { SessionTrust } from "../../../../contracts/projects/context.js";
 import type { RunEndSummary } from "../renderer.js";
 import type { ChatEntry } from "./ChatLog.js";
 import type { SkillCatalogEntry } from "../slash-handler.js";
-import type { SkillPickerEntry } from "./SkillPicker.js";
+import type { BuiltinPickerEntry, SkillPickerEntry } from "./SkillPicker.js";
 import type { SessionPickerEntry } from "./SessionPicker.js";
 import { isSkipDryRun, type ConfirmQuestion } from "./ConfirmDialog.js";
 
@@ -166,6 +166,7 @@ export type ReplState = {
   workspaceDir: string | undefined;
   /**
    * Original message blocked by a defaultModel mismatch; re-sent automatically after reselecting a model.
+   * One at a time: another blocked message replaces it, and the screen says so (`replacedHeldEntries`).
    * `lineDropped` is set when its line was a queued one, taken off the queue on the refusal (T-430): the
    * re-send then draws a new line, since none is left on screen.
    */
@@ -225,6 +226,11 @@ export type ReplAction =
   | { type: "CONFIRM_DISMISS" }
   | { type: "SYSTEM_MESSAGE"; text: string; severity?: "info" | "warning"; toolResultText?: string }
   | { type: "ADD_USER_ENTRY"; text: string }
+  /**
+   * The message whose line was just added could not be sent and stays in the input box (T-2273): the line is taken
+   * back. Dispatched in the same key event as `ADD_USER_ENTRY`, so the two render as one and the line is never printed.
+   */
+  | { type: "USER_ENTRY_NOT_SENT"; text: string }
   | { type: "ADD_SYSTEM_ENTRY"; text: string; severity?: "info" | "warning" }
   /**
    * This window is now on another conversation (T-1228): its own `/clear` or `/resume`, a `/project` switch or
@@ -249,7 +255,8 @@ export type ReplAction =
   | { type: "SKILL_CATALOG_SET"; skills: SkillCatalogEntry[] }
   /** Puts `text` in the input box, replacing what is there. */
   | { type: "INPUT_PREFILL"; text: string }
-  | { type: "SKILL_PICKER_PICK"; name: string; tier: "active" | "pending" }
+  | { type: "SKILL_PICKER_PICK"; name: string; tier: SkillPickerEntry["tier"] }
+  | { type: "SKILL_PICKER_SWITCHED"; skill: BuiltinPickerEntry }
   | {
       type: "DEFAULT_MODEL_MISMATCH_BLOCKED";
       savedProfileId: string;
@@ -462,6 +469,19 @@ export function createReplReducer(text: CliText["repl"]): (state: ReplState, act
 
 function systemEntry(text: string): ChatEntry {
   return { id: crypto.randomUUID(), type: "system", text };
+}
+
+/**
+ * The lines that say a held-back message will not be sent, when another blocked message takes its place (T-2277):
+ * only one is held, so the earlier one would vanish without a word. A queued line the refusal took off the screen
+ * comes back above the notice, since no re-send draws it again. Nothing was held → no lines.
+ */
+function replacedHeldEntries(held: ReplState["pendingModelMismatch"], text: CliText["repl"]): ChatEntry[] {
+  if (held === null) return [];
+  const notice = systemEntry(`⚠️ ${text.heldMessageReplaced}`);
+  return held.lineDropped === true
+    ? [{ id: crypto.randomUUID(), type: "user", text: held.originalMessage }, notice]
+    : [notice];
 }
 
 /**
@@ -750,6 +770,11 @@ function reduce(text: CliText["repl"], state: ReplState, action: ReplAction): Re
       };
     case "ADD_USER_ENTRY":
       return { ...state, entries: [...state.entries, { id: crypto.randomUUID(), type: "user", text: action.text }] };
+    case "USER_ENTRY_NOT_SENT": {
+      const last = state.entries.at(-1);
+      if (last?.type !== "user" || last.text !== action.text) return state;
+      return { ...state, entries: state.entries.slice(0, -1) };
+    }
     case "ADD_SYSTEM_ENTRY":
       return {
         ...state,
@@ -818,11 +843,19 @@ function reduce(text: CliText["repl"], state: ReplState, action: ReplAction): Re
       return { ...state, inputPrefill: nextPrefill(state, action.text) };
     case "SKILL_PICKER_CLOSE":
       return closeModal(state, "skill-picker");
+    case "SKILL_PICKER_SWITCHED": {
+      // Only the built-in row of that name changes (a project skill may share it). A closed picker stays closed.
+      const { modal } = state;
+      if (modal?.kind !== "skill-picker") return state;
+      const isThatRow = (s: SkillPickerEntry) => s.tier === "builtin" && s.name === action.skill.name;
+      if (!modal.skills.some(isThatRow)) return state;
+      return { ...state, modal: { ...modal, skills: modal.skills.map((s) => (isThatRow(s) ? action.skill : s)) } };
+    }
     case "SKILL_PICKER_PICK":
       // Choices arriving late for a closed picker are ignored. A draft cannot run, so the input box
       // is left alone and the caller shows the original text and approval notice with `show`.
       if (state.modal?.kind !== "skill-picker") return state;
-      return action.tier === "active"
+      return action.tier !== "pending"
         ? {
             ...state,
             modal: null,
@@ -841,6 +874,7 @@ function reduce(text: CliText["repl"], state: ReplState, action: ReplAction): Re
         },
         entries: [
           ...state.entries,
+          ...replacedHeldEntries(state.pendingModelMismatch, text),
           {
             id: crypto.randomUUID(),
             type: "system" as const,

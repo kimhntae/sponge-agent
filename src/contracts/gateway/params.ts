@@ -282,25 +282,30 @@ export function parseChatSendParams(params: unknown): ParsedParams<ChatSendParam
 
 /**
  * `skill.new` asks the Gateway to put the "draft skill <name>" turn into the session. The client sends only the
- * name: the sentence names a tool, and only the Gateway knows the name the session's model calls it by.
+ * name and `purpose`: the sentence names a tool, and only the Gateway knows the name the session's model calls it by.
+ * `purpose` is what the user wrote after the name, trimmed; blank counts as absent. An older client never sends it.
  */
 export type SkillNewParams = {
   readonly sessionKey: string;
   readonly name: string;
+  readonly purpose?: string;
 };
 
 export function parseSkillNewParams(params: unknown): ParsedParams<SkillNewParams> {
   if (!isRecord(params)) {
     return fail("skill.new params must be an object");
   }
-  const { sessionKey, name } = params;
+  const { sessionKey, name, purpose } = params;
   if (!isFilled(sessionKey)) {
     return fail("skill.new requires sessionKey");
   }
   if (!isFilled(name)) {
     return fail("skill.new requires name");
   }
-  return ok({ sessionKey, name });
+  if (purpose !== undefined && typeof purpose !== "string") {
+    return fail("skill.new purpose must be a string");
+  }
+  return ok({ sessionKey, name, ...(isFilled(purpose) ? { purpose: purpose.trim() } : {}) });
 }
 
 export function parseChatAbortParams(params: unknown): ParsedParams<{ sessionKey: string; reason?: string }> {

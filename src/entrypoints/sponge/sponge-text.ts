@@ -63,6 +63,11 @@ function build(locale: Locale) {
     help: (configFile: string): string =>
       fillTemplate(c.help, { providerEnvLines: helpProviderEnvLines, configFile }),
 
+    chat: {
+      ...c.chat,
+      cliStartFailed: (error: string): string => fillTemplate(c.chat.cliStartFailed, { error }),
+    },
+
     entry: {
       ...c.entry,
       unknownCommand: (command: string): string => fillTemplate(c.entry.unknownCommand, { command }),

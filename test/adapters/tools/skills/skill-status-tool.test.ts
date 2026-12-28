@@ -43,7 +43,7 @@ const entry = (source: SkillEntry["source"]): SkillEntry => ({
   source,
 });
 const loaderWith = (entries: SkillEntry[]): SkillLoaderType =>
-  ({ findEligibleSkill: async (name: string) => entries.find((e) => e.name === name) }) as unknown as SkillLoaderType;
+  ({ findEligibleSkill: async (name: string) => entries.find((e) => e.name === name), isSkillTurnedOff: async () => false }) as unknown as SkillLoaderType;
 /** The real loader over this project root — so the answer follows the disk, as in a session. */
 const realLoader = () =>
   new SkillLoader({ approvalsFileFor: testApprovalsFileFor, bundledSkillsDir: path.join(base, "bundled"), userSkillsDir: path.join(base, "user") });

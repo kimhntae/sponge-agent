@@ -20,7 +20,24 @@
  * moved here byte-identical, and sorting would change what the model receives.
  */
 import type { SkillEntry } from "../../contracts/skills/types.js";
+import { spongeMcpToolName } from "../mcp/tool-name.js";
 import { xmlEscape } from "../text/xml-escape.js";
+import { renderToolNames } from "../tools/tool-name-placeholder.js";
+
+/**
+ * The size above which the block is worth a warning: it rides in every turn's prompt and nothing else limits
+ * it as skills are added. Going over does not cut or drop anything — shorten descriptions first. The bundled
+ * skills alone must stay under it (enforced by a test).
+ */
+export const SKILL_LIST_WARN_CHARS = 8_000;
+
+/**
+ * The block's size as a model receives it, taking the longest way tools are named (the MCP bridge's), so the
+ * figure holds for every provider. The raw block still carries `{{tool:x}}` placeholders.
+ */
+export function skillListChars(block: string): number {
+  return renderToolNames(block, spongeMcpToolName).length;
+}
 
 /**
  * Returns `undefined` if there are no skills — no empty block is emitted. `usage` is the block's fixed

@@ -1,6 +1,6 @@
-import { describe, it, expect, afterEach, afterAll, vi } from "vitest";
+import { describe, it, expect, afterEach, afterAll, beforeEach, vi } from "vitest";
 import { tmpdir } from "node:os";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createBashTool } from "../../../../src/adapters/tools/bash/persistent-registry.js";
 import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
@@ -14,6 +14,7 @@ import { makeSharedZoneFixture, type SharedZoneFixture } from "../../../helpers/
 import type { ChannelContext } from "../../../../src/contracts/channels/adapter.js";
 import { makeSandboxSpec } from "../../../helpers/sandbox-spec.js";
 import { fakeKernel, passThroughSpawner } from "../../../helpers/fake-kernel.js";
+import { gatedSpawner } from "../../../helpers/gated-spawner.js";
 
 const signal = new AbortController().signal;
 /** The workspace the "gate owns the boundary" describe below creates — RF-3 checks this exact path was removed. */
@@ -67,6 +68,29 @@ describe("PersistentBashToolRegistry", () => {
     const p = reg.executeTool("bash", { command: "sleep 30" }, ac.signal);
     setTimeout(() => ac.abort(), 200);
     expect(await p).toBe("[ABORTED]");
+  });
+
+  it("PM-34 R3 뼈대 확인은 끝을 확인한 뒤에 돈다 — 그 사이 지워진 것도 본다", async () => {
+    const gate = gatedSpawner();
+    mgr = new PersistentShellManager({ spawnSandboxed: gate.spawner, workingDir: tmpdir() });
+    let removed = false;
+    const reg = new CompositeToolRegistry([createBashTool({
+      manager: mgr,
+      workingDir: tmpdir(),
+      permissionGate: allowAllGate(),
+      getSessionKernel: () => fakeKernel(),
+      skeletonGuard: { beforeCommand: () => ({ afterCommand: () => (removed ? "[put back]" : "") }) },
+    })]);
+    const ac = new AbortController();
+    const started = join(mkdtempSync(join(tmpdir(), "sponge-r3-")), "started");
+    const p = reg.executeTool("bash", { command: `touch '${started}'; sleep 20` }, ac.signal);
+    await vi.waitFor(() => expect(existsSync(started)).toBe(true), 5_000);
+    rmSync(join(started, ".."), { recursive: true, force: true });
+    ac.abort();
+    await vi.waitFor(() => expect(gate.ends).toHaveLength(1));
+    removed = true;
+    gate.ends[0]!.release(true);
+    expect(await p).toBe("[ABORTED]\n[put back]");
   });
 
   it("T3-6: throws on invalid input", async () => {
@@ -272,6 +296,8 @@ describe("PersistentBashToolRegistry — 막힌 셸의 일반 bash (PM-25)", () 
         return fakeShell;
       },
       consumeBoundaryRestart: () => false,
+      consumeEndedRestart: () => false,
+      consumeClosedRestart: () => false,
       runOnce: async (k: KernelSandbox, command: string, options: OnceCall["options"]) => {
         onceCalls.push({ kernel: k, command, options });
         return { stdout: "once", stderr: "", exitCode: 0, cwd: options.cwd };
@@ -348,6 +374,8 @@ describe("PersistentBashToolRegistry — 막힌 셸의 실패에도 네트워크
     const manager = {
       getOrCreate: () => ({ cwd: f.projectDir, execute: async () => result(f.projectDir) }),
       consumeBoundaryRestart: () => false,
+      consumeEndedRestart: () => false,
+      consumeClosedRestart: () => false,
       runOnce: async (_k: KernelSandbox, _command: string, options: { cwd: string }) => result(options.cwd),
     } as unknown as PersistentShellManager;
     const registry = new CompositeToolRegistry([createBashTool({
@@ -394,5 +422,154 @@ describe("PersistentBashToolRegistry — 막힌 셸의 실패에도 네트워크
     const openOut = await bash(harness("live-owner", outcome, widen).registry);
     expect(closedOut).toContain("[approved once");
     expect(withoutCwd(closedOut)).toBe(withoutCwd(openOut));
+  });
+});
+
+/** 셸이 끝난 뒤의 결과 — 실제 셸. 사라진 폴더·변수와 그것을 알리는 줄을 함께 본다 (T-2363·T-2364). */
+describe("PersistentBashToolRegistry — 셸이 끝난 뒤의 결과", () => {
+  const ENDED =
+    "[shell restarted — the previous shell ended (stopped, timed out, or exited), so cwd and environment variables were reset]";
+  const LEFT = "[a process started in this shell could not be confirmed ended and may still be running]";
+  const restarts = (output: string): string[] => output.split("\n").filter((line) => line.startsWith("[shell restarted —"));
+  let dir: string;
+  let mgr: PersistentShellManager;
+  let release: () => void;
+
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "sponge-ended-")));
+    mkdirSync(join(dir, "sub"));
+    release = () => undefined;
+  });
+  afterEach(async () => {
+    const closed = mgr.disposeAll();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    release();
+    await closed;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function start(
+    options: {
+      gate?: ReturnType<typeof gatedSpawner>;
+      afterCommand?: () => string;
+      limits?: { idleTimeoutMs?: number; maxShells?: number; nowMs?: () => number };
+    } = {},
+  ) {
+    if (options.gate) release = options.gate.releaseAll;
+    mgr = new PersistentShellManager({ spawnSandboxed: options.gate?.spawner ?? passThroughSpawner(), workingDir: dir, ...options.limits });
+    const boundary = { ports: [] as number[] };
+    const { afterCommand } = options;
+    const registry = new CompositeToolRegistry([createBashTool({
+      manager: mgr,
+      workingDir: dir,
+      permissionGate: allowAllGate(),
+      getSessionKernel: () => fakeKernel({ denyOutboundPorts: boundary.ports }),
+      ...(afterCommand ? { skeletonGuard: { beforeCommand: () => ({ afterCommand }) } } : {}),
+    })]);
+    const run = async (command: string, by: { signal?: AbortSignal; timeout?: number } = {}): Promise<string> =>
+      String(await registry.executeTool("bash", { command, ...(by.timeout === undefined ? {} : { timeout: by.timeout }) }, by.signal ?? signal));
+    /** 돌기 시작한 것을 본 뒤 멈춘다. */
+    const aborted = async (): Promise<string> => {
+      const ac = new AbortController();
+      const result = run(`touch '${dir}/started'; sleep 20`, { signal: ac.signal });
+      await vi.waitFor(() => expect(existsSync(join(dir, "started"))).toBe(true), 10_000);
+      rmSync(join(dir, "started"));
+      ac.abort();
+      return result;
+    };
+    return { run, aborted, boundary };
+  }
+
+  const ways: Record<string, (s: ReturnType<typeof start>) => Promise<string>> = {
+    중단: (s) => s.aborted(),
+    "시간 초과": (s) => s.run("sleep 20", { timeout: 300 }),
+    "exit 3": (s) => s.run("exit 3"),
+  };
+  it.each(Object.keys(ways))("T1 %s 뒤 다음 결과의 첫 줄이 폴더·변수가 초기화됐다고 알린다", async (way) => {
+    const s = start();
+    expect(restarts(await s.run("cd sub; export SPONGE_T=1"))).toEqual([]);
+    expect(await s.run(`pwd; echo "[$SPONGE_T]"`)).toContain(`${dir}/sub\n[1]`);
+    expect(restarts(await ways[way]!(s))).toEqual([]);
+    const after = await s.run(`pwd; echo "[$SPONGE_T]"`);
+    expect(after.split("\n")[0]).toBe(ENDED);
+    expect(after).toContain(`stdout:\n${dir}\n[]\n`);
+    expect(restarts(await s.run("true"))).toEqual([]);
+  });
+
+  it("T2 경계가 바뀐 뒤 첫 명령이 멈춰도 다음 결과에 경계 줄 하나가 남는다", async () => {
+    const s = start();
+    await s.run("true");
+    s.boundary.ports = [1];
+    expect(await s.aborted()).toBe("[ABORTED]");
+    const lines = restarts(await s.run("true"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("the access boundary changed");
+  });
+
+  it("T3 셸이 끝난 뒤 동시에 부른 두 명령 가운데 하나만 알린다", async () => {
+    const s = start();
+    await s.run("exit 3");
+    const both = await Promise.all([s.run("echo a"), s.run("echo b")]);
+    expect(both.flatMap(restarts)).toEqual([ENDED]);
+  });
+
+  const CLOSED =
+    "[shell restarted — the previous shell was closed after being unused, so cwd and environment variables were reset]";
+  /** 살아 있는 셸을 가진 도구와, 그 셸을 매니저가 거두게 하는 두 길. */
+  function reapable(by: "주기 정리" | "개수 한도") {
+    let now = 0;
+    const s = start({ limits: { idleTimeoutMs: 1_000, maxShells: 1, nowMs: () => now } });
+    const reap = (): void => {
+      now += 1_001;
+      if (by === "주기 정리") {
+        // @ts-expect-error access private sweep for deterministic test
+        mgr.sweepIdle();
+      } else {
+        mgr.getOrCreate("other", { kernel: fakeKernel() });
+      }
+    };
+    return { ...s, reap };
+  }
+
+  it.each(["주기 정리", "개수 한도"] as const)("T6 %s 로 거둔 뒤의 첫 결과가 폴더·변수가 초기화됐다고 알린다", async (by) => {
+    const s = reapable(by);
+    await s.run("cd sub; export SPONGE_T=1");
+    s.reap();
+    const after = await s.run(`pwd; echo "[$SPONGE_T]"`);
+    expect(after.split("\n")[0]).toBe(CLOSED);
+    expect(after).toContain(`stdout:\n${dir}\n[]\n`);
+    expect(restarts(await s.run("true"))).toEqual([]);
+  });
+
+  it("T7 거둔 뒤 동시에 부른 두 명령 가운데 하나만 알린다", async () => {
+    const s = reapable("주기 정리");
+    await s.run("true");
+    s.reap();
+    const both = await Promise.all([s.run("echo a"), s.run("echo b")]);
+    expect(both.flatMap(restarts)).toEqual([CLOSED]);
+  });
+
+  it("T8 거둔 뒤 첫 명령이 멈추면 다음 결과는 마지막에 잃은 셸의 줄 하나다", async () => {
+    const s = reapable("주기 정리");
+    await s.run("true");
+    s.reap();
+    expect(await s.aborted()).toBe("[ABORTED]");
+    expect(restarts(await s.run("true"))).toEqual([ENDED]);
+  });
+
+  it.each([
+    ["PM-34 T4 확인했으면", true],
+    ["PM-34 T5 확인하지 못했으면 남은 것 알림을 앞에 두고", false],
+  ] as const)("%s 스스로 끝난 셸의 뼈대 확인은 끝 확인 뒤에 돈다", async (_name, confirmed) => {
+    const gate = gatedSpawner();
+    let removed = false;
+    const s = start({ gate, afterCommand: () => (removed ? "[put back]" : "") });
+    const result = s.run("exit 3");
+    await vi.waitFor(() => expect(gate.ends).toHaveLength(1), 10_000);
+    removed = true;
+    gate.ends[0]!.release(confirmed);
+    const lines = (await result).split("\n");
+    expect(lines[0]).toContain("shell exited (");
+    expect(lines.slice(1)).toEqual(confirmed ? ["[put back]"] : [LEFT, "[put back]"]);
   });
 });

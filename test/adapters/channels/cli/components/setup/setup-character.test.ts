@@ -17,6 +17,7 @@ import { telegramSetupDescriptor } from "../../../../../../src/adapters/channels
 import type { SetupEnvironment } from "../../../../../../src/core/setup/run-mode.js";
 import { IDLE_CLAIM_PAUSE } from "../../../../../helpers/setup-gateway-port.js";
 import { prefillFromRaw } from "../../../../../helpers/wizard-prefill.js";
+import { lastScreen } from "../../../../../helpers/ink-screen.js";
 
 const noop = () => {};
 /** 도트판이 터미널에 찍히는 글자 — 줄마다. */
@@ -98,10 +99,7 @@ function start(columns: number, colorDepth: number | undefined) {
   stdout.rows = 40;
   stdout.isTTY = true;
   if (colorDepth !== undefined) stdout.getColorDepth = () => colorDepth;
-  let last = "";
-  stdout.on("data", (chunk: Buffer) => {
-    last = stripVTControlCharacters(chunk.toString());
-  });
+  const last = lastScreen(stdout);
   const stdin = new PassThrough() as PassThrough & { isTTY: boolean; setRawMode: (on: boolean) => void; ref: () => void; unref: () => void };
   stdin.isTTY = true;
   stdin.setRawMode = noop;
@@ -125,7 +123,7 @@ function start(columns: number, colorDepth: number | undefined) {
     }),
     { stdout: stdout as never, stdin: stdin as never, debug: true, exitOnCtrlC: false, patchConsole: false },
   );
-  return { app, frame: () => last, press: (keys: string) => stdin.write(keys) };
+  return { app, frame: () => stripVTControlCharacters(last()), press: (keys: string) => stdin.write(keys) };
 }
 
 describe("T-2096 위자드의 환영 화면", () => {

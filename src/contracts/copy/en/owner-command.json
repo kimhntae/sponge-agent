@@ -96,12 +96,12 @@
     "deleteExpired": "This confirmation has expired — start again with /project delete."
   },
   "skills": {
-    "usage": "Usage: /skills [list | show <name> | approve <name>]\nDeleting, the trash, restoring and user-level promotion (--user) are done with /skills in the CLI.",
+    "usage": "Usage: /skills [list | show <name> | approve <name> | on <name> | off <name>]\nDeleting, the trash, restoring and user-level promotion (--user) are done with /skills in the CLI.",
     "ownerDmOnly": "Skill commands work only in the owner's 1:1 chat — use /skills in a DM.",
     "listActive": "Active skills ({{count}}):",
     "listNone": "No active skills",
     "listShared": "  · {{name}} (shared · read-only)",
-    "listBundled": "  · {{name}} (bundled · read-only)",
+    "listBundled": "  · {{name}} (bundled · read-only · on)",
     "listPending": "Drafts awaiting approval ({{count}}) — activate with /skills approve <name>:",
     "listPendingNewer": "Drafts awaiting approval ({{count}}) — the approval record was written by a newer sponge, so this version does not activate them:",
     "showHeader": "--- {{kind}}: {{name}} ---",
@@ -116,7 +116,21 @@
     },
     "listRecordNewer": "  ⚠ This project's skill approval record was written by a newer sponge, so this version does not change it — project skills are all off (the agent does not see them). The record is kept as it is; run the newer version again and everything carries on.",
     "listOffNewerRecord": "  ⚠ {{name}} — off (newer approval record)",
-    "listNeedsApproval": "  ⚠ {{name}} — not approved, so it is off (the agent does not see it); approve it: /skills approve {{name}}"
+    "listNeedsApproval": "  ⚠ {{name}} — not approved, so it is off (the agent does not see it); approve it: /skills approve {{name}}",
+    "builtin": {
+      "listBuiltinOff": "  ✗ {{name}} (bundled · off)",
+      "listBuiltinUnmet": "  ⚠ {{name}} (bundled · not used, a requirement is missing) — {{missing}}",
+      "missingBins": "missing programs: {{names}}",
+      "missingEnvs": "missing environment variables: {{names}}",
+      "turnedOn": "Turned on bundled skill '{{name}}'. It is used from the next turn.",
+      "turnedOff": "Turned off bundled skill '{{name}}'. The agent stops using it from the next turn. Turn it back on: /skills on {{name}}",
+      "alreadyOn": "Bundled skill '{{name}}' is already on.",
+      "alreadyOff": "Bundled skill '{{name}}' is already off. Turn it on: /skills on {{name}}",
+      "onButUnmet": "It is still not used, because a requirement is missing — {{missing}}",
+      "switchShadowedShared": "The shared skill of the same name, '{{name}}', stays in use whether this is on or off.",
+      "switchShadowedProject": "The project skill of the same name, '{{name}}', stays in use whether this is on or off.",
+      "cautionWebAccess": "⚠ This skill holds the order for using search, page reading and the browser, and when to stop at a blocked site. While it is off, the web tools are used without those rules."
+    }
   },
   "browser": {
     "usage": "Usage: /browser login <address>  or  /browser clear  or  /browser history",

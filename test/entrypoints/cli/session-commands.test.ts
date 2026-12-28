@@ -4,17 +4,19 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { createSessionCommandHandlers, type SessionCommandRequest } from "../../../src/entrypoints/cli/session-commands.js";
+import { parseProjectCommand } from "../../../src/core/commands/owner-command-parse.js";
 import { commandText } from "../../../src/entrypoints/cli/command-text.js";
 import { renderUsageScreen, displayWidth, type UsageScreenModel } from "../../../src/adapters/channels/cli/usage-screen.js";
 import type { SkillPickerEntry } from "../../../src/adapters/channels/cli/components/SkillPicker.js";
 
 const T = commandText("ko");
 
-function setup(options: { reply?: (method: string) => Record<string, unknown> | Error; picker?: boolean; overlay?: boolean } = {}) {
+function setup(options: { reply?: (method: string) => Record<string, unknown> | Error; picker?: boolean; overlay?: boolean; locale?: "ko" | "en" } = {}) {
   let key = "project:alpha:cli:main";
   const shown: string[] = [];
-  const sent: [string, string][] = [];
+  const sent: [name: string, sessionKey: string, purpose?: string][] = [];
   const picked: SkillPickerEntry[][] = [];
+  const switched: SkillPickerEntry[] = [];
   const overlays: string[] = [];
   const models: UsageScreenModel[] = [];
   const refresh = vi.fn();
@@ -24,13 +26,16 @@ function setup(options: { reply?: (method: string) => Record<string, unknown> | 
     return result;
   });
   const handlers = createSessionCommandHandlers({
-    locale: "ko",
+    locale: options.locale ?? "ko",
     request,
     show: (text) => shown.push(text),
     sessionKey: () => key,
     // Every argument is recorded, so a value added to the request shows up (L-07, T-1189).
     requestSkillNew: (...args) => sent.push(args),
-    ...(options.picker ? { showSkillPicker: (entries: SkillPickerEntry[]) => picked.push(entries) } : {}),
+    ...(options.picker ? {
+      showSkillPicker: (entries: SkillPickerEntry[]) => picked.push(entries),
+      updateSkillPicker: (entry: SkillPickerEntry) => switched.push(entry),
+    } : {}),
     ...(options.overlay ? { showUsageOverlay: (model: UsageScreenModel) => {
       models.push(model);
       overlays.push(renderUsageScreen(model, { columns: 120, rows: 100, color: false }));
@@ -39,7 +44,7 @@ function setup(options: { reply?: (method: string) => Record<string, unknown> | 
     // `/resume` has its own file (`session-commands-resume.test.ts`); these commands never call it.
     resumeSession: async () => ({ ok: false, reason: "not_found" }),
   });
-  return { handlers, request, shown, sent, picked, overlays, models, refresh, setKey: (next: string) => (key = next) };
+  return { handlers, request, shown, sent, picked, switched, overlays, models, refresh, setKey: (next: string) => (key = next) };
 }
 
 describe("세션 키는 요청마다 다시 읽는다", () => {
@@ -85,6 +90,37 @@ describe("보내는 RPC 는 옮기기 전과 같다", () => {
     expect(t.request).not.toHaveBeenCalled();
     expect(t.sent).toEqual([["my-skill", "project:alpha:cli:main"]]);
     expect(t.shown).toEqual([T.skills.draftRequested("my-skill")]);
+  });
+
+  it.each(["ko", "en"] as const)("/skills new 이름 뒤의 글은 적은 그대로 목적으로 간다 (%s, T-2321)", async (locale) => {
+    const t = setup({ locale });
+    const text = commandText(locale).skills;
+    await t.handlers.skills("new my-skill 배포 전에  헬스체크를 하는 스킬");
+    expect(t.request).not.toHaveBeenCalled();
+    expect(t.sent).toEqual([["my-skill", "project:alpha:cli:main", "배포 전에  헬스체크를 하는 스킬"]]);
+    expect(t.shown).toEqual([text.draftRequested("my-skill")]);
+  });
+
+  it.each(["--user", "배포 --user 점검", "첫 줄\n둘째  줄"])("/skills new 의 글 %j 은 /project new 의 설명과 똑같이 읽는다 (T-2321)", async (words) => {
+    const t = setup();
+    await t.handlers.skills(`new my-skill ${words}`);
+    expect(t.sent).toEqual([["my-skill", "project:alpha:cli:main", words]]);
+    expect(t.shown).toEqual([T.skills.draftRequested("my-skill")]);
+    expect(parseProjectCommand(`new my-skill ${words}`)).toEqual({ ok: true, value: { kind: "new", name: "my-skill", description: words } });
+  });
+
+  it("/skills new 이름 뒤에 공백만 있으면 이름만 보낸다 (T-2272)", async () => {
+    const t = setup();
+    await t.handlers.skills("  new   my-skill \t ");
+    expect(t.sent).toEqual([["my-skill", "project:alpha:cli:main"]]);
+    expect(t.shown).toEqual([T.skills.draftRequested("my-skill")]);
+  });
+
+  it.each(["new", "new --user", "new --user my-skill"])("/skills %s 는 이름 자리에 이름이 없어 사용법만 보이고 요청하지 않는다 (T-2272)", async (args) => {
+    const t = setup();
+    await t.handlers.skills(args);
+    expect(t.sent).toEqual([]);
+    expect(t.shown).toEqual([T.skills.usageNew]);
   });
 
   it("/structure 가 파싱되지 않으면 아무것도 보내지 않고 사용법을 보인다", async () => {
@@ -517,5 +553,97 @@ describe("/skills trash — 폴더 이름 (T-2043)", () => {
     const t = setup({ reply: () => ({ entries: ["a\n  • b", "​‮"] }) });
     await t.handlers.skills("trash");
     expect(t.shown).toEqual([`${T.skills.trashHeader(2)}\n  • a⟨U+000A⟩  • b\n  • ⟨U+200B⟩⟨U+202E⟩`]);
+  });
+});
+
+describe("/skills on|off (T-2233)", () => {
+  const answer = (over: Record<string, unknown> = {}) => ({ name: "weather", enabled: false, changed: true, missingBins: [], missingEnvs: [], ...over });
+
+  it.each([["off", false], ["on", true]] as const)("T-2233 K1 /skills %s weather", async (sub, enabled) => {
+    const t = setup({ reply: () => answer({ enabled }) });
+    await t.handlers.skills(`${sub} weather`);
+    expect(t.request.mock.calls).toEqual([["skill.setEnabled", { sessionKey: "project:alpha:cli:main", name: "weather", enabled }]]);
+    expect(t.shown).toEqual([enabled ? T.skills.turnedOn("weather") : T.skills.turnedOff("weather")]);
+    expect(t.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["on", "off"])("T-2233 K2 이름 없는 /skills %s 는 보내지 않고 사용법을 보인다", async (sub) => {
+    const t = setup();
+    await t.handlers.skills(sub);
+    expect(t.request).not.toHaveBeenCalled();
+    expect(t.shown).toEqual([T.skills.usage]);
+  });
+
+  it("T-2233 K3 K6 거부와 모르는 메서드는 오류 한 줄이고 밖으로 새지 않는다", async () => {
+    for (const message of ["번들 스킬이 아닙니다", "unknown method: skill.setEnabled"]) {
+      const t = setup({ reply: () => new Error(message) });
+      await expect(t.handlers.skills("off weather")).resolves.toBeUndefined();
+      expect(t.shown).toEqual([T.skills.failed(message)]);
+    }
+  });
+
+  it("T-2233 K7 /skills list 는 응답의 builtin 을 목록에 싣는다", async () => {
+    const t = setup({ reply: () => ({ active: [], pending: [], builtin: [answer()] }) });
+    await t.handlers.skills("list");
+    expect(t.shown.join("\n")).toContain(T.skills.listBuiltinOff("weather"));
+  });
+});
+
+describe("/skills 피커의 내장 스킬 (T-2234)", () => {
+  const item = (name: string, over: Record<string, unknown> = {}) =>
+    ({ name, enabled: true, missingBins: [], missingEnvs: [], ...over });
+  const listed = (entries: unknown[], builtin?: unknown) => () =>
+    ({ entries, active: [], pending: [], ...(builtin === undefined ? {} : { builtin }) });
+
+  it("T-2234 S1 프로젝트 항목 뒤에 내장 항목이 붙는다", async () => {
+    const t = setup({ picker: true, reply: listed([{ name: "a", tier: "active" }], [item("weather"), item("notion", { enabled: false })]) });
+    await t.handlers.skills("");
+    expect(t.picked[0]).toEqual([
+      { name: "a", tier: "active" },
+      { tier: "builtin", name: "weather", enabled: true },
+      { tier: "builtin", name: "notion", enabled: false },
+    ]);
+  });
+
+  it("T-2234 S2 내장만 있어도 피커가 있으면 열고, 없으면 글 목록이다", async () => {
+    const reply = listed([], [item("weather")]);
+    const tty = setup({ picker: true, reply });
+    await tty.handlers.skills("");
+    expect(tty.picked[0]).toHaveLength(1);
+    const pipe = setup({ reply });
+    await pipe.handlers.skills("");
+    expect(pipe.shown).toHaveLength(1);
+  });
+
+  it("T-2234 S3·S4 builtin 이 없거나 모양이 틀려도 프로젝트 항목은 보인다", async () => {
+    for (const builtin of [undefined, "x", [null, { name: 1 }]]) {
+      const t = setup({ picker: true, reply: listed([{ name: "a", tier: "active" }], builtin) });
+      await t.handlers.skills("");
+      expect(t.picked[0]).toEqual([{ name: "a", tier: "active" }]);
+    }
+  });
+
+  it("T-2234 S5·S6 거절되거나 못 읽는 답에서는 피커 행을 바꾸지 않는다", async () => {
+    for (const result of [new Error("번들 스킬이 아닙니다"), {}]) {
+      const t = setup({ picker: true, reply: () => result });
+      await expect(t.handlers.skills("off weather")).resolves.toBeUndefined();
+      expect(t.switched).toEqual([]);
+    }
+  });
+
+  it("T-2234 S7·S8 T-2377 D3 성공한 답의 상태와 사유를 넘긴다 — 바뀐 것이 없어도", async () => {
+    const t = setup({ picker: true, reply: () => item("notion", { enabled: false, changed: false, missingEnvs: ["NOTION_KEY"] }) });
+    await t.handlers.skills("on notion");
+    expect(t.switched).toEqual([{ tier: "builtin", name: "notion", enabled: false, unmet: { bins: [], envs: ["NOTION_KEY"] } }]);
+    expect(t.request).toHaveBeenCalledTimes(1);
+    expect(t.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("T-2234 S10 web-access 를 끌 때만 경고한다", async () => {
+    for (const [args, name, warns] of [["off web-access", "web-access", true], ["off weather", "weather", false], ["on web-access", "web-access", false]] as const) {
+      const t = setup({ picker: true, reply: () => item(name, { enabled: args.startsWith("on"), changed: true }) });
+      await t.handlers.skills(args);
+      expect(t.shown.join("\n").includes(T.skills.cautionWebAccess)).toBe(warns);
+    }
   });
 });

@@ -20,9 +20,10 @@ import {
   toolResultLine,
   toolUseLine,
 } from "../../helpers/claudecode-lines.js";
-import { claudeInitLine, stubMcp } from "../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../helpers/claudecode-mcp.js";
 import { fakeClaudeChild } from "../../helpers/fake-claude-child.js";
 import { InMemorySessionStore } from "../../helpers/in-memory-session-store.js";
+import type { AttemptExecutor } from "../../../src/contracts/execution.js";
 
 const SESSION_KEY = "project:daily:cron:abc";
 const NETWORK_TEXT = "네트워크에 연결하지 못했습니다 — 모델 서버에 닿지 않아 답을 받지 못했습니다";
@@ -43,13 +44,17 @@ async function run(...lines: string[]) {
     sessionKey: SESSION_KEY,
     message: "m",
     models: ["cc-sonnet"],
-    runAttempt: new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute,
+    runAttempt: inFolder(new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger })),
   });
   await runtime.wait(runId);
   // The next turn's context is built from these lines.
   const transcript = runtime.getSessionTranscript(normalizeStoreSessionKey(SESSION_KEY));
   return { chunks, failed, completed, transcript, cliErrors: logger.snapshot().filter((e) => e.event === "claudecode.stream.cli_error") };
 }
+
+/** The session assembly names the folder in the product; these runs call the executor without it (T-2314). */
+const inFolder = (executor: ClaudeCodeAttemptExecutor): AttemptExecutor => (input) =>
+  executor.execute({ ...input, workingDir: "/tmp" });
 
 beforeEach(() => void vi.mocked(spawn).mockReset());
 

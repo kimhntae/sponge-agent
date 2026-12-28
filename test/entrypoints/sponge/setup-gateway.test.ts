@@ -100,8 +100,7 @@ function harness(initial: Partial<World> = {}, manager: Partial<GatewayCommandMa
     env: { PATH: "/p", PORT: "3555", SPONGE_DATA_DIR: "/data" },
     homeDir: "/home/u",
     nodePath: "/usr/local/bin/node",
-    loaderPath: "/opt/tsx/loader.mjs",
-    gatewayEntryPath: "/opt/sponge/gateway.ts",
+    spongeBinPath: "/opt/sponge/bin/sponge.js",
     gatewayLogPath: LOG,
     readProcess: () => (world.pid !== undefined ? { running: true, pid: world.pid } : { running: false }),
     // 4단계에서 생긴 의존성 — setup의 적용 경로는 쓰지 않는다.
@@ -326,7 +325,7 @@ describe("applyRunMode — 응답 확인 (D5·W3)", () => {
   describe("응답 없음 실패의 보호 폴더 안내", () => {
     const PROTECTED = {
       homeDir: "/Users/u",
-      gatewayEntryPath: "/Users/u/Desktop/sponge/gateway.ts",
+      spongeBinPath: "/Users/u/Desktop/sponge/bin/sponge.js",
     };
     const NO_RESPONSE = "Gateway가 15초 안에 응답하지 않았습니다";
 
@@ -899,6 +898,33 @@ describe("owner 확인 동안 Gateway 내리기·다시 켜기 (T-1847)", () => 
     expect(h.calls.filter((c) => c === "service-start")).toHaveLength(1);
     expect(h.calls).not.toContain("spawn");
     expect(h.world.pid).toBe(NEW_PID);
+  });
+
+  it.each([
+    ["래퍼가 끝난다", true],
+    ["래퍼가 한도 안에 끝나지 않는다 — stuck 이 아니다", false],
+  ])("G9 T-2304 서비스를 내릴 때는 그 래퍼까지 기다린 뒤에 돌려주고, 다시 켜기는 그다음이다 — %s", async (_name, wrapperEnds) => {
+    const WRAPPER = 40;
+    const h = harness(
+      { installed: true, pid: OLD_PID },
+      {
+        status: async () => ({ ok: true, value: { status: "ok", installed: true, running: true, definitionPath: DEFINITION, pid: WRAPPER } }),
+        start: async () => {
+          h.calls.push("service-start");
+          h.world.pid = NEW_PID;
+          return { ok: true, value: { status: "started", definitionPath: DEFINITION } };
+        },
+      },
+    );
+    const port = createSetupGatewayPort({
+      ...h.deps,
+      waitUntilStopped: async (pid, ms) => (await h.deps.waitUntilStopped(pid, ms)) && (pid !== WRAPPER || wrapperEnds),
+    });
+    expect(await port.pauseForOwnerClaim()).toEqual({ status: "stopped", pid: OLD_PID });
+    const paused = [...STOP, `wait-stopped:${String(WRAPPER)}:${String(GATEWAY_STOP_TIMEOUT_MS)}`];
+    expect(h.calls).toEqual(paused);
+    await port.resumeAfterOwnerClaim();
+    expect(h.calls.slice(paused.length)).toContain("service-start");
   });
 
   it("G4 T-1847 pause 는 위자드를 연 때가 아니라 부른 때의 상태를 읽는다", async () => {

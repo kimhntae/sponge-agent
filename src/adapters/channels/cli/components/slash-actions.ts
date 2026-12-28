@@ -38,6 +38,11 @@ export type SlashActionContext = {
   exitApp: () => void;
   fetchModels: () => void;
   sendMessage: SendMessageFn;
+  /**
+   * The submitted message was not sent (no connection yet, or it dropped): the input box keeps it, so the user only
+   * presses Enter again. Nothing sends it later by itself — an old line must not go out long after it was typed.
+   */
+  keepInput: () => void;
   shellCommand: (cmd: string) => void;
   compact?: (() => void) | undefined;
   /**
@@ -227,12 +232,15 @@ export const SLASH_ACTIONS: { [K in SlashHandleResult["kind"]]: ActionFor<K> } =
 
     // Running: queue mode — a sent message shows a pending marker instead of a user entry until its run starts.
     if (ctx.state.isRunning) {
-      sendQueued(message, { sendMessage: ctx.sendMessage, dispatch: ctx.dispatch, currentModel: ctx.state.currentModel });
+      sendQueued(message, { sendMessage: ctx.sendMessage, dispatch: ctx.dispatch, currentModel: ctx.state.currentModel }, ctx.keepInput);
       return;
     }
 
     ctx.dispatch({ type: "ADD_USER_ENTRY", text: message });
-    ctx.sendMessage(message, ctx.state.currentModel);
+    ctx.sendMessage(message, ctx.state.currentModel, () => {
+      ctx.dispatch({ type: "USER_ENTRY_NOT_SENT", text: message });
+      ctx.keepInput();
+    });
   },
 };
 

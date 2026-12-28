@@ -24,6 +24,7 @@
  */
 import { isCompactionSeedRunId } from "../compaction/compaction-seed.js";
 import { isProjectKickoff } from "../projects/kickoff.js";
+import { withoutForwardedMark } from "./forwarded-message.js";
 import {
   emptyConversationUsage,
   type ConversationItem,
@@ -174,11 +175,12 @@ type PreviewEntry = { readonly role: string; readonly runId: string; readonly te
  * The preview of a conversation as the runtime holds it. A compacted conversation starts with a seeded
  * summary pair whose user line is fixed boilerplate, so the first line the user actually typed is
  * preferred; a conversation that is only the summary falls back to the summary itself. A new project's
- * conversation starts with sponge's own first-run message, which is skipped the same way.
+ * conversation starts with sponge's own first-run message, which is skipped the same way. A forwarded message
+ * shows its own first line, not the mark in front of it.
  */
 export function conversationPreview(entries: readonly PreviewEntry[]): string {
   const typed = entries.find((entry) => entry.role === "user" && !isCompactionSeedRunId(entry.runId) && !isProjectKickoff(entry.text ?? ""));
-  if (typed) return previewOf(typed.text);
+  if (typed) return previewOf(withoutForwardedMark(typed.text ?? ""));
   const summary = entries.find((entry) => entry.role === "assistant" && isCompactionSeedRunId(entry.runId));
   return previewOf(summary?.text);
 }

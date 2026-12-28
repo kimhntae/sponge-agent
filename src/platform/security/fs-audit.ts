@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import type { SecurityFinding } from "../../contracts/security/audit.js";
+import { CONFIG_EXPOSED_CHECK_ID, UNCHECKED_CHECK_ID, type SecurityFinding } from "../../contracts/security/audit.js";
 import type { Locale } from "../../contracts/config/locale.js";
 import { securityAuditText } from "../../core/security/security-audit-text.js";
 import { errorCode, errorMessage } from "../../contracts/errors.js";
@@ -34,8 +34,11 @@ async function statPath(p: string): Promise<PathStat> {
 
 /** No remediation: the fix depends on why the path could not be read. */
 function unreadableFinding(path: string, message: string): SecurityFinding {
-  return { checkId: "fs.path-unreadable", severity: "warning", message, path };
+  return { checkId: UNCHECKED_CHECK_ID.path, severity: "warning", message, path };
 }
+
+/** What a folder must not give to anyone but its owner; the same bits `narrowToOwner` takes away. */
+const NOT_OWNER_ONLY = 0o077;
 
 /** The file permission findings, worded in `locale` (the configured language). */
 export async function checkFsPermissions(paths: FsAuditPaths, locale: Locale): Promise<SecurityFinding[]> {
@@ -63,7 +66,7 @@ export async function checkFsPermissions(paths: FsAuditPaths, locale: Locale): P
         remediation: text.stateDirSymlinkFix,
       });
     }
-    if (stateInfo.mode & 0o007) {
+    if (stateInfo.mode & NOT_OWNER_ONLY) {
       findings.push({
         checkId: "fs.state-dir-permissions",
         severity: "warning",
@@ -96,7 +99,7 @@ export async function checkFsPermissions(paths: FsAuditPaths, locale: Locale): P
     }
     if (cfgInfo.mode & 0o044) {
       findings.push({
-        checkId: "fs.config-world-readable",
+        checkId: CONFIG_EXPOSED_CHECK_ID.readable,
         severity: "critical",
         message: text.configWorldReadable(cfgInfo.mode.toString(8), paths.configPath),
         path: paths.configPath,
@@ -104,7 +107,7 @@ export async function checkFsPermissions(paths: FsAuditPaths, locale: Locale): P
       });
     } else if (cfgInfo.mode & 0o022) {
       findings.push({
-        checkId: "fs.config-world-writable",
+        checkId: CONFIG_EXPOSED_CHECK_ID.writable,
         severity: "critical",
         message: text.configWorldWritable(cfgInfo.mode.toString(8), paths.configPath),
         path: paths.configPath,
@@ -113,11 +116,11 @@ export async function checkFsPermissions(paths: FsAuditPaths, locale: Locale): P
     }
   }
 
-  // sessions dir — warn if world-accessible; a missing one is normal before the first conversation
+  // sessions dir — warn if group/others can reach it; a missing one is normal before the first conversation
   const sessInfo = await statPath(paths.sessionsDir);
   if (sessInfo.kind === "unreadable") {
     findings.push(unreadableFinding(paths.sessionsDir, text.sessionsDirUnreadable(sessInfo.code, paths.sessionsDir)));
-  } else if (sessInfo.kind === "found" && sessInfo.mode & 0o007) {
+  } else if (sessInfo.kind === "found" && sessInfo.mode & NOT_OWNER_ONLY) {
     findings.push({
       checkId: "fs.sessions-dir-permissions",
       severity: "warning",
@@ -127,5 +130,29 @@ export async function checkFsPermissions(paths: FsAuditPaths, locale: Locale): P
     });
   }
 
+  return findings;
+}
+
+/**
+ * One warning for each of sponge's top folders that group or other users can reach (T-2337), in the given order and
+ * worded in `locale`. A missing folder is normal — sponge makes it when it first needs it.
+ */
+export async function checkDataDirPermissions(dirs: readonly string[], locale: Locale): Promise<SecurityFinding[]> {
+  const text = securityAuditText(locale);
+  const findings: SecurityFinding[] = [];
+  for (const dir of dirs) {
+    const info = await statPath(dir);
+    if (info.kind === "unreadable") {
+      findings.push(unreadableFinding(dir, text.dataDirUnreadable(info.code, dir)));
+    } else if (info.kind === "found" && info.mode & NOT_OWNER_ONLY) {
+      findings.push({
+        checkId: "fs.data-dir-permissions",
+        severity: "warning",
+        message: text.dataDirPermissions(info.mode.toString(8), dir),
+        path: dir,
+        remediation: text.runFix(`chmod 700 ${dir}`),
+      });
+    }
+  }
   return findings;
 }

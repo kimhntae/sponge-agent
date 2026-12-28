@@ -1,6 +1,7 @@
 /**
  * 보존 규칙 — 지울 목록 계산(순수). run 20261025_state-retention §5 S·Q·B·K.
  */
+import { parseTurnPictureId, turnPictureId } from "../../../src/core/sessions/turn-picture-id.js";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { dataLayout } from "../../../src/core/config/data-layout.js";
@@ -13,6 +14,7 @@ import {
   planSkeletonPointRemovals,
   planSnapshotRemovals,
   RETENTION_RULES,
+  TURN_PICTURE_MAX_AGE_DAYS,
   retentionCutoffMs,
   snapshotSource,
   type RetentionRule,
@@ -37,6 +39,8 @@ describe("규칙 데이터", () => {
       { id: "skeleton-points", target: "skeleton-points" },
       // T-1868: the browser step log's day folders, 7 days.
       { id: "browser-steps", target: "browser-steps", maxAgeDays: 7 },
+      // T-2231: the pictures the user attached to a turn, 7 days.
+      { id: "turn-pictures", target: "turn-pictures", maxAgeDays: 7 },
     ]);
     expect(RETENTION_RULES.filter((rule) => !("maxAgeDays" in rule)).map((rule) => rule.id)).toEqual(["skeleton-points"]);
   });
@@ -261,5 +265,27 @@ describe("브라우저 단계 로그 날짜 폴더 (T-1868)", () => {
     expect(planDateFolderRemovals(names, rule7, now)).toEqual(["2026-12-01", "2026-12-05"]);
     expect(planDateFolderRemovals(names, rule7, now)).toEqual(["2026-12-01", "2026-12-05"]);
     expect(names).toEqual(["2026-12-05", "2026-12-01", "x"]);
+  });
+});
+
+describe("사용자가 보낸 사진의 날짜 폴더 (T-2231)", () => {
+  const [rule] = RETENTION_RULES.flatMap((one) => (one.target === "turn-pictures" ? [one] : []));
+
+  it("RP1 규칙은 하나, 도구가 말하는 날수와 같은 7일", () => {
+    expect(RETENTION_RULES.filter((one) => one.target === "turn-pictures")).toHaveLength(1);
+    expect(rule!.maxAgeDays).toBe(7);
+    expect(TURN_PICTURE_MAX_AGE_DAYS).toBe(7);
+  });
+
+  it("RP2·RP3 그 날의 끝에서 정확히 7일은 남고 1ms 넘으면 간다 · 날짜 아닌 이름과 미래는 남는다", () => {
+    const names = ["2026-12-04", "2026-02-30", "keep-me", "2031-01-01"];
+    expect(planDateFolderRemovals(names, rule!, Date.parse("2026-12-12T00:00:00.000Z"))).toEqual([]);
+    expect(planDateFolderRemovals(names, rule!, Date.parse("2026-12-12T00:00:00.001Z"))).toEqual(["2026-12-04"]);
+  });
+
+  it("RP4 보관소가 만든 id 의 날짜 폴더를 규칙이 날짜로 읽는다", () => {
+    const saved = new Date("2026-12-04T23:59:59.999Z");
+    const { day } = parseTurnPictureId(turnPictureId(saved, "0a1b2c3d", "image/png"))!;
+    expect(planDateFolderRemovals([day], rule!, saved.getTime() + 8 * DAY_MS)).toEqual([day]);
   });
 });

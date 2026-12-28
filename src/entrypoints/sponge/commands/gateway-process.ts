@@ -5,7 +5,6 @@
  */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,14 +14,10 @@ import { GATEWAY_POLL_INTERVAL_MS } from "../../../core/gateway/ensure-policy.js
 import { getDefaultGatewayBootLogPath } from "../../../platform/config/default-paths.js";
 import { parseGatewayPort } from "../../../platform/config/gateway-port.js";
 import { isProcessAlive } from "../../../platform/gateway/control.js";
+import { tsLaunch } from "../../../platform/process/ts-launch.js";
 import { errorMessage, hasErrorCode } from "../../../contracts/errors.js";
 
-const requireFromHere = createRequire(import.meta.url);
 const hereDir = path.dirname(fileURLToPath(import.meta.url));
-
-export function resolveTsxCli(): string {
-  return requireFromHere.resolve("tsx/cli");
-}
 
 export function gatewayEntryPath(): string {
   return path.resolve(hereDir, "../../gateway/index.ts");
@@ -59,12 +54,9 @@ export type BootLogState =
    */
   | { readonly unavailable: string; readonly sealed?: true };
 
-/**
- * Handle for the spawned session Gateway. What was spawned is the tsx wrapper — the pid of this
- * process is not the Gateway's pid.
- */
+/** Handle for the spawned session Gateway. */
 export interface SpawnedGateway {
-  /** Whether the wrapper has exited — the wrapper also exits when the Gateway dies after starting. */
+  /** Whether the Gateway process has exited, at start-up or later. */
   hasExited(): boolean;
   /** Sends SIGTERM if still alive. Does nothing if the process has already exited. */
   kill(): void;
@@ -93,7 +85,7 @@ function realSpawnIo(): SpawnGatewayIo {
  */
 function openBootLog(io: SpawnGatewayIo, bootLogPath: string): { fd: number } | Extract<BootLogState, { unavailable: string }> {
   try {
-    io.fs.mkdirSync(path.dirname(bootLogPath), { recursive: true });
+    io.fs.mkdirSync(path.dirname(bootLogPath), { recursive: true, mode: 0o700 });
     const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW;
     const fd = io.fs.openSync(bootLogPath, flags, 0o600);
     // The mode passed to open does not apply to a file that already existed.
@@ -114,13 +106,14 @@ export function spawnDetachedGateway(
 ): SpawnedGateway {
   const log = openBootLog(io, bootLogPath);
   const out = "fd" in log ? log.fd : "ignore";
+  const launch = tsLaunch(gatewayEntryPath(), sessionGatewayEnv(io.env, io.cwd, io.pid ?? process.pid));
   let exited = false;
   let child: ReturnType<typeof spawn>;
   try {
-    child = io.spawn(io.execPath, [resolveTsxCli(), gatewayEntryPath()], {
+    child = io.spawn(io.execPath, launch.args, {
       stdio: ["ignore", out, out],
       detached: true,
-      env: sessionGatewayEnv(io.env, io.cwd, io.pid ?? process.pid),
+      env: launch.env,
     });
   } finally {
     // The child inherited the fd — close the parent's copy.

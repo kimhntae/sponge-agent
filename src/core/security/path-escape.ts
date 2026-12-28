@@ -16,10 +16,10 @@ import {
   readCommandPosition,
   readMoveDestination,
   readProgramOperand,
+  readWrittenOperands,
   mayBeWritingOption,
   OPERAND_WRITING_COMMANDS,
   SHELL_COMMANDS,
-  writesOperands,
   writingOptionPattern,
 } from "./shell-command-reading.js";
 import {
@@ -285,14 +285,19 @@ function readRemovalTargets(command: string, params: Parameters<typeof listRemov
  * (`rm '/tmp x'` — as `readShellArgumentPieces` reads it), and every word inside its substitutions
  * (`rm $(echo /tmp)` removes what the substitution prints). Over-read on purpose: it keeps each target the
  * whitespace split this replaced found (T-631).
+ *
+ * A word that reads as itself again is not followed: `${x:-a b}` is one word however often it is read, and following
+ * it never ended (T-2303). Reading only drops characters, so every word that is followed is shorter than this one.
+ * Such a word names no path here and is passed like `$X` (accepted limit L3 in `shell-command-reading.ts`).
  */
 function operandWords(word: ShellArgumentWord): ShellArgumentWord[] {
-  const again = /\s/.test(word.text) ? readShellArgumentPieces(word.text).flat() : [];
+  const reread = /\s/.test(word.text) ? readShellArgumentPieces(word.text).flat() : [];
+  const again = reread.filter((part) => part.text !== word.text);
   return [word, ...[...again, ...word.inner.flat()].flatMap(operandWords)];
 }
 
 /**
- * Resolves the operands of a command that writes them (`tee` — `writesOperands`) wherever the command stands in its
+ * Resolves the operands of a command that writes them (`tee` — `readWrittenOperands`) wherever the command stands in its
  * piece: behind a path (`/usr/bin/tee`), a wrapper (`env tee`, `nice tee`) or an assignment (`A=1 tee`), and in the
  * pieces inside subshells and substitutions (`(env tee x)`), which the argument reading lists on their own (T-1885).
  *
@@ -314,11 +319,9 @@ export function listOperandWriteTargets(
 ): string[] {
   const found = new Set<string>();
   for (const words of readShellArguments(command)) {
-    const reading = readCommandPosition(words);
-    if (!writesOperands(reading.name)) continue;
-    for (const operand of reading.operands) {
-      if (operand.redirectOperand === true || operand.text.startsWith("-")) continue;
-      const token = wordCandidate(operand);
+    for (const { word, dashWord, redirectOperand } of readWrittenOperands(readCommandPosition(words))) {
+      if (redirectOperand || dashWord) continue;
+      const token = wordCandidate(word);
       if (!token) continue;
       const resolved = resolveLiteralPath(token.candidate, params.homeDir, params.tmpDir);
       if (!resolved || isHarmlessAbsolutePath(resolved)) continue;
@@ -356,8 +359,8 @@ const READ_SEPARATORS = /&&|[;|]/;
 /**
  * Estimates whether a bash command only **reads** paths (Phase B D-B6).
  *
- * A single command is `"read"` only when its first word is in `readonlyCommands` (the gate's static list)
- * and there are no redirects, `tee`, line breaks or substitution. A listed command given one of its writing
+ * A single command is `"read"` only when its first word is in `readonlyCommands` (the gate's list, built from the
+ * vocabulary) and there are no redirects, `tee`, line breaks or substitution. A listed command given one of its writing
  * options (`find -delete`, `-exec`, `-fprint` and the like — the vocabulary's writing options, T-299) is not a read.
  *
  * A chained command (T-293, user decision 2026-11-01) is `"read"` only when it is cut by `;`, `|` and `&&`

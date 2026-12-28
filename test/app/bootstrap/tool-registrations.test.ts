@@ -87,7 +87,8 @@ function makeAll(skillsDir: string) {
     },
     projectDistill: { distill: async () => ({ status: "nothing" as const }) },
     systemJobHistory: { read: () => [] },
-    conversationRecords: async () => [],
+    conversationRecords: async () => ({ entries: [], complete: true }),
+    turnPictures: { read: async () => undefined },
     userProfile: { store: { read: () => undefined, write: () => ({ ok: true }) } } as never,
     projectAdmin: { service: () => undefined },
     browser: {
@@ -157,7 +158,7 @@ const FULL = [
   "cron_create", "cron_update", "cron_delete", "cron_list", "project_distill", "system_jobs_history", "user_profile_update",
   "project_list", "project_create", "project_delete",
   "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_screenshot", "browser_responses", "browser_close",
-  "tool_output", "skill_view", "skill_status", "skill_create", "skill_update",
+  "tool_output", "picture_view", "skill_view", "skill_status", "skill_create", "skill_update",
 ];
 const BROWSER = FULL.filter((tool) => tool.startsWith("browser_"));
 /** 실제 run 과 MCP 경로가 보는 목록 — 둘은 같다. */
@@ -458,5 +459,22 @@ describe("예약 등록의 사이트 영구 승인 — 조립 (PM-30, T-2162)", 
     const h = assemble({ browser: false });
     expect((await h.create()).startsWith("✅")).toBe(true);
     expect(h.siteWindows()).toHaveLength(0);
+  });
+});
+
+describe("T-2231 picture_view 는 사진 보관소와 대화 기록이 둘 다 있을 때만 등록된다", () => {
+  const listed = async (env: Parameters<typeof toolEnv>[0]) => names(createToolRegistry(toolEnv(env), fakeToolSession()));
+  const turnPictures = { read: async () => undefined };
+  const conversationRecords = async () => ({ entries: [], complete: true });
+
+  it("PT4 하나만 있으면 없다", async () => {
+    expect(await listed({ turnPictures })).not.toContain("picture_view");
+    expect(await listed({ conversationRecords })).not.toContain("picture_view");
+    expect(await listed({ turnPictures, conversationRecords })).toContain("picture_view");
+  });
+
+  it("PT5 자리는 tool_output 바로 뒤", async () => {
+    const all = await listed({ turnPictures, conversationRecords });
+    expect(all[all.indexOf("tool_output") + 1]).toBe("picture_view");
   });
 });

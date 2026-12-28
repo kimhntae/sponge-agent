@@ -14,7 +14,11 @@
  * counts as read (`markUnreadable`).
  *
  * **Given addresses** (`given`) are only:
- * - the user's own words — not the compaction summary or `chat.inject`, which are stored as user lines too;
+ * - the user's own words — not the compaction summary or `chat.inject`, which are stored as user lines too, nor a
+ *   message the user forwarded, which someone else wrote (user decision 2026-12-25; the same address typed by the user
+ *   in another message is given). Only a line known to be typed counts (`isTyped`, user decision 2026-12-25): Telegram
+ *   lines written before T-2289 do not say whether they were forwarded, so an address in one is asked about even if the
+ *   user typed it;
  * - the `url` field of a search result — not the summary text beside it, which the page's author writes;
  * - the body of a skill the owner approved (`skill_view`).
  *
@@ -24,6 +28,7 @@
 import type { TranscriptEntryShape } from "../../contracts/runtime.js";
 import { isRecord } from "../../contracts/parse.js";
 import { COMPACTION_SEED_RUN_ID_PREFIX } from "../compaction/compaction-seed.js";
+import { isForwarded } from "../sessions/forwarded-message.js";
 import { INJECTED_USER_RUN_ID_PREFIX, isSkillChangeRunId } from "../sessions/recorded-line.js";
 import { shellWebAddresses } from "./shell-web-addresses.js";
 import { addressKeysIn } from "./web-address.js";
@@ -31,7 +36,7 @@ import { addressKeysIn } from "./web-address.js";
 export type WebAddressOrigins = {
   readWeb: boolean;
   readonly given: Set<string>;
-  /** Addresses seen in web text — only to tell the user where one came from, so it is bounded. */
+  /** Addresses seen in web text or in a user line not known to be typed — only to tell the user where one came from, so it is bounded. */
   readonly onPages: Set<string>;
   readonly userRuns: Set<string>;
 };
@@ -39,6 +44,18 @@ export type WebAddressOrigins = {
 const MAX_ON_PAGES = 20_000;
 /** An address in a result: with a scheme, or a dotted name with a path after it (`site.example/a`). */
 const HOLDS_ADDRESS = /https?:\/\/|(?<![\w@/.-])(?:[a-z0-9-]+\.)+[a-z]{2,}\/[^\s/]/i;
+
+/** Channels where the user cannot forward a message, so every line of theirs is typed; their lines carry no `typed`. */
+const CHANNELS_WITHOUT_FORWARDING: ReadonlySet<string> = new Set(["cli"]);
+
+/**
+ * Whether the user is known to have typed the line's text. A line of another or an unnamed channel without `typed` is
+ * not known to be, and counts as not typed (T-2289). The forwarded mark wins over the field.
+ */
+function isTyped(entry: Extract<TranscriptEntryShape, { role: "user" }>): boolean {
+  if (isForwarded(entry.text)) return false;
+  return entry.typed === true || (entry.channel !== undefined && CHANNELS_WITHOUT_FORWARDING.has(entry.channel));
+}
 
 export function emptyOrigins(): WebAddressOrigins {
   return { readWeb: false, given: new Set(), onPages: new Set(), userRuns: new Set() };
@@ -91,8 +108,11 @@ export function foldOrigins(
 ): void {
   if (entry.role === "user") {
     origins.userRuns.add(entry.runId);
-    const typed = !entry.runId.startsWith(COMPACTION_SEED_RUN_ID_PREFIX) && !entry.runId.startsWith(INJECTED_USER_RUN_ID_PREFIX);
-    if (typed) addAll(origins.given, addressKeysIn(entry.text, { schemeless: true }));
+    if (entry.runId.startsWith(COMPACTION_SEED_RUN_ID_PREFIX) || entry.runId.startsWith(INJECTED_USER_RUN_ID_PREFIX)) return;
+    // The rest is kept with the pages' addresses, so that the window does not say the agent made them. Such a line alone
+    // is not reading web text: `readWeb` stays as it is.
+    if (isTyped(entry)) addAll(origins.given, addressKeysIn(entry.text, { schemeless: true }));
+    else addPages(origins, entry.text, { schemeless: true });
     return;
   }
   if (entry.role === "assistant") {
@@ -119,6 +139,6 @@ export function foldOrigins(
   addPages(origins, text);
 }
 
-function addPages(origins: WebAddressOrigins, text: string): void {
-  if (origins.onPages.size < MAX_ON_PAGES) addAll(origins.onPages, addressKeysIn(text));
+function addPages(origins: WebAddressOrigins, text: string, options: { readonly schemeless?: true } = {}): void {
+  if (origins.onPages.size < MAX_ON_PAGES) addAll(origins.onPages, addressKeysIn(text, options));
 }

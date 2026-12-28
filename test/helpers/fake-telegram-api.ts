@@ -18,6 +18,9 @@
  * - **새 방식 글**(`rich_message`): 블록이 맞는지 판단하지 않는다. `rich` 에 받은 그대로, `text` 에 글자만 이어 둔다. 새 방식으로 바뀐
  *   글을 보통 글로 고치면 `rich` 가 없어진다. 응답에는 실제처럼 `text` 가 없다(실측 2026-12-14, T-2013).
  *
+ * - **사진**: `sendPhoto` 가 파일을 두고 사진 업데이트를 넣는다. `getFile` 과 `/file/bot<token>/<경로>` 로 내준다. 받은 경로는
+ *   `fileRequests` 에 쌓이고, `holdFiles()` 는 풀어 줄 때까지 내려받기를 붙잡는다. 크기 판의 모양은 실측이 아니다.
+ *
  * 응답 모양은 `@grammyjs/types` 5.2.0 에 맞췄고 **실측이 아니다**. 실측한 오류 글은 `TELEGRAM_ERRORS` 에 날짜와 함께 있다.
  * 이 서버의 성공 응답은 실제 Telegram 이 그렇게 한다는 근거가 아니다(이름이 바뀌었는지, 👀 를 받는지 등).
  */
@@ -86,6 +89,23 @@ export type FakeTelegramOptions = {
 
 export type FakeUser = { readonly chatId: number; readonly fromId?: number; readonly chatType?: "private" | "group" | "supergroup"; readonly topicId?: number };
 
+/** 사진의 크기 판 하나. `announce` 는 업데이트에 적는 `file_size` 다 — `null` 이면 적지 않고, 없으면 실제 크기다. */
+export type FakePhotoFile = {
+  readonly bytes: Buffer;
+  readonly width?: number;
+  readonly announce?: number | null;
+  readonly status?: number;
+  readonly contentType?: string;
+};
+export type FakePhoto = {
+  readonly files: readonly FakePhotoFile[];
+  readonly caption?: string;
+  readonly group?: string;
+  readonly messageId?: number;
+  /** 전달된 사진이면 그 출처(`forward_origin`). */
+  readonly forwardOrigin?: Payload;
+};
+
 const BOT_ID = 123456;
 /** 진짜 토큰이 아니다. */
 export const FAKE_TOKEN = `${BOT_ID}:FAKE-LOOPBACK-ONLY`;
@@ -121,6 +141,9 @@ export async function startFakeTelegramApi(options: FakeTelegramOptions = {}) {
   let nextCallbackId = 1;
   let closed = false;
   let webhookInfo: { readonly result: unknown } | undefined;
+  const files = new Map<string, FakePhotoFile>();
+  const fileRequests: string[] = [];
+  let filesHeld: Promise<void> | undefined;
 
   const bot = { id: BOT_ID, is_bot: true, first_name: "Fake", username: options.username ?? "fake_sponge_bot" };
   const chatOf = (id: number, type?: string) => ({ id, type: type ?? (id > 0 ? "private" : "supergroup") });
@@ -278,6 +301,7 @@ export async function startFakeTelegramApi(options: FakeTelegramOptions = {}) {
       message.deleted = true;
       return true;
     },
+    getFile: (payload) => ({ file_id: payload["file_id"], file_unique_id: "u", file_path: `photos/${String(payload["file_id"])}.jpg` }),
     sendChatAction: () => true,
     setMessageReaction: () => true,
     answerCallbackQuery: () => true,
@@ -291,6 +315,15 @@ export async function startFakeTelegramApi(options: FakeTelegramOptions = {}) {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const body = Buffer.concat(chunks).toString("utf8");
+    const filePrefix = `/file/bot${FAKE_TOKEN}/photos/`;
+    if (req.url?.startsWith(filePrefix)) {
+      const id = req.url.slice(filePrefix.length).replace(/\.jpg$/, "");
+      fileRequests.push(id);
+      await filesHeld;
+      const file = files.get(id);
+      res.writeHead(file ? (file.status ?? 200) : 404, { "content-type": file?.contentType ?? "application/octet-stream" }).end(file?.bytes);
+      return;
+    }
     const prefix = `/bot${FAKE_TOKEN}/`;
     const method = req.url?.startsWith(prefix) ? req.url.slice(prefix.length) : `(경로) ${req.url ?? ""}`;
     const request: FakeRequest = { method, payload: body === "" ? {} : (JSON.parse(body) as Payload), outcome: "pending" };
@@ -327,7 +360,7 @@ export async function startFakeTelegramApi(options: FakeTelegramOptions = {}) {
 
   /** 사람이 보낸 메시지 하나(글·사진 등 `content`). 업데이트 번호와 메시지 번호를 돌려준다. */
   function sendFromUser(user: FakeUser, content: Payload, kind = "message"): { updateId: number; messageId: number } {
-    const messageId = nextMessageId++;
+    const messageId = typeof content["message_id"] === "number" ? content["message_id"] : nextMessageId++;
     const updateId = enqueue(kind, {
       message_id: messageId,
       date: DATE,
@@ -337,6 +370,24 @@ export async function startFakeTelegramApi(options: FakeTelegramOptions = {}) {
       ...content,
     });
     return { updateId, messageId };
+  }
+
+  /** 사람이 보낸 사진 한 장(앨범이면 한 장씩 같은 `group` 으로). `files` 는 크기 판이다. */
+  function sendPhoto(user: FakeUser, photo: FakePhoto): { updateId: number; messageId: number } {
+    const sizes = photo.files.map((file, i) => {
+      const id = `file${files.size + 1}`;
+      files.set(id, file);
+      const width = file.width ?? 100 * (i + 1);
+      const size = file.announce === undefined ? file.bytes.length : file.announce;
+      return { file_id: id, file_unique_id: id, width, height: width, ...(size === null ? {} : { file_size: size }) };
+    });
+    return sendFromUser(user, {
+      photo: sizes,
+      ...(photo.caption !== undefined ? { caption: photo.caption } : {}),
+      ...(photo.group !== undefined ? { media_group_id: photo.group } : {}),
+      ...(photo.messageId !== undefined ? { message_id: photo.messageId } : {}),
+      ...(photo.forwardOrigin !== undefined ? { forward_origin: photo.forwardOrigin } : {}),
+    });
   }
 
   function pressData(user: FakeUser, data: string, message: FakeMessage | undefined): number {
@@ -389,6 +440,20 @@ export async function startFakeTelegramApi(options: FakeTelegramOptions = {}) {
 
     say: (user: FakeUser, text: string) => sendFromUser(user, { text }),
     sendFromUser: (user: FakeUser, content: Payload) => sendFromUser(user, content),
+    sendPhoto,
+    /** 내려받기가 요청된 파일, 온 순서대로. */
+    fileRequests,
+    /** 부른 뒤의 파일 내려받기를 붙잡는다. 돌려준 함수를 부르면 풀린다. */
+    holdFiles: (): (() => void) => {
+      let release!: () => void;
+      filesHeld = new Promise((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        filesHeld = undefined;
+        release();
+      };
+    },
     /** 사람이 글을 고쳤다는 알림(`edited_message`). */
     editFromUser: (user: FakeUser, text: string) => sendFromUser(user, { text, edit_date: DATE }, "edited_message"),
     /** `getWebhookInfo` 의 답을 이 값으로 바꾼다 — 모양이 틀린 답을 줄 때 쓴다. */

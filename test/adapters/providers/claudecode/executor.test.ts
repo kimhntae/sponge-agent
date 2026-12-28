@@ -25,7 +25,7 @@ import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { makeSandboxSpec } from "../../../helpers/sandbox-spec.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
-import { stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, stubMcp } from "../../../helpers/claudecode-mcp.js";
 import { recordToolCallbacks } from "../../../helpers/tool-callback-recorder.js";
 import { oneshotFolder } from "../../../helpers/work-folders.js";
 const mockSpawn = vi.mocked(spawn);
@@ -41,7 +41,7 @@ function makeInput(overrides: Partial<AttemptInput> = {}): AttemptInput {
     model: "cc-claude-sonnet-4-5",
     history: [], turn: "hello",
     sessionKey: normalizeStoreSessionKey("project:main:test"),
-    abortSignal: new AbortController().signal,
+    abortSignal: new AbortController().signal, ...(overrides.toolsDisabled === true ? {} : { workingDir: "/tmp" }),
     ...overrides,
   };
 }
@@ -123,7 +123,7 @@ describe("ClaudeCodeAttemptExecutor — 컨텍스트 점유·사용량 집계", 
     const logger = new InMemoryStructuredLogger();
     const usageAggregator = new UsageAggregator();
     const chunks: string[] = [];
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger, usageAggregator }).execute(
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger, usageAggregator }).execute(
       makeInput({ onChunk: (text) => chunks.push(text) }),
     );
     expect(chunks.length).toBeGreaterThanOrEqual(2);
@@ -142,7 +142,7 @@ describe("ClaudeCodeAttemptExecutor — 컨텍스트 점유·사용량 집계", 
     mockSpawn.mockReturnValue(twoBlockRun());
     const logger = new InMemoryStructuredLogger();
     const chunks: string[] = [];
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute(
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger }).execute(
       makeInput({ onChunk: (text) => chunks.push(text) }),
     );
     expect(chunks.join("")).toContain("블록1");
@@ -159,7 +159,7 @@ describe("ClaudeCodeAttemptExecutor — 컨텍스트 점유·사용량 집계", 
         makeResultLine({ usage: { input_tokens: 30, output_tokens: 40, cache_read_input_tokens: 4000 } }),
       ]) as unknown as ReturnType<typeof spawn>,
     );
-    const result = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput());
+    const result = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput());
     expect(result.usage?.contextOccupiedTokens).toBe(20 + 3000 + 7);
     expect(result.usage?.inputTokens).toBe(30);
   });
@@ -167,7 +167,7 @@ describe("ClaudeCodeAttemptExecutor — 컨텍스트 점유·사용량 집계", 
   it("claude를 띄울 때 MCP 도구 제한(MCP_TOOL_TIMEOUT)을 늘려 둔다 — 60초 기본값이 끝난 도구를 실패로 보고하게 한다", async () => {
     vi.stubEnv("MCP_TOOL_TIMEOUT", undefined);
     mockSpawn.mockReturnValue(makeChildMock([makeInitLine(), makeResultLine()]) as unknown as ReturnType<typeof spawn>);
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput());
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput());
     const options = mockSpawn.mock.calls.at(-1)![2] as { env?: NodeJS.ProcessEnv };
     expect(options.env?.["MCP_TOOL_TIMEOUT"]).toBe(String(MCP_TOOL_TIMEOUT_MS));
   });
@@ -179,7 +179,7 @@ describe("ClaudeCodeAttemptExecutor — 컨텍스트 점유·사용량 집계", 
     vi.stubEnv("MCP_TOOL_TIMEOUT", undefined);
     try {
       mockSpawn.mockReturnValue(makeChildMock([makeInitLine(), makeResultLine()]) as unknown as ReturnType<typeof spawn>);
-      await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput());
+      await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput());
       const env = (mockSpawn.mock.calls.at(-1)![2] as { env?: NodeJS.ProcessEnv }).env!;
       expect("ANTHROPIC_API_KEY" in env).toBe(false);
       expect("SPONGE_GATEWAY_TOKEN" in env).toBe(false);
@@ -195,7 +195,7 @@ describe("ClaudeCodeAttemptExecutor — 컨텍스트 점유·사용량 집계", 
     vi.stubEnv("MCP_TOOL_TIMEOUT", "5000");
     try {
       mockSpawn.mockReturnValue(makeChildMock([makeInitLine(), makeResultLine()]) as unknown as ReturnType<typeof spawn>);
-      await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput());
+      await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput());
       const env = (mockSpawn.mock.calls.at(-1)![2] as { env?: NodeJS.ProcessEnv }).env!;
       expect(env["MCP_TOOL_TIMEOUT"]).toBe("5000");
     } finally {
@@ -219,7 +219,7 @@ describe("ClaudeCodeAttemptExecutor — 컨텍스트 점유·사용량 집계", 
       const toolless = "toolsDisabled" in over;
       const init = toolless ? makeInitLine({ tools: [], mcp_servers: [] }) : makeInitLine();
       mockSpawn.mockReturnValue(makeChildMock([init, makeResultLine()]) as unknown as ReturnType<typeof spawn>);
-      await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(ONESHOT_DIR) }).execute(
+      await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(ONESHOT_DIR) }).execute(
         makeInput(over),
       );
       const env = (mockSpawn.mock.calls.at(-1)![2] as { env?: NodeJS.ProcessEnv }).env!;
@@ -230,9 +230,27 @@ describe("ClaudeCodeAttemptExecutor — 컨텍스트 점유·사용량 집계", 
     }
   });
 
+  it.each([
+    ["보통 대화 run", {}],
+    ["도구 꺼진 한 번짜리 호출", { toolsDisabled: true }],
+  ])("PM-06 B1 T-2236 %s — 사용자가 0 으로 정했어도 글 속 @경로 펼침을 끈 환경으로 뜬다", async (_name, over) => {
+    vi.stubEnv("CLAUDE_CODE_DISABLE_ATTACHMENTS", "0");
+    try {
+      const init = "toolsDisabled" in over ? makeInitLine({ tools: [], mcp_servers: [] }) : makeInitLine();
+      mockSpawn.mockReturnValue(makeChildMock([init, makeResultLine()]) as unknown as ReturnType<typeof spawn>);
+      await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(ONESHOT_DIR) }).execute(
+        makeInput(over),
+      );
+      const env = (mockSpawn.mock.calls.at(-1)![2] as { env?: NodeJS.ProcessEnv }).env!;
+      expect(env["CLAUDE_CODE_DISABLE_ATTACHMENTS"]).toBe("1");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("assistant 메시지에 usage가 없으면 점유를 판단하지 않는다(undefined)", async () => {
     mockSpawn.mockReturnValue(makeChildMock([makeInitLine(), makeResultLine()]) as unknown as ReturnType<typeof spawn>);
-    const result = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput());
+    const result = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput());
     expect(result.usage).toBeDefined();
     expect(result.usage?.contextOccupiedTokens).toBeUndefined();
   });
@@ -242,7 +260,7 @@ describe("ClaudeCodeAttemptExecutor — 컨텍스트 점유·사용량 집계", 
     mockSpawn.mockReturnValue(
       makeChildMock([makeInitLine(), makeResultLine({ usage: { input_tokens: 0, output_tokens: 12 } })]) as unknown as ReturnType<typeof spawn>,
     );
-    const result = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput());
+    const result = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput());
     expect(result.usage).toMatchObject({ inputTokens: 0, outputTokens: 12 });
   });
 
@@ -254,7 +272,7 @@ describe("ClaudeCodeAttemptExecutor — 컨텍스트 점유·사용량 집계", 
         makeResultLine({ usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 4000 } }),
       ]) as unknown as ReturnType<typeof spawn>,
     );
-    const result = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput());
+    const result = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput());
     expect(result.usage).toBeDefined();
     expect(result.usage?.inputTokens).toBe(0);
     expect(result.usage?.contextOccupiedTokens).toBe(4000);
@@ -270,7 +288,7 @@ describe("ClaudeCodeAttemptExecutor — 컨텍스트 점유·사용량 집계", 
       ]) as unknown as ReturnType<typeof spawn>,
     );
     const usageAggregator = new UsageAggregator();
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", usageAggregator }).execute(makeInput());
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", usageAggregator }).execute(makeInput());
     expect(usageAggregator.list()).toEqual([
       expect.objectContaining({
         sessionKey: "project:main:test",
@@ -297,14 +315,14 @@ describe("ClaudeCodeAttemptExecutor — 컨텍스트 점유·사용량 집계", 
       ]) as unknown as ReturnType<typeof spawn>,
     );
     const onContextWindow = vi.fn();
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", onContextWindow }).execute(makeInput({ model: "cc-sonnet" }));
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", onContextWindow }).execute(makeInput({ model: "cc-sonnet" }));
     expect(onContextWindow).toHaveBeenCalledWith("cc-sonnet", 1_000_000);
   });
 
   it("modelUsage에 컨텍스트 창이 없으면 알리지 않는다", async () => {
     mockSpawn.mockReturnValue(makeChildMock([makeInitLine(), makeResultLine()]) as unknown as ReturnType<typeof spawn>);
     const onContextWindow = vi.fn();
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", onContextWindow }).execute(makeInput({ model: "cc-sonnet" }));
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", onContextWindow }).execute(makeInput({ model: "cc-sonnet" }));
     expect(onContextWindow).not.toHaveBeenCalled();
   });
 
@@ -313,7 +331,7 @@ describe("ClaudeCodeAttemptExecutor — 컨텍스트 점유·사용량 집계", 
       makeChildMock([makeResultLine({ is_error: true, subtype: "error_during_execution" })]) as unknown as ReturnType<typeof spawn>,
     );
     const usageAggregator = new UsageAggregator();
-    await expect(new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", usageAggregator }).execute(makeInput())).rejects.toThrow();
+    await expect(new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", usageAggregator }).execute(makeInput())).rejects.toThrow();
     expect(usageAggregator.list()).toEqual([]);
   });
 });
@@ -325,7 +343,7 @@ describe("ClaudeCodeAttemptExecutor — usage 파싱", () => {
 
   it("AC-1: result 메시지 usage.input_tokens:100 → usage.inputTokens === 100", async () => {
     mockSpawn.mockReturnValue(makeChildMock([makeInitLine(), makeResultLine()]) as unknown as ReturnType<typeof spawn>);
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" });
     const result = await executor.execute(makeInput());
 
     expect(result.usage).toBeDefined();
@@ -337,7 +355,7 @@ describe("ClaudeCodeAttemptExecutor — usage 파싱", () => {
     mockSpawn.mockReturnValue(
       makeChildMock([makeInitLine(), makeResultLine({ usage: undefined })]) as unknown as ReturnType<typeof spawn>,
     );
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" });
     const result = await executor.execute(makeInput());
 
     expect(result.usage).toBeUndefined();
@@ -347,7 +365,7 @@ describe("ClaudeCodeAttemptExecutor — usage 파싱", () => {
     mockSpawn.mockReturnValue(
       makeChildMock([makeInitLine(), makeResultLine({ usage: { input_tokens: 0, output_tokens: 0 } })]) as unknown as ReturnType<typeof spawn>,
     );
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" });
     const result = await executor.execute(makeInput());
 
     expect(result.usage).toBeUndefined();
@@ -355,7 +373,7 @@ describe("ClaudeCodeAttemptExecutor — usage 파싱", () => {
 
   it("CT-04 (T-141): result 줄에 캐시 키가 없으면 usage 에도 캐시 키가 없다", async () => {
     mockSpawn.mockReturnValue(makeChildMock([makeInitLine(), makeResultLine()]) as unknown as ReturnType<typeof spawn>);
-    const result = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput());
+    const result = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput());
 
     expect(result.usage?.inputTokens).toBe(100);
     expect("cacheReadTokens" in (result.usage ?? {})).toBe(false);
@@ -371,7 +389,7 @@ describe("ClaudeCodeAttemptExecutor — usage 파싱", () => {
         }),
       ]) as unknown as ReturnType<typeof spawn>,
     );
-    const result = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput());
+    const result = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput());
 
     expect(result.usage).toMatchObject({ inputTokens: 100, cacheReadTokens: 1200, cacheWriteTokens: 300 });
   });
@@ -383,7 +401,7 @@ describe("ClaudeCodeAttemptExecutor — usage 파싱", () => {
         makeResultLine({ usage: { input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 40 } }),
       ]) as unknown as ReturnType<typeof spawn>,
     );
-    const result = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput());
+    const result = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput());
 
     expect(result.usage?.cacheReadTokens).toBe(40);
     expect("cacheWriteTokens" in (result.usage ?? {})).toBe(false);
@@ -393,7 +411,7 @@ describe("ClaudeCodeAttemptExecutor — usage 파싱", () => {
     mockSpawn.mockReturnValue(
       makeChildMock([makeInitLine(), makeResultLine({ result: "world", usage: { input_tokens: 50, output_tokens: 25 } })]) as unknown as ReturnType<typeof spawn>,
     );
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" });
     const result = await executor.execute(makeInput());
 
     expect(result.assistantText).toBe("world");
@@ -402,7 +420,7 @@ describe("ClaudeCodeAttemptExecutor — usage 파싱", () => {
 
   it("model에서 cc- 접두사 제거 후 usage.model에 반영", async () => {
     mockSpawn.mockReturnValue(makeChildMock([makeInitLine(), makeResultLine()]) as unknown as ReturnType<typeof spawn>);
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" });
     const result = await executor.execute(makeInput({ model: "cc-claude-sonnet-4-5" }));
 
     expect(result.usage?.model).toBe("claude-sonnet-4-5");
@@ -412,7 +430,7 @@ describe("ClaudeCodeAttemptExecutor — usage 파싱", () => {
     mockSpawn.mockReturnValue(
       makeChildMock([JSON.stringify({ type: "result", subtype: "error", result: "fail", is_error: true })]) as unknown as ReturnType<typeof spawn>,
     );
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" });
     await expect(executor.execute(makeInput())).rejects.toThrow("claude 실행 실패");
   });
 });
@@ -431,7 +449,7 @@ describe("ClaudeCodeAttemptExecutor — 도구 호출·결과 짝짓기", () => 
         makeResultLine(),
       ]) as unknown as ReturnType<typeof spawn>,
     );
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" });
     const tools = recordToolCallbacks();
     await executor.execute(makeInput(tools.callbacks));
 
@@ -473,7 +491,7 @@ describe("ClaudeCodeAttemptExecutor — 툴 격리 검증", () => {
       makeChildMock([makeInitLine(), makeResultLine()]) as never,
     );
     const { opts } = mcpOptions();
-    const executor = new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: opts });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: opts });
     await executor.execute(makeInput());
   });
 
@@ -489,7 +507,7 @@ describe("ClaudeCodeAttemptExecutor — 툴 격리 검증", () => {
       ]) as never,
     );
     const { opts } = mcpOptions();
-    const executor = new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: opts });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: opts });
     await expect(executor.execute(makeInput())).rejects.toThrow(/정책 밖 도구/);
   });
 
@@ -502,7 +520,7 @@ describe("ClaudeCodeAttemptExecutor — 툴 격리 검증", () => {
       ]) as never,
     );
     const { opts } = mcpOptions();
-    const executor = new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: opts });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: opts });
     await expect(executor.execute(makeInput())).rejects.toThrow(/MCP 서버 연결/);
   });
 
@@ -515,7 +533,7 @@ describe("ClaudeCodeAttemptExecutor — 툴 격리 검증", () => {
     );
     const { opts } = mcpOptions();
     const logger = new InMemoryStructuredLogger();
-    const executor = new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: opts, logger });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: opts, logger });
     await expect(executor.execute(makeInput())).rejects.toThrow(
       /rm ~\/\.claude\/mcp-needs-auth-cache\.json/,
     );
@@ -531,7 +549,7 @@ describe("ClaudeCodeAttemptExecutor — 툴 격리 검증", () => {
     );
     const { opts } = mcpOptions();
     const logger = new InMemoryStructuredLogger();
-    const executor = new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: opts, logger });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: opts, logger });
     await expect(executor.execute(makeInput())).rejects.toThrow(/레지스트리 미등록/);
     expect(logger.snapshot().some((e) => e.event === "claudecode.mcp.degraded_session")).toBe(true);
   });
@@ -541,7 +559,7 @@ describe("ClaudeCodeAttemptExecutor — 툴 격리 검증", () => {
       makeChildMock([makeInitLine({ mcp_servers: mcpServers }), makeResultLine()]) as never,
     );
     const logger = new InMemoryStructuredLogger();
-    const executor = new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: mcpOptions().opts, logger });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: mcpOptions().opts, logger });
     return { logger, run: executor.execute(makeInput()) };
   };
 
@@ -582,7 +600,7 @@ describe("ClaudeCodeAttemptExecutor — 툴 격리 검증", () => {
       makeChildMock([makeInitLine(), makeResultLine()]) as never,
     );
     const { opts, revoked } = mcpOptions();
-    const executor = new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: opts });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: opts });
     await executor.execute(makeInput());
     expect(revoked).toEqual(["tok-1"]);
   });
@@ -592,7 +610,7 @@ describe("ClaudeCodeAttemptExecutor — 툴 격리 검증", () => {
       makeChildMock([makeInitLine({ tools: ["Read"] }), makeResultLine()]) as never,
     );
     const { opts, revoked } = mcpOptions();
-    const executor = new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: opts });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: opts });
     await expect(executor.execute(makeInput())).rejects.toThrow();
     expect(revoked).toEqual(["tok-1"]);
   });
@@ -606,7 +624,7 @@ describe("ClaudeCodeAttemptExecutor — 툴 격리 검증", () => {
       makeChildMock([makeInitLine(), makeResultLine()]) as never,
     );
     const { opts } = mcpOptions();
-    await new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: opts }).execute(makeInput());
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: opts }).execute(makeInput());
     const args = vi.mocked(spawn).mock.calls[0]?.[1] as string[];
     expect(args).toContain("--mcp-config");
     expect(args).toContain("--strict-mcp-config");
@@ -638,7 +656,7 @@ describe("ClaudeCodeAttemptExecutor — 툴 격리 검증", () => {
     );
     const { opts } = mcpOptions();
     const logger = new InMemoryStructuredLogger();
-    const executor = new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: opts, logger });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: opts, logger });
     await expect(executor.execute(makeInput())).rejects.toThrow(/정책 밖 도구/);
     const violated = logger.snapshot().find((e) => e.event === "claudecode.tool_isolation.violated");
     expect(JSON.stringify(violated)).toContain("Bash");
@@ -654,7 +672,7 @@ describe("ClaudeCodeAttemptExecutor — 툴 격리 검증", () => {
       makeChildMock([makeInitLine(), makeResultLine()]) as never,
     );
     const { opts } = mcpOptions();
-    await new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: opts }).execute(makeInput());
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: opts }).execute(makeInput());
     const args = vi.mocked(spawn).mock.calls[0]?.[1] as string[];
     const idx = args.indexOf("--allowedTools");
     expect(idx).toBeGreaterThan(-1);
@@ -697,6 +715,7 @@ describe("ClaudeCodeAttemptExecutor — toolsDisabled", () => {
     );
     let issued = 0;
     const executor = new ClaudeCodeAttemptExecutor({
+      childFilesDir: CHILD_FILES_DIR,
       locale: "ko",
       mcp: { port: 12345, issueToken: () => { issued += 1; return "tok-1"; }, revokeToken: () => {} },
       oneshotWorkFolder: oneshotFolder(ONESHOT_DIR),
@@ -717,7 +736,7 @@ describe("ClaudeCodeAttemptExecutor — toolsDisabled", () => {
       makeChildMock([makeInitLine({ tools: [], mcp_servers: [] }), makeResultLine()]) as never,
     );
     const { opts } = mcpOptions();
-    await new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: opts, oneshotWorkFolder: oneshotFolder(ONESHOT_DIR) }).execute(
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: opts, oneshotWorkFolder: oneshotFolder(ONESHOT_DIR) }).execute(
       makeInput({ toolsDisabled: true }),
     );
 
@@ -747,7 +766,7 @@ describe("ClaudeCodeAttemptExecutor — toolsDisabled", () => {
     );
     const { opts } = mcpOptions();
     await expect(
-      new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: opts, oneshotWorkFolder: oneshotFolder(ONESHOT_DIR) }).execute(makeInput({ toolsDisabled: true })),
+      new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: opts, oneshotWorkFolder: oneshotFolder(ONESHOT_DIR) }).execute(makeInput({ toolsDisabled: true })),
     ).rejects.toThrow(/도구 없이 실행하도록 선언된 run/);
   });
 
@@ -756,7 +775,7 @@ describe("ClaudeCodeAttemptExecutor — toolsDisabled", () => {
       makeChildMock([makeInitLine(), makeResultLine()]) as never,
     );
     const { opts, revoked } = mcpOptions();
-    await new ClaudeCodeAttemptExecutor({ locale: "ko", mcp: opts }).execute(makeInput());
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, locale: "ko", mcp: opts }).execute(makeInput());
 
     const args = vi.mocked(spawn).mock.calls[0]?.[1] as string[];
     expect(args).toContain("--allowedTools");
@@ -782,13 +801,13 @@ describe("ClaudeCodeAttemptExecutor — 서브프로세스 cwd", () => {
 
   it("T-A36 커널 없음 — cwd = workingDir", async () => {
     mockSpawn.mockReturnValue(makeChildMock([makeInitLine(), makeResultLine()]) as unknown as ReturnType<typeof spawn>);
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput({ workingDir: "/data/projects/daily" }));
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput({ workingDir: "/data/projects/daily" }));
     expect(cwdOfLastSpawn()).toBe("/data/projects/daily");
   });
 
   it("T-A35 커널 있음 — 쓰기 목록 첫 항목이 아니라 workingDir", async () => {
     mockSpawn.mockReturnValue(makeChildMock([makeInitLine(), makeResultLine()]) as unknown as ReturnType<typeof spawn>);
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(
       makeInput({
         workingDir: "/data/projects/daily",
         kernel: {
@@ -800,10 +819,24 @@ describe("ClaudeCodeAttemptExecutor — 서브프로세스 cwd", () => {
     expect(cwdOfLastSpawn()).toBe("/data/projects/daily");
   });
 
-  it("T-A37 workingDir 미설정 — cwd를 지정하지 않는다(homedir 폴백 없음)", async () => {
-    mockSpawn.mockReturnValue(makeChildMock([makeInitLine(), makeResultLine()]) as unknown as ReturnType<typeof spawn>);
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput());
-    expect(cwdOfLastSpawn()).toBeUndefined();
+  it.each([
+    ["없음", undefined, true],
+    ["빈 글", "", true],
+    ["없음, 단발 폴더도 없음", undefined, false],
+  ] as const)("PM-35 T-A37 workingDir %s 인 대화 실행 — 아무것도 만들지 않고 거부한다(T-2314)", async (_label, workingDir, withFolder) => {
+    const mcp = stubMcp();
+    const issueToken = vi.spyOn(mcp, "issueToken");
+    vi.mocked(writeFile).mockClear();
+    const run = new ClaudeCodeAttemptExecutor({
+      childFilesDir: CHILD_FILES_DIR,
+      mcp,
+      locale: "ko",
+      ...(withFolder ? { oneshotWorkFolder: oneshotFolder(ONESHOT_DIR) } : {}),
+    }).execute(makeInput({ workingDir }));
+    await expect(run).rejects.toThrow(/no working folder: workingDir/);
+    expect(mockSpawn).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(issueToken).not.toHaveBeenCalled();
   });
 });
 
@@ -816,7 +849,7 @@ describe("ClaudeCodeAttemptExecutor — stable/variable 분리 전달", () => {
   async function runAndCapture(input: Partial<AttemptInput>) {
     const child = makeChildMock([makeInitLine(), makeResultLine()]);
     mockSpawn.mockReturnValue(child as unknown as ReturnType<typeof spawn>);
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput(input));
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput(input));
     const args = mockSpawn.mock.calls[0]![1] as string[];
     const stdin = child.stdin.write.mock.calls[0]![0] as string;
     return { args, stdin };
@@ -880,13 +913,13 @@ describe("ClaudeCodeAttemptExecutor — 실패 문장의 언어", () => {
 
   it("N-51 영어 설정이면 오류 문장에 한글이 없고 CLI 가 준 사유를 그대로 싣는다", async () => {
     mockSpawn.mockReturnValue(failing());
-    const run = Promise.resolve(new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "en" }).execute(makeInput()));
+    const run = Promise.resolve(new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "en" }).execute(makeInput()));
     await expect(run).rejects.toThrow(new Error("claude run failed: quota exceeded"));
   });
 
   it("N-51 한국어 설정이면 옮기기 전의 글자다", async () => {
     mockSpawn.mockReturnValue(failing());
-    await expect(new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput())).rejects.toThrow("claude 실행 실패: quota exceeded");
+    await expect(new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput())).rejects.toThrow("claude 실행 실패: quota exceeded");
   });
 });
 
@@ -899,7 +932,7 @@ describe("ClaudeCodeAttemptExecutor — --settings 의 language", () => {
   async function spawnedArgs(input: Partial<AttemptInput>, locale: "ko" | "en" = "ko"): Promise<string[]> {
     const init = input.toolsDisabled ? makeInitLine({ tools: [], mcp_servers: [] }) : makeInitLine();
     mockSpawn.mockReturnValue(makeChildMock([init, makeResultLine()]) as unknown as ReturnType<typeof spawn>);
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale, oneshotWorkFolder: oneshotFolder(ONESHOT_DIR) }).execute(makeInput(input));
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale, oneshotWorkFolder: oneshotFolder(ONESHOT_DIR) }).execute(makeInput(input));
     return mockSpawn.mock.calls.at(-1)![1] as string[];
   }
   const settingsOf = (args: string[]): Record<string, unknown> => {
@@ -919,12 +952,12 @@ describe("ClaudeCodeAttemptExecutor — --settings 의 language", () => {
     expect(settings["permissions"]).toBeDefined();
   });
 
-  it("X2 단발 호출(toolsDisabled) — 커널이 없어도 language 가 나간다", async () => {
-    expect(settingsOf(await spawnedArgs({ sessionKey: normalizeStoreSessionKey("compaction"), toolsDisabled: true }))).toEqual({ language: "" });
+  it("PM-06 X2·D1 단발 호출(toolsDisabled) — 커널이 없어도 language 와 모든 읽기 금지가 나간다", async () => {
+    expect(settingsOf(await spawnedArgs({ sessionKey: normalizeStoreSessionKey("compaction"), toolsDisabled: true }))).toEqual({ language: "", permissions: { deny: ["Read(//**)"] } });
   });
 
-  it("X3 커널 없는 일반 run 에도 language 가 나간다", async () => {
-    expect(settingsOf(await spawnedArgs({}))).toEqual({ language: "" });
+  it("X3·D2 커널 없는 일반 run 에도 language 와 모든 읽기 금지가 나간다", async () => {
+    expect(settingsOf(await spawnedArgs({}))).toEqual({ language: "", permissions: { deny: ["Read(//**)"] } });
   });
 
   it("X4 sponge 언어 설정이 무엇이든 값은 빈 문자열이다 — 언어는 지시문의 언어 줄이 정한다", async () => {
@@ -965,7 +998,7 @@ describe("ClaudeCodeAttemptExecutor — spawn ENOENT 구분", () => {
 
   it("T-424 없는 작업 폴더면 폴더가 없다고 알린다 — CLI 없음이 아니다", async () => {
     failSpawn();
-    const run = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(
+    const run = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(
       makeInput({ workingDir: "/nonexistent/sponge-t424/alpha" }),
     );
     await expect(run).rejects.toThrow(/작업 폴더를 찾을 수 없습니다: \/nonexistent\/sponge-t424\/alpha/);
@@ -973,7 +1006,7 @@ describe("ClaudeCodeAttemptExecutor — spawn ENOENT 구분", () => {
 
   it("T-424 작업 폴더가 있는데 ENOENT 면 여전히 CLI 없음이다", async () => {
     failSpawn();
-    const run = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput({ workingDir: tmpdir() }));
+    const run = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput({ workingDir: tmpdir() }));
     await expect(run).rejects.toThrow(/claude CLI를 찾을 수 없습니다/);
   });
 });
@@ -996,11 +1029,11 @@ describe("ClaudeCodeAttemptExecutor — 깨진 스트림 줄 (T-543)", () => {
 
   it("D9-1 한 run 안 깨진 줄 여러 개 → 경고 1건(첫 줄 길이), 결과는 깨진 줄이 없을 때와 같다", async () => {
     mockSpawn.mockReturnValueOnce(makeChildMock(cleanRunLines()) as unknown as ReturnType<typeof spawn>);
-    const clean = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput());
+    const clean = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput());
 
     mockSpawn.mockReturnValueOnce(makeChildMock(brokenRunLines()) as unknown as ReturnType<typeof spawn>);
     const logger = new InMemoryStructuredLogger();
-    const broken = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute(makeInput());
+    const broken = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger }).execute(makeInput());
 
     const events = unparseable(logger);
     expect(events).toHaveLength(1);
@@ -1014,7 +1047,7 @@ describe("ClaudeCodeAttemptExecutor — 깨진 스트림 줄 (T-543)", () => {
       .mockReturnValueOnce(makeChildMock(brokenRunLines()) as unknown as ReturnType<typeof spawn>)
       .mockReturnValueOnce(makeChildMock(brokenRunLines()) as unknown as ReturnType<typeof spawn>);
     const logger = new InMemoryStructuredLogger();
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger });
     await executor.execute(makeInput());
     await executor.execute(makeInput());
     expect(unparseable(logger)).toHaveLength(2);
@@ -1025,7 +1058,7 @@ describe("ClaudeCodeAttemptExecutor — 깨진 스트림 줄 (T-543)", () => {
       makeChildMock([makeInitLine(), assistantText("앞"), "{SECRET_LINE_XYZ not json", makeResultLine()]) as unknown as ReturnType<typeof spawn>,
     );
     const logger = new InMemoryStructuredLogger();
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute(makeInput());
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger }).execute(makeInput());
     expect(unparseable(logger)).toHaveLength(1);
     expect(JSON.stringify(logger.snapshot())).not.toContain("SECRET_LINE_XYZ");
   });
@@ -1044,7 +1077,7 @@ describe("ClaudeCodeAttemptExecutor — 깨진 스트림 줄 (T-543)", () => {
     });
     const chunks: string[] = [];
     const logger = new InMemoryStructuredLogger();
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute(
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger }).execute(
       makeInput({ onChunk: (c) => chunks.push(c) }),
     );
     expect(unparseable(logger)).toHaveLength(0);

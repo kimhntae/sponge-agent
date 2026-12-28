@@ -84,14 +84,14 @@ The conversation is appended line by line:
 ```
 
 The role of each entry:
-- `user` — a user message
+- `user` — a user message. A message sent with photos on Telegram has a `[N pictures]` mark in front of its `text`, and `pictures` holds the ids of the saved photos (the picture data is not in the transcript)
 - `assistant` — an agent response (or a message mirrored through the `send` method)
 - `tool` — a tool call and its result
 
 Recording is fail-open — if a disk write fails the conversation itself carries on, and the failure is
 logged only to the structured log. If you set `SPONGE_DEBUG_TRANSCRIPT=1`, the text actually
 sent to the model on each attempt (an entry with `type:"debug_prompt"`, contents in its `sent` field) is also written to the same file — it is off by default (credentials and PII
-may be mixed into prompts, so it is opt-in). Even when on, an entry is skipped if a credential is detected in it.
+may be mixed into prompts, so it is opt-in). For a picture, only its type and size are written, not its data. Even when on, an entry is skipped if a credential is detected in it.
 
 - **API providers** (Anthropic, OpenAI, Gemini): the system prompt the request carried (`system` — the base prompt and
   the project context; Anthropic sends a fixed and a changing block, the others one piece) and the conversation history with this message (`messages`).
@@ -189,6 +189,7 @@ Conversation transcripts are never deleted, but the by-products sponge leaves in
 | System job run history | older than 90 days |
 | `skeleton-restore/` (per-session restore points) | its session is no longer live (whatever its age) |
 | `browser-steps/` (browser screen step logs) | older than 7 days |
+| `turn-pictures/` (photos you sent on Telegram) | older than 7 days — removed at the next cleanup, a whole date folder at a time, so a photo can stay a few days longer |
 
 ---
 

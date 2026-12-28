@@ -34,11 +34,12 @@ export function splitSlashCommand(text: string): SlashCommand | undefined {
   return { name: match[1]!.toLowerCase(), args: (match[2] ?? "").trim() };
 }
 
-/** What a channel serves of `/skills`. Deleting, the trash and user promotion stay in the CLI. */
+/** What a channel serves of `/skills`; `switch` is `on` or `off`. Deleting, the trash and user promotion stay in the CLI. */
 export type SkillsCommand =
   | { readonly kind: "list" }
   | { readonly kind: "show"; readonly name: string }
-  | { readonly kind: "approve"; readonly name: string };
+  | { readonly kind: "approve"; readonly name: string }
+  | { readonly kind: "switch"; readonly name: string; readonly enabled: boolean };
 
 /** `ok: false` means "answer with the usage line"; there is only one way to get a command wrong. */
 export type CommandParse<T> = { readonly ok: true; readonly value: T } | { readonly ok: false };
@@ -85,7 +86,7 @@ export function parseProjectCommand(args: string): CommandParse<ProjectCommand> 
   if (sub === "list" && name === undefined) return { ok: true, value: { kind: "list" } };
   if (sub === "delete" && name === undefined) return { ok: true, value: { kind: "delete" } };
   if (sub === "new" && name !== undefined) {
-    const description = descriptionAfterName(args);
+    const description = textAfterName(args);
     return { ok: true, value: description ? { kind: "new", name, description } : { kind: "new", name } };
   }
   if ((sub === "use" || sub === "delete") && name !== undefined && rest.length === 0) {
@@ -94,20 +95,26 @@ export function parseProjectCommand(args: string): CommandParse<ProjectCommand> 
   return { ok: false };
 }
 
-/** The text after the first two words (`new` and the name), trimmed; empty when there is none. */
-function descriptionAfterName(args: string): string {
+/**
+ * The text after the first two words of `args` (`new` and the name), trimmed at both ends only; empty when there is
+ * none. `/project new` and the CLI's `/skills new` read their free text with it, so the two mean the same.
+ */
+export function textAfterName(args: string): string {
   const match = /^\s*\S+\s+\S+(?:\s+([\s\S]*))?$/.exec(args);
   return (match?.[1] ?? "").trim();
 }
 
 /**
- * `` or `list` · `show <name>` · `approve <name>`. Anything else — `approve <name> --user`, `delete`,
+ * `` or `list` · `show <name>` · `approve <name>` · `on <name>` · `off <name>`. Anything else — `approve <name> --user`, `delete`,
  * `trash`, `restore` — is a usage line, not a narrower command: running `approve x` for `approve x --user`
  * would quietly do something other than what was typed. Name validity is checked by whoever acts on it.
  */
 export function parseSkillsCommand(args: string): CommandParse<SkillsCommand> {
   const [sub, name, ...rest] = words(args);
   if (sub === undefined || (sub === "list" && name === undefined)) return { ok: true, value: { kind: "list" } };
+  if ((sub === "on" || sub === "off") && name !== undefined && rest.length === 0) {
+    return { ok: true, value: { kind: "switch", name, enabled: sub === "on" } };
+  }
   if ((sub === "show" || sub === "approve") && name !== undefined && rest.length === 0) {
     return { ok: true, value: { kind: sub, name } };
   }

@@ -19,8 +19,10 @@ import { createClaudeStreamGate, isClaudeSuccessResult } from "../../../../core/
 import { isolatesToClaudeNativeSearch } from "../../../../core/mcp/tool-name.js";
 import { fillTemplate } from "../../../../core/text/template.js";
 import { Utf8Lines } from "../../../../core/text/utf8-lines.js";
-import { claudeCliEnv } from "../../../../platform/config/claude-cli-env.js";
+import { CLAUDE_DENY_EVERY_READ, claudeCliEnv } from "../../../../platform/config/claude-cli-env.js";
+import { processSearchPath } from "../../../../platform/config/search-path.js";
 import type { EmptyFolderWatch } from "../../../../platform/fs/empty-folder-watch.js";
+import { resolveTrustedCommand } from "../../../../platform/process/resolve-command.js";
 import {
   parseClaudeResultLine,
   parseClaudeSearchHit,
@@ -181,6 +183,9 @@ async function runClaudeNative(
         JSON.stringify({ mcpServers: {} }),
         "--setting-sources",
         "",
+        // The query can carry a stranger's `@path`, which the CLI would read by itself (`claude-cli-env.ts`).
+        "--settings",
+        JSON.stringify({ permissions: { deny: [CLAUDE_DENY_EVERY_READ] } }),
         "--no-session-persistence",
         "--output-format",
         "stream-json",
@@ -190,7 +195,11 @@ async function runClaudeNative(
       ];
 
       // An explicit env: without one the CLI would inherit every sponge secret in this process's env.
-      const child = spawnFn("claude", args, { cwd: work.dir, stdio: ["ignore", "pipe", "pipe"], env: claudeCliEnv() });
+      const child = spawnFn(resolveTrustedCommand("claude", processSearchPath()), args, {
+        cwd: work.dir,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: claudeCliEnv(),
+      });
 
       let settled = false;
       const settle = (fn: () => void) => {

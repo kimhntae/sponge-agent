@@ -50,6 +50,11 @@ export interface ProviderFactoryDeps {
    * with its native tools open.
    */
   mcp: ClaudeCodeMcpOptions;
+  /**
+   * Where claudecode writes the files a `claude` process reads at its start (`DataLayout.cliFilesDir`). Required: an
+   * assembly that forgot it must not compile, since any other place could be one the agent writes (spec PM-35).
+   */
+  claudeCodeFilesDir: string;
   logger: StructuredLogger;
   toolPolicy: ToolPolicy;
   credentialMonitor: CredentialScanner;
@@ -71,6 +76,8 @@ export interface ProviderFactoryDeps {
   maxOutputTokens: (provider: ProviderId, model: string) => number | undefined;
   /** The Claude Code CLI's `projects` folder, where a claudecode run removes a CLI session it sent a picture to. */
   claudeCodeProjectsDir?: string;
+  /** The Claude Code CLI's folder of temporary files, where the same session's copies of pictures are removed (T-2232). */
+  claudeCodeTempDir?: string;
   /**
    * The fixed, empty working folder of claudecode one-shot calls that name none (`DataLayout.oneshotCliWorkDir`,
    * T-1884) with its watch. The assembly makes both; without it such a call fails before spawning.
@@ -177,9 +184,11 @@ export const FAMILY_FACTORIES: { readonly [A in ProviderApi]: FamilyFactory } = 
         credentialMonitor: deps.credentialMonitor,
         logger: deps.logger,
         mcp: deps.mcp,
+        childFilesDir: deps.claudeCodeFilesDir,
         ...(deps.usageAggregator ? { usageAggregator: deps.usageAggregator } : {}),
         ...(deps.onContextWindow ? { onContextWindow: deps.onContextWindow } : {}),
         ...(deps.claudeCodeProjectsDir !== undefined ? { cliProjectsDir: deps.claudeCodeProjectsDir } : {}),
+        ...(deps.claudeCodeTempDir !== undefined ? { cliTempDir: deps.claudeCodeTempDir } : {}),
         ...(deps.claudeCodeOneshotFolder !== undefined ? { oneshotWorkFolder: deps.claudeCodeOneshotFolder } : {}),
         ...(deps.claudeCodeSessions !== undefined ? { sessionEnds: deps.claudeCodeSessions } : {}),
         ...(deps.claudeCodeWarmIdleMs !== undefined ? { warmIdleMs: deps.claudeCodeWarmIdleMs } : {}),

@@ -57,6 +57,7 @@ import { normalizeStoreSessionKey, type StoreSessionKey } from "../../core/routi
 import { describeSessionKey } from "../../core/routing/session-key-view.js";
 import { resolveSessionWorkingDir } from "../projects/workspace-root.js";
 import type { BasePromptTemplate, ChannelOwnerCommands } from "../../core/projects/base-prompt.js";
+import { dataLayout } from "../../core/config/data-layout.js";
 import type { Locale } from "../../contracts/config/locale.js";
 import type { RemoteChannelType } from "../../contracts/channels/descriptor.js";
 import { createToolRegistry, type ToolEnvironment, type ToolSession } from "./tools.js";
@@ -78,11 +79,13 @@ type RequestOnceApproval = (request: ApprovalRequest) => Promise<ApprovalResult>
 /**
  * The kernel value for `spec` on a detected backend. Carries everything detection found (the Linux helpers'
  * paths included) — only `kind` is dropped. A bypass spec still gets a kernel value: refusing a spec the
- * backend cannot express is the spawner's job, not this function's.
+ * backend cannot express is the spawner's job, not this function's. On Linux it also names the folder of the launch
+ * files, taken from the same data folder that every spec seals.
  */
-function kernelOn(available: AvailableKernel, spec: SandboxSpec): KernelSandbox {
+function kernelOn(available: AvailableKernel, spec: SandboxSpec, spongeDataDir: string): KernelSandbox {
   const { kind: _kind, ...backend } = available;
-  return { ...backend, spec };
+  if (backend.backend === "macos-seatbelt") return { ...backend, spec };
+  return { ...backend, launchFilesDir: dataLayout(spongeDataDir).sandboxFilesDir, spec };
 }
 
 export type SessionAwareExecutorBundle = {
@@ -347,6 +350,18 @@ export function createSessionAwareExecutor(options: {
      * the `/tmp` zone instead of silently turning it off; an explicit `[]` turns the zone off.
      */
     tempZoneRoots?: readonly string[];
+    /**
+     * The macOS developer tool cache no session may write — `DeveloperTools.cacheFile`, `null` where there is none.
+     * Required: an assembly that opens the temporary zone and forgets this file would leave it writable.
+     */
+    developerCacheFile: string | null;
+    /** The code cache folders no session may write, in every temporary zone root (`tempCodeCacheNames`). Required for the same reason. */
+    tempCodeCacheNames: readonly string[];
+    /**
+     * What `$TMPDIR` is in an agent's shell (`AgentTempDir.ensure`) — must be **the same function** the shell manager
+     * asks. Unset or a `null` answer: the shell inherits this process's `TMPDIR`.
+     */
+    agentTempDir?: () => string | null;
     /** Skeleton names each project's user holds — `ResolveSandboxParams.heldSkeletonNames`. Unset: none held. */
     heldSkeletonNames?: (projectId: string) => readonly string[] | undefined;
   };
@@ -484,6 +499,9 @@ export function createSessionAwareExecutor(options: {
     guideDir: sandboxOptions.guideDir,
     bundledSkillsDir: sandboxOptions.bundledSkillsDir,
     tempZoneRoots: sandboxOptions.tempZoneRoots ?? [TEMP_ZONE_ROOT],
+    developerCacheFile: sandboxOptions.developerCacheFile,
+    tempCodeCacheNames: sandboxOptions.tempCodeCacheNames,
+    agentTempDir: sandboxOptions.agentTempDir?.() ?? null,
     ...(sandboxOptions.heldSkeletonNames ? { heldSkeletonNames: sandboxOptions.heldSkeletonNames } : {}),
     bypassOn: options.bypassStore?.isOn(sessionKey) ?? false,
     sessionGrants: options.approval.grants.sessionGrants(sessionKey),
@@ -565,7 +583,7 @@ export function createSessionAwareExecutor(options: {
    */
   const kernelFor = (spec: SandboxSpec): KernelSandbox | undefined => {
     if (sandboxOptions.availability.kind !== "available") return undefined;
-    return kernelOn(sandboxOptions.availability, spec);
+    return kernelOn(sandboxOptions.availability, spec, sandboxOptions.spongeDataDir);
   };
 
   /**
@@ -721,7 +739,7 @@ export function createSessionAwareExecutor(options: {
       ...(bashBackend
         ? {
             shell: {
-              kernel: () => kernelOn(bashBackend, resolveBoundaryFor(key, trustOf(key)).spec),
+              kernel: () => kernelOn(bashBackend, resolveBoundaryFor(key, trustOf(key)).spec, sandboxOptions.spongeDataDir),
               channelContext: (): ChannelContext => {
                 // bash `workspace` mode uses this for escape checks. **The project is the boundary, not where the
                 // CLI was launched**: with the launch location, launching outside the project would flag every

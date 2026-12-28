@@ -2,11 +2,12 @@
  * app/security/policies/delete-guard-policy.ts
  *
  * The delete-guard pre-check: protected targets inside the boundary cannot be deleted, and critical paths
- * cannot be removed or moved away through the shell. In-memory; its only side effect is the injected logger.
+ * cannot be removed or moved away through the shell. It reads the file system only to resolve shell paths and to ask
+ * whether a target's volume ignores letter case; its only side effect is the injected logger.
  */
 import type { PolicyContext, PolicyVerdict, ToolPolicy } from "../../../contracts/security/tool-policy.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
-import { resolveShellPath } from "../../../platform/sandbox/normalize.js";
+import { ignoresLetterCase as volumeIgnoresLetterCase, resolveShellPath } from "../../../platform/sandbox/normalize.js";
 import { decideDeleteTarget, type DeleteGuardRule } from "../../../core/security/delete-guard.js";
 import { findCriticalRemoval } from "../../../core/security/critical-removal.js";
 
@@ -31,10 +32,14 @@ export class DeleteGuardPolicy implements ToolPolicy {
    * @param userHome Realpath of the user home; the basis for judging critical paths
    *   (spec PM-14, decision E, 2026-09-28). Must use the same normalization as the `target`
    *   that `decideDeleteTarget` compares.
+   * @param ignoresLetterCase Whether a target's volume opens a name whatever its letter case (T-2348). Asked per
+   *   target, because protected names such as `.git` may lie on any volume. Tests pass an answer for volumes this
+   *   machine does not have.
    */
   constructor(
     private readonly logger: StructuredLogger | undefined,
     private readonly userHome: string,
+    private readonly ignoresLetterCase: (target: string) => boolean = (target) => volumeIgnoresLetterCase(target),
   ) {}
 
   check(context: PolicyContext): PolicyVerdict {
@@ -60,9 +65,19 @@ export class DeleteGuardPolicy implements ToolPolicy {
     const grants = context.pathGrants;
     const held =
       grants?.heldSkeletonNames === undefined ? undefined : { home: grants.home, names: grants.heldSkeletonNames };
+    // The zone roots this session opened (T-2362); absent means none — the protected names hold under every root.
+    const tempZones = grants?.tempZones ?? [];
     for (const access of context.paths ?? []) {
       if (access.mode !== "delete") continue;
-      const decision = decideDeleteTarget(access.path, writeRoots, this.userHome, held, access.moved === true);
+      const decision = decideDeleteTarget(
+        access.path,
+        writeRoots,
+        this.userHome,
+        held,
+        access.moved === true,
+        this.ignoresLetterCase(access.path),
+        tempZones,
+      );
       if (!decision.ok) {
         // Paths are not logged — only the rule identifier.
         this.logger?.info("delete_guard.denied", { tool: context.toolName, rule: decision.rule });

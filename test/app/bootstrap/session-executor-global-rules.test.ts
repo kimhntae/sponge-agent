@@ -12,7 +12,7 @@ import { TRUST_CLAMP_RULES } from "../../../src/app/security/tool-capability-tab
 import { basePromptFixture } from "../../helpers/base-prompt-fixture.js";
 import { readableManifest, makeSandboxOptions } from "../../helpers/sandbox-options.js";
 import type { AttemptInput, AttemptOutput } from "../../../src/contracts/execution.js";
-import type { TranscriptEntryShape } from "../../../src/contracts/runtime.js";
+import type { TranscriptWhole } from "../../../src/platform/transcript/writer.js";
 import type { SessionTrust } from "../../../src/contracts/projects/context.js";
 import type { PolicyRule } from "../../../src/contracts/security/tool-policy.js";
 import { normalizeStoreSessionKey, type StoreSessionKey } from "../../../src/core/routing/session-key.js";
@@ -24,7 +24,7 @@ const THIRD: SessionTrust = { reach: "third-party", trust: "third-party" };
 const KEY = normalizeStoreSessionKey("project:alpha:cli:main");
 const THIRD_PARTY_TOOLS = TRUST_CLAMP_RULES["third-party"].flatMap((rule) => rule.tools);
 
-function setup(opts: { globalToolRules?: readonly PolicyRule[]; conversationRecords?: () => Promise<readonly TranscriptEntryShape[]> }) {
+function setup(opts: { globalToolRules?: readonly PolicyRule[]; conversationRecords?: () => Promise<TranscriptWhole> }) {
   const logger = new InMemoryStructuredLogger();
   const received: AttemptInput[] = [];
   const bundle = createSessionAwareExecutor({
@@ -136,7 +136,7 @@ describe("session executor — 전역 규칙으로 거부되는 도구를 목록
     const SCHEDULED: SessionTrust = { reach: "owner-only", trust: "deferred-owner" };
     for (const [rules, listed] of [[[], true], [[{ effect: "deny", tools: ["tool_*"] }], false]] as Array<[PolicyRule[], boolean]>) {
       for (const sessionTrust of [OWNER, THIRD, SCHEDULED]) {
-        const t = setup({ globalToolRules: rules, conversationRecords: async () => [] });
+        const t = setup({ globalToolRules: rules, conversationRecords: async () => ({ entries: [], complete: true }) });
         await t.run({ sessionTrust, isOwner: sessionTrust !== THIRD });
         expect((await t.lastNames()).includes("tool_output"), `${sessionTrust.trust} listed=${listed}`).toBe(listed);
       }

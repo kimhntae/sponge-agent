@@ -96,12 +96,12 @@
     "deleteExpired": "이 확인은 만료됐습니다 — /project delete 로 다시 시작하세요."
   },
   "skills": {
-    "usage": "사용법: /skills [list | show <이름> | approve <이름>]\n삭제·삭제 보관함·복구·user 레벨 승격(--user)은 CLI의 /skills 로 합니다.",
+    "usage": "사용법: /skills [list | show <이름> | approve <이름> | on <이름> | off <이름>]\n삭제·삭제 보관함·복구·user 레벨 승격(--user)은 CLI의 /skills 로 합니다.",
     "ownerDmOnly": "스킬 명령은 소유자의 1:1 대화에서만 쓸 수 있습니다 — DM에서 /skills 를 사용하세요.",
     "listActive": "활성 스킬 ({{count}}):",
     "listNone": "활성 스킬 없음",
     "listShared": "  · {{name}} (공용 · 읽기 전용)",
-    "listBundled": "  · {{name}} (번들 · 읽기 전용)",
+    "listBundled": "  · {{name}} (내장 · 읽기 전용 · 켜짐)",
     "listPending": "승인 대기 초안 ({{count}}) — /skills approve <이름> 으로 활성화:",
     "listPendingNewer": "승인 대기 초안 ({{count}}) — 승인 기록이 더 새 sponge 가 쓴 것이라 이 버전에서는 활성화하지 않습니다:",
     "showHeader": "--- {{kind}}: {{name}} ---",
@@ -112,11 +112,25 @@
       "draft": "초안",
       "active": "활성 스킬",
       "shared": "읽기 전용 (공용)",
-      "bundled": "읽기 전용 (번들)"
+      "bundled": "읽기 전용 (내장)"
     },
     "listRecordNewer": "  ⚠ 이 프로젝트의 스킬 승인 기록은 더 새 sponge 가 쓴 것이라 이 버전에서는 바꾸지 않습니다 — 그래서 프로젝트 스킬이 모두 꺼져 있습니다(에이전트가 보지 못함). 기록은 그대로 남아 있으니 새 버전으로 다시 올리면 이어집니다.",
     "listOffNewerRecord": "  ⚠ {{name}} — 꺼져 있음(더 새 승인 기록)",
-    "listNeedsApproval": "  ⚠ {{name}} — 승인 기록이 없어 꺼져 있음(에이전트가 보지 못함), 승인 필요: /skills approve {{name}}"
+    "listNeedsApproval": "  ⚠ {{name}} — 승인 기록이 없어 꺼져 있음(에이전트가 보지 못함), 승인 필요: /skills approve {{name}}",
+    "builtin": {
+      "listBuiltinOff": "  ✗ {{name}} (내장 · 꺼짐)",
+      "listBuiltinUnmet": "  ⚠ {{name}} (내장 · 조건이 맞지 않아 쓰이지 않음) — {{missing}}",
+      "missingBins": "없는 실행 파일: {{names}}",
+      "missingEnvs": "없는 환경 변수: {{names}}",
+      "turnedOn": "내장 스킬 '{{name}}' — 켰습니다. 다음 턴부터 쓰입니다.",
+      "turnedOff": "내장 스킬 '{{name}}' — 껐습니다. 다음 턴부터 에이전트가 쓰지 않습니다. 다시 켜기: /skills on {{name}}",
+      "alreadyOn": "내장 스킬 '{{name}}' — 이미 켜져 있습니다.",
+      "alreadyOff": "내장 스킬 '{{name}}' — 이미 꺼져 있습니다. 켜기: /skills on {{name}}",
+      "onButUnmet": "아직 조건이 맞지 않아 쓰이지 않습니다 — {{missing}}",
+      "switchShadowedShared": "같은 이름의 공용 스킬 '{{name}}' — 켜고 끄기와 무관하게 그대로 쓰입니다.",
+      "switchShadowedProject": "같은 이름의 프로젝트 스킬 '{{name}}' — 켜고 끄기와 무관하게 그대로 쓰입니다.",
+      "cautionWebAccess": "⚠ 검색·페이지 읽기·브라우저를 어떤 순서로 쓰고 막힌 사이트에서 언제 멈출지가 이 스킬에 적혀 있습니다. 꺼 두면 웹 도구는 그 규칙 없이 쓰입니다."
+    }
   },
   "browser": {
     "usage": "사용법: /browser login <주소>  또는  /browser clear  또는  /browser history",

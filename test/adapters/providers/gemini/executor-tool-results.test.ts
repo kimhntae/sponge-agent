@@ -3,6 +3,7 @@ import type { AttemptInput } from "../../../../src/contracts/execution.js";
 import { GeminiAttemptExecutor } from "../../../../src/adapters/providers/gemini/executor.js";
 import { truncateToolResult } from "../../../../src/adapters/providers/_common/tool-result-truncator.js";
 import type { ToolRegistry } from "../../../../src/contracts/tools/registry.js";
+import { callParts, geminiChunk, geminiStream } from "../../../fixtures/mock-gemini-stream.js";
 import { allowAllPolicy } from "../../../helpers/allow-all-policy.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
 import { defineTool } from "../../../../src/adapters/tools/define-tool.js";
@@ -15,27 +16,19 @@ type GeminiRequest = { contents: Array<{ role: string; parts: Array<Record<strin
 type Call = { name: string; args: Record<string, unknown> };
 
 const mockGenerateContentStream = vi.fn();
-vi.mock("@google/generative-ai", () => ({
-  GoogleGenerativeAI: vi.fn().mockImplementation(function () {
-    return { getGenerativeModel: () => ({ generateContentStream: mockGenerateContentStream }) };
+vi.mock("@google/genai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@google/genai")>()),
+  GoogleGenAI: vi.fn().mockImplementation(function () {
+    return { models: { generateContentStream: mockGenerateContentStream } };
   }),
 }));
 
 /** One model turn; each inner array is one stream chunk's function calls. */
 function turnOf(chunks: Call[][], text = "") {
-  return {
-    stream: (async function* () {
-      if (chunks.length === 0) yield { text: () => text, functionCalls: () => undefined, candidates: [{ finishReason: "STOP" }] };
-      for (const [i, calls] of chunks.entries()) {
-        yield {
-          text: () => "",
-          functionCalls: () => calls,
-          candidates: [{ ...(i === chunks.length - 1 ? { finishReason: "STOP" } : {}), content: { role: "model", parts: [] } }],
-        };
-      }
-    })(),
-    response: Promise.resolve({ usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } }),
-  };
+  if (chunks.length === 0) return geminiStream(geminiChunk([{ text }], "STOP", { promptTokenCount: 1, candidatesTokenCount: 1 }));
+  return geminiStream(
+    ...chunks.map((calls, i) => (i === chunks.length - 1 ? geminiChunk(callParts(calls), "STOP", { promptTokenCount: 1, candidatesTokenCount: 1 }) : geminiChunk(callParts(calls)))),
+  );
 }
 
 async function run(turns: ReturnType<typeof turnOf>[], results: Record<string, unknown> = {}) {

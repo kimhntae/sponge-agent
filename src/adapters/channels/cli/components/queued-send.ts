@@ -24,9 +24,12 @@ export type QueuedSendDeps = {
  * Every way the line can end without a run is closed here, in one place, so no sender leaves a line behind
  * that the next run would draw as its own: never sent → a user entry above the not-sent notice; refused by
  * the gateway (a refusal payload or an RPC error) → `QUEUED_SEND_REJECTED`, which takes it off the queue (T-430, T-465).
+ *
+ * `onNotSent` replaces the user entry of a line that was never sent: a line sent straight from the input box goes
+ * back there instead (T-2273).
  */
-export function sendQueued(text: string, deps: QueuedSendDeps): void {
-  const showUnsent = () => deps.dispatch({ type: "ADD_USER_ENTRY", text });
+export function sendQueued(text: string, deps: QueuedSendDeps, onNotSent?: () => void): void {
+  const showUnsent = onNotSent ?? (() => deps.dispatch({ type: "ADD_USER_ENTRY", text }));
   const closeRejected = (reason: ChatSendRejection) => deps.dispatch({ type: "QUEUED_SEND_REJECTED", text, reason });
   if (deps.sendMessage(text, deps.currentModel, showUnsent, closeRejected)) deps.dispatch({ type: "QUEUE_MESSAGE", text });
 }

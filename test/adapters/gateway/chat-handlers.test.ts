@@ -68,6 +68,15 @@ describe("chat.send", () => {
     });
   });
 
+  it("T-2229 C4 요청에 끼운 pictures 는 런타임에 닿지 않는다", async () => {
+    const agentService = makeAgentService();
+    const handlers = buildChatHandlers({ agentService, logger: logger as never });
+    await handlers["chat.send"]!({ sessionKey: "s1", message: "hi", pictures: [{ id: "2026-12-24/x.png", data: "AAAA" }] });
+    const calls = [agentService.startAgentRequest, agentService.runAgent].flatMap((fn) => vi.mocked(fn).mock.calls);
+    expect(calls).toHaveLength(1);
+    expect(JSON.stringify(calls)).not.toContain("pictures");
+  });
+
   it("T-033 C14 문자열 배열이 아닌 models 는 실행기에 넘기지 않고 거절한다", async () => {
     const agentService = makeAgentService();
     const handlers = buildChatHandlers({ agentService, logger: logger as never });
@@ -550,6 +559,45 @@ describe("skill.new — /skills new 의 사용자 턴을 Gateway 가 만든다 (
     expect(result).toMatchObject({ runId: "run-1", status: "accepted" });
   });
 
+  it("T-2321 H1 purpose 가 공백뿐이면 이름만으로 만든다", async () => {
+    const skillNewTurn = vi.fn(async () => TURN);
+    const handlers = buildChatHandlers({ agentService: makeAgentService(), logger: logger as never, skillNewTurn });
+    await handlers["skill.new"]!({ sessionKey: "s1", name: "deploy-check", purpose: "  " });
+    expect(skillNewTurn.mock.calls).toEqual([["deploy-check"]]);
+  });
+
+  it.each(["연결 있음", "연결 없음"])("T-2321 H2 purpose 를 문장 조립에 넘기고 그 글로 run 1회 (%s)", async (label) => {
+    const connection = { push: vi.fn(), connId: "c1", gateway: { registerRun: vi.fn() } };
+    const agentService = makeAgentService();
+    const skillNewTurn = vi.fn(async (_name: string, purpose?: string) => `${TURN} ${String(purpose)}`);
+    const handlers = buildChatHandlers({ agentService, logger: logger as never, admission, skillNewTurn });
+    const connected = label === "연결 있음";
+    await handlers["skill.new"]!(
+      { sessionKey: "project:daily:cli:main", name: "deploy-check", purpose: "배포 전 점검" },
+      connected ? { connection: connection as never, requestId: "req-1" } : {},
+    );
+    expect(skillNewTurn.mock.calls).toEqual([["deploy-check", "배포 전 점검"]]);
+    const start = connected ? agentService.startAgentRequest : agentService.runAgent;
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ message: `${TURN} 배포 전 점검`, channel: "cli" }));
+  });
+
+  it("T-2321 H3·H4 문자열이 아닌 purpose 와 삭제된 프로젝트는 조립도 run 도 없이 거절한다", async () => {
+    const agentService = makeAgentService();
+    const skillNewTurn = vi.fn(async () => TURN);
+    const handlers = buildChatHandlers({ agentService, logger: logger as never, admission, skillNewTurn });
+    await expect(handlers["skill.new"]!({ sessionKey: "s1", name: "x", purpose: 3 })).rejects.toMatchObject({
+      gatewayError: { code: "INVALID_REQUEST" },
+    });
+    expect(await handlers["skill.new"]!({ sessionKey: deletedKey, name: "x", purpose: "글" })).toMatchObject({
+      ok: false,
+      reason: "project-deleted",
+    });
+    expect(skillNewTurn).not.toHaveBeenCalled();
+    expect(agentService.runAgent).not.toHaveBeenCalled();
+    expect(agentService.startAgentRequest).not.toHaveBeenCalled();
+  });
+
   it("K22 빈 세션 + 기본 모델 불일치여도 차단 없이 run 1회 (D6)", async () => {
     const tmpDir = await mkdtemp(join(tmpdir(), "chat-handlers-skill-new-"));
     const configPath = join(tmpDir, "sponge.config.json");
@@ -625,5 +673,92 @@ describe("chat.send 와 화면에서 숨은 모델 (T-2164)", () => {
     expect(idsOf(blocked.profiles)).toEqual(SHOWN_6);
     expect(idsOf(blocked.profiles)).toContain(blocked.fallbackProfileId);
     expect(agentService.runAgent).not.toHaveBeenCalled();
+  });
+});
+
+describe("T-2233 chat.send — 꺼진 내장 스킬을 `/이름` 으로 부르면 모델 없이 답한다 (D11)", () => {
+  const KEY = "project:alpha:cli:main";
+  function setup(options: { off?: string[]; locale?: "ko" | "en"; extra?: Partial<Parameters<typeof buildChatHandlers>[0]> } = {}) {
+    const agentService = makeAgentService();
+    const isTurnedOff = vi.fn(async (_sessionKey: string, name: string) => (options.off ?? ["weather"]).includes(name));
+    const handlers = buildChatHandlers({
+      agentService,
+      logger: logger as never,
+      turnedOffSkills: { admin: { isTurnedOff }, locale: options.locale ?? "ko" },
+      ...options.extra,
+    });
+    const send = (message: string, context?: Parameters<(typeof handlers)[string]>[1]) =>
+      handlers["chat.send"]!({ sessionKey: KEY, message }, context);
+    const expectNoRun = () => {
+      expect(agentService.runAgent).not.toHaveBeenCalled();
+      expect(agentService.startAgentRequest).not.toHaveBeenCalled();
+    };
+    return { agentService, send, expectNoRun };
+  }
+  const REFUSED = { ok: false, reason: "skill-turned-off", name: "weather", text: expect.stringContaining("/skills on weather") };
+
+  it.each(["/weather 서울", "/weather"])("T-2233 N1 %s — 연결이 있든 없든 실행 없이 켜는 명령을 답한다", async (message) => {
+    const bare = setup();
+    expect(await bare.send(message)).toEqual(REFUSED);
+    bare.expectNoRun();
+
+    const push = vi.fn();
+    const registerRun = vi.fn();
+    const connected = setup();
+    const connection = { push, connId: "c1", gateway: { registerRun } };
+    expect(await connected.send(message, { connection: connection as never, requestId: "r1" })).toEqual(REFUSED);
+    connected.expectNoRun();
+    expect(push).not.toHaveBeenCalled();
+    expect(registerRun).not.toHaveBeenCalled();
+  });
+
+  it.each(["서울 날씨 알려줘", "weather 스킬로 알려줘", "이거 봐 /weather 서울"])("T-2233 N2 보통 메시지는 그대로 실행한다: %s", async (message) => {
+    const { agentService, send } = setup();
+    expect(await send(message)).toMatchObject({ runId: "run-1" });
+    expect(agentService.runAgent).toHaveBeenCalledTimes(1);
+    expect(agentService.runAgent).toHaveBeenCalledWith(expect.objectContaining({ message }));
+  });
+
+  it.each(["/weather 서울", "/ghost"])("T-2233 N3 꺼지지 않은 `/이름` 은 그대로 실행한다: %s", async (message) => {
+    const { agentService, send } = setup({ off: [] });
+    expect(await send(message)).toMatchObject({ runId: "run-1" });
+    expect(agentService.runAgent).toHaveBeenCalledTimes(1);
+    expect(agentService.runAgent).toHaveBeenCalledWith(expect.objectContaining({ message }));
+  });
+
+  it("T-2233 N5 지운 프로젝트 확인이 먼저다", async () => {
+    const { send, expectNoRun } = setup({ extra: { admission: { isProjectRegistered: () => false, locale: "ko" } } });
+    expect(await send("/weather")).toMatchObject({ ok: false, reason: "project-deleted" });
+    expectNoRun();
+  });
+
+  it("T-2233 N5 기본 모델이 어긋나 있어도 모델 고르기 대신 꺼짐을 답한다", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "chat-handlers-t2233-"));
+    try {
+      const configPath = join(dir, "sponge.config.json");
+      await saveDefaultModel(configPath, "gone/x");
+      const profiles = [{ profileId: "anthropic/a", provider: "anthropic", model: "a" }];
+      const profilesAccessor = {
+        getProfiles: vi.fn().mockResolvedValue({
+          profiles,
+          defaultModelMismatch: { savedProfileId: "gone/x", fallbackProfileId: "anthropic/a" },
+        }),
+        pickerProfiles: () => profiles,
+      } as unknown as ProfilesAccessor;
+      const { send, expectNoRun } = setup({ extra: { profilesAccessor, configPath } });
+      // 양성 대조: 같은 상태에서 보통 메시지는 모델 고르기로 막힌다.
+      expect(await send("안녕")).toMatchObject({ reason: "default-model-mismatch" });
+      expect(await send("/weather")).toEqual(REFUSED);
+      expectNoRun();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("T-2233 N6 문장은 표시 언어를 따른다", async () => {
+    const [ko, en] = (await Promise.all((["ko", "en"] as const).map((locale) => setup({ locale }).send("/weather")))) as Array<{ text: string }>;
+    for (const answer of [ko!, en!]) expect(answer).toEqual(REFUSED);
+    expect(en!.text).not.toBe(ko!.text);
+    expect(en!.text).not.toMatch(/[가-힣]/);
   });
 });

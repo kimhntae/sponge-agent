@@ -6,8 +6,10 @@
  * the trust root widen silently in a new channel). Channels cannot import `app`, so they receive it as
  * the contract `InboundScreen`, bound to the scan settings and their logger by the assembly code.
  *
- * - Only input the owner types right now (`isTrustRoot`) skips the scan; so does the kill-switch
- *   (`enabled: false`). Everything else is scanned. Core owns the verdict; this file only chains it.
+ * - Only input the owner types right now skips the scan: the session is the trust root (`isTrustRoot`) and the
+ *   message is not forwarded. A forwarded message is not the owner's words, so it is scanned like anyone else's
+ *   (T-2256); the session's trust stays what it is. The kill-switch (`enabled: false`) skips the scan too.
+ *   Everything else is scanned. Core owns the verdict; this file only chains it.
  * - A high-severity finding blocks the message (warn log). Any other finding wraps the text as untrusted
  *   (info log). The caller shows the block in its own words and stops handling the message.
  *
@@ -30,8 +32,8 @@ export function screenInboundText(
   input: InboundScreenInput & { scan: InjectionScanConfig | undefined },
   logger?: StructuredLogger,
 ): InboundScreenResult {
-  const { text, trust, scan: config, sessionKey } = input;
-  if (config?.enabled === false || isTrustRoot(trust)) return { kind: "deliver", message: text };
+  const { text, trust, forwarded, scan: config, sessionKey } = input;
+  if (config?.enabled === false || (isTrustRoot(trust) && !forwarded)) return { kind: "deliver", message: text };
   const scan = scanUntrustedContent(text);
   if (!scan.detected) return { kind: "deliver", message: text };
   const signatureIds = scan.findings.map((f) => f.signatureId);

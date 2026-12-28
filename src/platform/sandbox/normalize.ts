@@ -25,6 +25,10 @@
  *
  * Off macOS both lists are empty and nothing changes.
  *
+ * Letter case is not settled here: a part that does not exist yet has no spelling on disk, and a deletion keeps its last
+ * entry as written. The path tier compares those with the refused paths (`core/security/folded-path.ts`, T-2344);
+ * `ignoresLetterCase` only tells it on which volumes. For the recorded approvals `everyLetterCaseOpens` does (T-2347).
+ *
  * ## A link whose target does not exist yet (T-2066)
  *
  * Opening such a link for writing creates the target, so its path is the target's, not the link's own name:
@@ -32,7 +36,7 @@
  * `realpathOrSelf` therefore follows a link wherever realpath gave up. Declaring, running, the bash gate, the recorded
  * grants and the spec lists all resolve through it, so the judged path and the written path stay one.
  */
-import { readlinkSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { hasParentEntry, isProcessRelativePath } from "../../core/security/proc-path.js";
 import { isWithin } from "../../core/security/path-boundary.js";
@@ -76,6 +80,83 @@ function isSameEntry(long: string, short: string): boolean {
     if (errorCode(error) !== undefined) return false;
     throw error;
   }
+}
+
+/** Which entry a path names, itself and not a link's target; `null` when there is none or it cannot be read. */
+export type LookUpEntry = (target: string) => { readonly dev: bigint; readonly ino: bigint } | null;
+
+function lookUpEntry(target: string): ReturnType<LookUpEntry> {
+  try {
+    const { dev, ino } = lstatSync(target, { bigint: true });
+    return { dev, ino };
+  } catch (error: unknown) {
+    if (errorCode(error) !== undefined) return null;
+    throw error;
+  }
+}
+
+/**
+ * Whether the volume holding a real path opens a name whatever its letter case (T-2344). Off macOS always no.
+ *
+ * The file system answers: the nearest existing entry is looked up again with its letters' case swapped. An entry
+ * without letters says nothing, so the folder above it is asked. The volume's top folder has its name in the volume it
+ * is mounted on, so it says nothing about this one: then the answer is yes, which only refuses more.
+ */
+export function ignoresLetterCase(
+  target: string,
+  platform: NodeJS.Platform = process.platform,
+  lookUp: LookUpEntry = lookUpEntry,
+): boolean {
+  if (platform !== "darwin") return false;
+  for (let entry = target, folder = path.dirname(entry); folder !== entry; entry = folder, folder = path.dirname(entry)) {
+    const found = lookUp(entry);
+    if (found === null) continue;
+    if (lookUp(folder)?.dev !== found.dev) return true;
+    const name = path.basename(entry);
+    const swapped = swapLetterCase(name);
+    if (swapped === name) continue;
+    const other = lookUp(path.join(folder, swapped));
+    return other !== null && other.dev === found.dev && other.ino === found.ino;
+  }
+  return true;
+}
+
+/**
+ * Whether every spelling of a path that differs only in letter case opens that same path (T-2347). Off macOS always no.
+ *
+ * For approvals, where a wrong yes opens a file nobody approved: unlike `ignoresLetterCase`, anything the file system
+ * does not confirm is a no. Every existing entry with letters must be the same entry under its swapped name. A name that
+ * cannot be asked about — not there yet, or without ASCII letters — counts only on a volume another entry confirmed.
+ */
+export function everyLetterCaseOpens(
+  target: string,
+  platform: NodeJS.Platform = process.platform,
+  lookUp: LookUpEntry = lookUpEntry,
+): boolean {
+  if (platform !== "darwin") return false;
+  const confirmed = new Set<bigint>();
+  const unasked = new Set<bigint>();
+  for (let entry = target, folder = path.dirname(entry); folder !== entry; entry = folder, folder = path.dirname(entry)) {
+    // An entry's name belongs to the volume of the folder that holds it, not to the one mounted on it.
+    const volume = lookUp(folder)?.dev;
+    if (volume === undefined) continue;
+    const found = lookUp(entry);
+    const name = path.basename(entry);
+    const swapped = swapLetterCase(name);
+    if (found === null || swapped === name) {
+      unasked.add(volume);
+      continue;
+    }
+    const other = lookUp(path.join(folder, swapped));
+    if (other === null || other.dev !== found.dev || other.ino !== found.ino) return false;
+    confirmed.add(volume);
+  }
+  return [...unasked].every((volume) => confirmed.has(volume));
+}
+
+/** ASCII letters only: every volume that ignores letter case ignores theirs, and their count never changes. */
+function swapLetterCase(name: string): string {
+  return name.replace(/[a-z]/gi, (letter) => (letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase()));
 }
 
 /**

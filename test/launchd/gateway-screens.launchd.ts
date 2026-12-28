@@ -33,10 +33,12 @@ import {
   readLog,
   reportedBuild,
   service,
+  serviceGateway,
   sleep,
   until,
   type Box,
 } from "./service-harness.js";
+import { REVIEW, afterRunMode, picked, walkToRunMode, type SetupWalkOptions } from "../helpers/setup-walk.js";
 import { faceCells, screenCells, statusFaceOf, type Cell } from "./screen-cells.js";
 import type { Terminal } from "./terminal.js";
 
@@ -55,17 +57,10 @@ const countOf = (text: string, part: string): number => text.split(part).length 
 
 let box: Box;
 
-async function runningPid(): Promise<number> {
-  const view = await service();
-  expect(view?.state).toBe("running");
-  expect(view?.pid).toBeGreaterThan(0);
-  return view!.pid!;
-}
-
 async function install(env: Readonly<Record<string, string>> = {}): Promise<number> {
   const installed = await box.sponge(["gateway", "install"], env);
   expect(installed.code, installed.text).toBe(0);
-  return runningPid();
+  return serviceGateway();
 }
 
 async function status(): Promise<string> {
@@ -97,38 +92,11 @@ const chatOnce = async (): Promise<string> => leaveChat(await openChat());
 
 // ── setup 화면 ─────────────────────────────────────────────────────────────
 
-const RUN_MODE = "Gateway 실행 방식";
-const RESTART = "Gateway가 이미 실행 중입니다. 새 설정은 재시작해야 반영됩니다.";
-const REVIEW = "Enter로 저장하고 적용";
-const picked = (label: string): string => `> (●) ${label}`;
-
 /** `sponge setup` 을 실행 방식 화면까지. 저장된 설정이 없으면 공급자를 고른다. */
-async function setupToRunMode({ pickProvider = false } = {}): Promise<Terminal> {
+async function setupToRunMode(options: SetupWalkOptions = {}): Promise<Terminal> {
   const setup = await box.terminal(["setup"]);
-  await setup.waitFor(picked("한국어"));
-  await setup.press("Enter");
-  await setup.waitFor("Enter로 설정 시작");
-  await setup.press("Enter");
-  await setup.waitFor("AI 공급자 선택");
-  if (pickProvider) {
-    await setup.press("Space");
-    await setup.waitFor("> [x] Claude Code CLI");
-  }
-  await setup.press("Enter");
-  await setup.waitFor(/> .*cc-/);
-  await setup.press("Enter");
-  await setup.waitFor("Space로 web_search 토글");
-  await setup.press("Enter");
-  await setup.waitFor("Space로 Telegram 토글");
-  await setup.press("Enter");
-  await setup.waitFor(RUN_MODE);
+  await walkToRunMode(setup, options);
   return setup;
-}
-
-/** 실행 방식 화면에서 Enter — 다음에 온 화면. 질문은 키를 기다리므로 나왔다면 놓치지 않는다. */
-async function afterRunMode(setup: Terminal): Promise<"restart" | "review"> {
-  await setup.press("Enter");
-  return (await setup.waitFor(new RegExp(`${RESTART}|${REVIEW}`))).includes(RESTART) ? "restart" : "review";
 }
 
 /** 확인 화면에서 저장·적용하고 스스로 끝날 때까지 — 결과 화면. */
@@ -141,10 +109,10 @@ async function apply(setup: Terminal): Promise<string> {
   return text;
 }
 
-/** 결과 화면이 말한 pid. launchd 와 포트의 pid 와 같아야 한다. */
+/** 결과 화면이 말한 pid. launchd 서비스의 Gateway 와 포트의 pid 와 같아야 한다. */
 async function verifiedPid(result: string): Promise<number> {
   const pid = Number(/실행 중 \(pid (\d+)\) · 응답 확인됨/.exec(result)?.[1]);
-  expect(await runningPid(), result).toBe(pid);
+  expect(await serviceGateway(), result).toBe(pid);
   expect(await listeners(PORT)).toEqual([pid]);
   return pid;
 }
@@ -177,13 +145,13 @@ describe("실제 launchd 위의 sponge chat·setup", () => {
 
     // ⓑ
     expect(await chatOnce()).toContain("Gateway 연결됨 (상시 모드)");
-    expect(await runningPid()).toBe(old);
+    expect(await serviceGateway()).toBe(old);
 
     // ⓒ
     const already = await box.sponge(["gateway", "start"]);
     expect(already.code, already.text).toBe(0);
     expect(already.text).toContain(`이미 실행 중입니다 (pid ${String(old)})`);
-    expect(await runningPid()).toBe(old);
+    expect(await serviceGateway()).toBe(old);
 
     // ⓓ
     expect((await box.sponge(["gateway", "stop"])).code).toBe(0);
@@ -193,10 +161,11 @@ describe("실제 launchd 위의 sponge chat·setup", () => {
     expect(off.face).toEqual(await face("off"));
 
     const chat = await openChat();
-    const pid = await runningPid();
+    const pid = await serviceGateway();
     expect(pid).not.toBe(old);
     expect(box.pidFile()).toBe(pid);
-    expect(await parentOf(pid)).toBe(1);
+    expect(await parentOf(pid)).toBe((await service())?.pid);
+    expect(await parentOf((await service())!.pid!)).toBe(1);
     const said = await leaveChat(chat);
     expect(said).toContain("Gateway 서비스를 시작했습니다 (상시 모드)");
     expect(said).toContain(`백그라운드에 남아 있습니다 (pid ${String(pid)}) — 사유: ${ALWAYS_ON}`);
@@ -230,7 +199,7 @@ describe("실제 launchd 위의 sponge chat·setup", () => {
     // ②
     expect(await leaveChat(await openChat(shell))).toContain(`사유: ${ALWAYS_ON}`);
     await sleep(60_000);
-    expect(await runningPid()).toBe(pid);
+    expect(await serviceGateway()).toBe(pid);
     expect(await status()).toContain(`상주 사유: ${ALWAYS_ON}`);
 
     // ③ — 안내는 그 Gateway 가 살아 있는 동안에만 나온다
@@ -243,7 +212,7 @@ describe("실제 launchd 위의 sponge chat·setup", () => {
     const loaded = await bootstrap();
     expect(loaded.code, loaded.text).toBe(0);
     const chat = await openChat();
-    const unmarked = await runningPid();
+    const unmarked = await serviceGateway();
     expect(await processEnvOf(unmarked, "SPONGE_GATEWAY_SERVICE")).toBeUndefined();
     const warned = await status();
     expect(warned).toContain(UNMARKED_NOTICE);
@@ -264,7 +233,7 @@ describe("실제 launchd 위의 sponge chat·setup", () => {
     expect(cured).not.toContain(UNMARKED_NOTICE);
     expect(cured).not.toContain(STALE_NOTICE);
     await sleep(10_000);
-    expect(await runningPid()).toBe(restored);
+    expect(await serviceGateway()).toBe(restored);
   });
 
   it("TC-DAEMON-35 setup 에서 상시 모드를 고르면 등록되고, 이어지는 chat 은 다시 띄우지 않는다", async () => {
@@ -296,7 +265,7 @@ describe("실제 launchd 위의 sponge chat·setup", () => {
     expect((await service())?.runs).toBe(runs);
     expect(readLog(box.daemonLog)).not.toContain("EADDRINUSE");
     await sleep(30_000);
-    expect(await runningPid()).toBe(pid);
+    expect(await serviceGateway()).toBe(pid);
   });
 
   it("TC-DAEMON-36 다시 setup 하면 상시 모드가 기본값이고, 재시작·그대로 두기·꺼진 서비스가 저마다 맞게 끝난다", async () => {
@@ -320,7 +289,7 @@ describe("실제 launchd 위의 sponge chat·setup", () => {
     await setup.waitFor(picked("그대로 두기"));
     await setup.press("Enter");
     expect(await apply(setup)).toContain(`실행 중 (pid ${String(pid)}) · 이전 설정으로 실행 중 — 반영하려면 sponge gateway restart`);
-    expect(await runningPid()).toBe(pid);
+    expect(await serviceGateway()).toBe(pid);
     expect(plistHash()).toBe(hash);
 
     // ③ 표지 없는 옛 정의는 TC-DAEMON-26 이 본다. ④ 서비스는 남기고 프로세스만 끈 뒤
@@ -395,7 +364,7 @@ describe("실제 launchd 위의 sponge chat·setup", () => {
 
     // ④
     const pid = await until("서비스가 스스로 포트를 잡는다", 70_000, async () => (await listeners(PORT))[0]);
-    expect(await runningPid()).toBe(pid);
+    expect(await serviceGateway()).toBe(pid);
     const now = await until("응답한다", 15_000, async () => {
       const text = await status();
       return text.includes(`상주 사유: ${ALWAYS_ON}`) ? text : undefined;
@@ -416,12 +385,12 @@ describe("실제 launchd 위의 sponge chat·setup", () => {
 
     /** 대화를 한 번 열고 닫는다 — 교체 안내가 `times` 번이고 그만큼만 pid 가 바뀐다. */
     const chatReplaces = async (times: 0 | 1): Promise<void> => {
-      const before = await runningPid();
+      const before = await serviceGateway();
       const said = await chatOnce();
       expect(said).toContain("(상시 모드)");
       expect(countOf(said, REPLACING), said).toBe(times);
       expect(said).not.toContain("여전히 버전이 다릅니다");
-      const after = await runningPid();
+      const after = await serviceGateway();
       if (times === 0) expect(after).toBe(before);
       else expect(after).not.toBe(before);
     };

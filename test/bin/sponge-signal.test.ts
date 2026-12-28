@@ -27,6 +27,11 @@ console.log('READY');
 setTimeout(() => process.exit(99), 8000); // safety net: never leave an orphan
 `;
 
+// Fake Gateway entry: the service call carries no arguments of its own, so the env selects behavior.
+const FAKE_GATEWAY = FAKE_ENTRY.replace("process.argv[2]", "process.env.FAKE_MODE")
+  .replaceAll("process.argv[3]", "process.env.FAKE_ARG")
+  .replace("console.log('READY')", "console.log('GATEWAY ' + JSON.stringify(process.argv.slice(2))); console.log('READY')");
+
 let sandbox: string;
 let wrapper: string;
 
@@ -35,7 +40,11 @@ beforeAll(() => {
   mkdirSync(path.join(sandbox, "bin"));
   mkdirSync(path.join(sandbox, "src/entrypoints/sponge"), { recursive: true });
   copyFileSync(path.join(repoRoot, "bin/sponge.js"), path.join(sandbox, "bin/sponge.js"));
+  // The wrapper pins the loader to the package's own tsconfig, which every install has (T-2283).
+  copyFileSync(path.join(repoRoot, "tsconfig.json"), path.join(sandbox, "tsconfig.json"));
   writeFileSync(path.join(sandbox, "src/entrypoints/sponge/index.ts"), FAKE_ENTRY);
+  mkdirSync(path.join(sandbox, "src/entrypoints/gateway"), { recursive: true });
+  writeFileSync(path.join(sandbox, "src/entrypoints/gateway/index.ts"), FAKE_GATEWAY);
   symlinkSync(path.join(repoRoot, "node_modules"), path.join(sandbox, "node_modules"));
   wrapper = path.join(sandbox, "bin/sponge.js");
 });
@@ -50,9 +59,9 @@ interface Outcome {
   stdout: string;
 }
 
-function runWrapper(args: string[], signal?: NodeJS.Signals): Promise<Outcome> {
+function runWrapper(args: string[], signal?: NodeJS.Signals, env: Record<string, string> = {}): Promise<Outcome> {
   return new Promise((resolve, reject) => {
-    const p = spawn(process.execPath, [wrapper, ...args], { stdio: ["ignore", "pipe", "inherit"] });
+    const p = spawn(process.execPath, [wrapper, ...args], { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "inherit"] });
     let stdout = "";
     let sent = false;
     const timer = setTimeout(() => {
@@ -110,5 +119,34 @@ describe("bin/sponge.js signal forwarding", () => {
     const r = await runWrapper(["exit0"]);
     expect(r.code).toBe(0);
     expect(r.signal).toBeNull();
+  });
+});
+
+// T-2304: what the service definition runs. The service manager decides whether to revive the Gateway by how this
+// wrapper ends, so the Gateway's exit must come through unchanged.
+describe("bin/sponge.js gateway run (service)", () => {
+  const gatewayRun = (mode: string, arg: string, signal?: NodeJS.Signals) => runWrapper(["gateway", "run"], signal, { FAKE_MODE: mode, FAKE_ARG: arg });
+
+  it.each(["SIGTERM", "SIGINT", "SIGHUP"] as const)("forwards %s to the Gateway and ends with its exit code", async (sig) => {
+    const r = await gatewayRun("record", "0", sig);
+    expect(r.stdout).toContain("GATEWAY []");
+    expect(r.stdout).toContain(`GOT ${sig}`);
+    expect({ code: r.code, signal: r.signal }).toEqual({ code: 0, signal: null });
+  });
+
+  it.each([1, 78])("ends with the Gateway's exit code %i", async (code) => {
+    const r = await gatewayRun("record", String(code), "SIGTERM");
+    expect({ code: r.code, signal: r.signal }).toEqual({ code, signal: null });
+  });
+
+  it("ends by the signal that killed the Gateway", async () => {
+    const r = await gatewayRun("selfkill", "SIGKILL");
+    expect(r.signal).toBe("SIGKILL");
+  });
+
+  it.each([[["gateway"]], [["gateway", "status"]], [["gateway", "run", "x"]], [["run"]], [[]]])("any other command line goes to the CLI: %j", async (args) => {
+    const r = await runWrapper(args, "SIGTERM");
+    expect(r.stdout).toContain("READY");
+    expect(r.stdout).not.toContain("GATEWAY");
   });
 });

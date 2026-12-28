@@ -52,11 +52,13 @@ import {
   parseSessionSwitchedPayload,
 } from "../../../contracts/gateway/session-switched.js";
 import { isKnownStream, type RuntimeStream } from "../../../contracts/runtime-events.js";
+import { CHROME_START_WAIT_MS } from "../../../core/browser/chrome-start.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 import type {
   DefaultModelMismatchBlockedPayload,
   ProjectDeletedBlockedPayload,
   SessionInitResult,
+  SkillTurnedOffBlockedPayload,
 } from "../../../contracts/gateway/payloads.js";
 
 /**
@@ -66,6 +68,7 @@ import type {
 export type ChatSendRejection =
   | DefaultModelMismatchBlockedPayload["reason"]
   | ProjectDeletedBlockedPayload["reason"]
+  | SkillTurnedOffBlockedPayload["reason"]
   | "rpc-error";
 import { readNewerLines, type TranscriptLine } from "../../../contracts/gateway/transcript-line.js";
 import { errorMessage } from "../../../contracts/errors.js";
@@ -237,11 +240,19 @@ export class WsReplClient {
    */
   private readonly COMPACT_RESPONSE_TIMEOUT_MS = 120_000;
   /**
-   * How long every other request is awaited. None of them goes through an LLM — the slowest,
-   * `context.inspect`, lists the session's tools — so a gateway that has not answered by then is not
-   * going to. A late answer is dropped; the request has already ended.
+   * How long every request without a wait of its own is awaited. None of them goes through an LLM or starts
+   * Chrome — the slowest, `context.inspect`, lists the session's tools — so a gateway that has not answered by
+   * then is not going to. A late answer is dropped; the request has already ended.
    */
   private static readonly RPC_RESPONSE_TIMEOUT_MS = 30_000;
+  /**
+   * How long a `browser.login` answer is awaited (T-2213). The gateway answers once the window is open, and may
+   * first wait for Chrome to start: that whole wait, then the usual one for the rest. Shorter would report a
+   * failure while the window is still coming.
+   * Not covered: a start and a page load that both run to their limits, and a queue behind the project's other
+   * browser work.
+   */
+  private static readonly BROWSER_LOGIN_RESPONSE_TIMEOUT_MS = CHROME_START_WAIT_MS + WsReplClient.RPC_RESPONSE_TIMEOUT_MS;
 
   /**
    * The key this window sends for itself (`cli:w-…`, T-422) on `session.init` and every `project.*` request,
@@ -407,6 +418,8 @@ export class WsReplClient {
    * `onRejected` runs when the gateway answers without a run, so a caller that queued the line closes it (T-430):
    * before the deleted-project and RPC-error notices (the line goes above them), and after the model-mismatch
    * callback (the re-selection it opens exists by then).
+   * Before the first `session.init` answer there is no conversation to send to (an empty `sessionKey`): the message
+   * counts as not sent, without a frame the gateway would only refuse.
    */
   sendMessage(
     message: string,
@@ -415,6 +428,14 @@ export class WsReplClient {
     onNotSent?: () => void,
     onRejected?: (reason: ChatSendRejection) => void,
   ): boolean {
+    const notSent = (): void => {
+      onNotSent?.();
+      this.notifyConnection(this.text.messageNotSent);
+    };
+    if (sessionKey === "") {
+      notSent();
+      return false;
+    }
     // Normal progress of chat.send (accepted/final) arrives separately as runId-based event frames,
     // so here we only detect the block response caused by a defaultModel mismatch. A missing answer
     // says nothing about the run, so only a message that was never sent is reported.
@@ -435,9 +456,7 @@ export class WsReplClient {
           }
         },
         onUnanswered: (why) => {
-          if (why !== "not-sent") return;
-          onNotSent?.();
-          this.notifyConnection(this.text.messageNotSent);
+          if (why === "not-sent") notSent();
         },
       },
       { id: this.makeId("chat.send") },
@@ -445,14 +464,14 @@ export class WsReplClient {
   }
 
   /**
-   * `/skills new <name>`: asks the Gateway to put the "draft this skill" turn into the session. The sentence is
+   * `/skills new <name> [purpose]`: asks the Gateway to put the "draft this skill" turn into the session. The sentence is
    * built there — it names a tool, and only the Gateway knows the name the session's model calls it by. The run
    * that follows is this window's own, like one `chat.send` started.
    */
-  requestSkillNew(name: string, sessionKey: string): void {
+  requestSkillNew(name: string, sessionKey: string, purpose?: string): void {
     this.request(
       "skill.new",
-      { sessionKey, name },
+      { sessionKey, name, ...(purpose !== undefined ? { purpose } : {}) },
       {
         onAnswer: (payload) => {
           this.readRunAnswer(payload, "cli.skill_new.rpc_error");
@@ -469,7 +488,7 @@ export class WsReplClient {
    * The first answer to a request that starts a run (`chat.send`, `skill.new`). Records the run as this window's
    * own and shows a refusal: an RPC error frame (bad params, a failed profile lookup, ...) means nothing ran — the
    * gateway's own wording is English and already in its log, so the screen shows a sentence in the display
-   * language and the detail goes to the log only (T-465); a deleted project gets the gateway's sentence.
+   * language and the detail goes to the log only (T-465); a deleted project or a turned-off skill gets the gateway's sentence.
    * Returns the refusal for the caller's own handling (the model-mismatch picker is `chat.send`'s).
    */
   private readRunAnswer(
@@ -487,10 +506,11 @@ export class WsReplClient {
     const answer = parseChatSendResponse(payload);
     if (answer.runId !== undefined) this.runs.markOwn(answer.runId);
     const blocked = answer.blocked;
-    // The session's project was deleted: nothing ran, and the gateway's sentence says what to do next.
-    if (blocked?.kind === "project-deleted") {
-      onRejected?.("project-deleted");
-      this.callbacks?.onNotice?.("project-deleted", blocked.text, { severity: "warning" });
+    // The session's project was deleted, or the message called a skill that is off: nothing ran, and the gateway's
+    // sentence says what to do next.
+    if (blocked?.kind === "project-deleted" || blocked?.kind === "skill-turned-off") {
+      onRejected?.(blocked.kind);
+      this.callbacks?.onNotice?.(blocked.kind, blocked.text, { severity: "warning" });
     }
     return blocked;
   }
@@ -621,6 +641,7 @@ export class WsReplClient {
       | "skill.delete"
       | "skill.trash"
       | "skill.restore"
+      | "skill.setEnabled"
       | "sessions.history",
     params: Record<string, unknown> = {},
   ): Promise<Record<string, unknown>> {
@@ -633,7 +654,7 @@ export class WsReplClient {
         return;
       }
       resolve(isRecord(payload) ? payload : {});
-    });
+    }, method === "browser.login" ? { timeoutMs: WsReplClient.BROWSER_LOGIN_RESPONSE_TIMEOUT_MS } : {});
   }
 
   /**
@@ -767,8 +788,9 @@ export class WsReplClient {
     method: string,
     params: Record<string, unknown>,
     decide: (payload: unknown, resolve: (value: T) => void, reject: (error: Error) => void) => void,
+    options: { timeoutMs?: number } = {},
   ): Promise<T> {
-    return this.rpc.ask(method, params, decide);
+    return this.rpc.ask(method, params, decide, options);
   }
 
   private unansweredReason(why: Unanswered): string {

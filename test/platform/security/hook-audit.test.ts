@@ -1,9 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { resolveBin } from "../../helpers/git-env.js";
 import { makeTempDirAsync, cleanupDirAsync } from "../../helpers/temp-dir.js";
 import { checkHookFiles } from "../../../src/platform/security/hook-audit.js";
 import { securityAuditText } from "../../../src/core/security/security-audit-text.js";
+import { auditExitCode } from "../../../src/core/security/audit-exit-code.js";
 
 describe("checkHookFiles", () => {
   let tmpDir: string;
@@ -46,6 +49,11 @@ describe("checkHookFiles", () => {
     } finally {
       await fs.chmod(hooksDir, 0o700);
     }
+  });
+
+  it("T-2329 X4 hooks 폴더를 읽지 못하면 종료 코드는 2 다", async () => {
+    await fs.writeFile(hooksDir, "not a directory", "utf-8");
+    expect(auditExitCode(await checkHookFiles(hooksDir, "en"))).toBe(2);
   });
 
   it("T-1700 H3 폴더를 못 읽은 발견은 두 언어에서 문장만 다르고, 파일용 문장이 아니다", async () => {
@@ -113,7 +121,7 @@ describe("T-1644 checkHookFiles — 설정 언어는 문장만 바꾼다", () =>
       findings.map(({ message: _message, remediation, ...rest }) => ({ ...rest, hasFix: remediation !== undefined }));
     expect(shape(ko)).toEqual(shape(en));
     expect(ko.map((f) => f.checkId)).toEqual(["hook.world-writable", "hook.not-executable"]);
-    for (const [i, command] of ["chmod o-w", "chmod +x"].entries()) {
+    for (const [i, command] of ["chmod go-w", "chmod +x"].entries()) {
       expect(ko[i]!.message).toMatch(/[가-힣]/);
       for (const finding of [ko[i]!, en[i]!]) {
         expect(finding.message).toContain(finding.path!);
@@ -122,6 +130,39 @@ describe("T-1644 checkHookFiles — 설정 언어는 문장만 바꾼다", () =>
     }
     expect(ko[0]!.message).toContain("777");
     expect(en[0]!.message).toContain("777");
+  });
+});
+
+// T-2337 — group counts as "someone else", as it does for the config file.
+describe("T-2337 checkHookFiles — 그룹 쓰기도 심각이다", () => {
+  let tmpDir: string;
+  let hook: string;
+
+  beforeEach(async () => {
+    tmpDir = await makeTempDirAsync("sponge-hook-audit-group-");
+    hook = path.join(tmpDir, "a.js");
+    await fs.writeFile(hook, "");
+  });
+  afterEach(async () => {
+    await cleanupDirAsync(tmpDir);
+  });
+
+  it.each([0o720, 0o702, 0o775])("SA-07 %o — 심각이고, 안내한 명령을 실행하면 사라진다", async (mode) => {
+    await fs.chmod(hook, mode);
+    for (const [locale, group] of [["ko", "그룹"], ["en", "group"]] as const) {
+      const findings = await checkHookFiles(tmpDir, locale);
+      expect(findings.map((f) => [f.checkId, f.severity])).toEqual([["hook.world-writable", "critical"]]);
+      expect(findings[0]!.message).toContain(group);
+      expect(findings[0]!.remediation).toContain(`chmod go-w ${hook}`);
+    }
+    expect(auditExitCode(await checkHookFiles(tmpDir, "en"))).toBe(1);
+    execFileSync(resolveBin("chmod"), ["go-w", hook]);
+    expect(await checkHookFiles(tmpDir, "en")).toEqual([]);
+  });
+
+  it.each([0o755, 0o750, 0o700])("SA-07 %o — 남이 쓸 수 없으면 발견이 없다", async (mode) => {
+    await fs.chmod(hook, mode);
+    expect(await checkHookFiles(tmpDir, "en")).toEqual([]);
   });
 });
 
@@ -149,6 +190,11 @@ describe("T-1679 checkHookFiles — 없음은 ENOENT 만, 그 밖은 못 읽음"
     expect(findings).toEqual([
       { checkId: "hook.unreadable", severity: "warning", message: expect.stringContaining("ELOOP"), path: link },
     ]);
+  });
+
+  it("T-2329 X4 hook 파일 하나를 stat 하지 못해도 종료 코드는 2 다", async () => {
+    await selfLink("loop.js");
+    expect(auditExitCode(await checkHookFiles(tmpDir, "en"))).toBe(2);
   });
 
   it("T-1679 H2 못 읽는 항목이 있어도 나머지 hook 을 계속 검사한다", async () => {

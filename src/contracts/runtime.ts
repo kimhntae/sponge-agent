@@ -13,6 +13,7 @@ import type { TranscriptEntrySchema } from "./sessions/transcript-entry.js";
 import type { ClosedSessionSnapshot } from "./sessions/closed-session.js";
 import type { SessionTrust } from "./projects/context.js";
 import type { RuntimeEvent } from "./runtime-events.js";
+import type { TurnPictureRef } from "./sessions/turn-picture.js";
 
 // ---------------------------------------------------------------------------
 // RunStoreLike — minimal surface of InMemoryRunStore that adapters need
@@ -207,6 +208,17 @@ export type PipelineSubmitParams = Omit<RuntimeRunParams, "sessionKey"> & {
    * `historyLimit` still wins. Absent sends the conversation's own window. In-process only, like `pastToolLines`.
    */
   pastRunLimit?: number;
+  /**
+   * The pictures the user attached to this message, already saved (T-2229), in the order they were sent. `message`
+   * says how many there are. In-process only, like `pastToolLines`: a reference from the wire is never taken.
+   */
+  pictures?: readonly TurnPictureRef[];
+  /**
+   * The channel knows the sender typed this message rather than forwarding it (T-2289). Recorded on the user line,
+   * where it makes the addresses in it ones the user gave (`contracts/sessions/transcript-entry.ts`). In-process only,
+   * like `pictures`: a caller on the wire cannot claim it.
+   */
+  typed?: true;
   /** Where the run's model reads today's date (cron, T-2027). In-process only, like `pastToolLines`. */
   runDate?: RunDate;
 };

@@ -3,6 +3,10 @@ import type { KernelSandbox } from "../../../contracts/security/sandbox.js";
 import type { AwakeTimer } from "../../../platform/clock/wake-signal.js";
 import { PersistentShell, kernelFingerprint, type SandboxSpawner } from "./persistent-shell.js";
 import { runOneShot } from "./one-shot.js";
+import { withDirectGit } from "./direct-git.js";
+import { childProcessEnv } from "../../../platform/config/env.js";
+import { CODE_CACHES_OFF_ENV } from "../../../core/security/temp-code-caches.js";
+import type { AgentTempDir } from "../../../platform/sandbox/agent-temp-dir.js";
 import type { BashOutput } from "./types.js";
 
 export type ShellManagerOptions = {
@@ -27,6 +31,16 @@ export type ShellManagerOptions = {
    * Defaults to wall time.
    */
   awakeTimer?: AwakeTimer;
+  /**
+   * The folder of the real `git` on macOS (`DeveloperTools.gitDir`), put before `/usr/bin` in every shell this manager
+   * starts (`direct-git.ts`). Unset: `PATH` is left alone.
+   */
+  gitDir?: string;
+  /**
+   * The folder every shell this manager starts gets as `TMPDIR` (`agent-temp-dir.ts`). Removed by `disposeAll`.
+   * Unset, or while it cannot be used: the shell keeps the `TMPDIR` it inherits.
+   */
+  agentTemp?: AgentTempDir;
 };
 
 const DEFAULT_IDLE_TIMEOUT = 600_000;
@@ -37,10 +51,26 @@ const SWEEP_INTERVAL = 60_000;
  * Owns per-sessionKey PersistentShell instances. Provides isolation (no shared
  * cwd/env between sessions), lifecycle (idle timeout, LRU eviction), and
  * self-heal (a dead shell is recreated on next getOrCreate).
+ *
+ * Closing a shell takes a moment (`PersistentShell.dispose` ends what it started and sees it gone). A replaced, idle or
+ * evicted shell closes on its own while the session goes on, but `disposeAll` waits for those too: a Gateway that exits
+ * in between would leave their processes running.
+ *
+ * Every shell, persistent and one-off, gets the same additions to the env its caller chose (`shellSettings`), after a
+ * scheduled run's env was cut to its allowlist.
  */
 export class PersistentShellManager {
   private readonly shells = new Map<string, PersistentShell>();
+  /** Shells taken out of `shells` whose close has not finished. */
+  private readonly closing = new Set<Promise<void>>();
   private readonly recreatedForBoundary = new Set<string>();
+  /**
+   * Sessions that lost a shell and whose model has not been told yet, with how the latest one was lost: it `ended`
+   * (stopped, timed out, exited) or we `closed` it while it was alive (idle or over the shell limit).
+   */
+  private readonly lostShells = new Map<string, "ended" | "closed">();
+  /** The env names already withdrawn when each live shell started (`getOrCreate`'s `withdrawnEnv`). */
+  private readonly withdrawnAtStart = new WeakMap<PersistentShell, ReadonlySet<string>>();
   private readonly workingDir: string;
   private readonly idleTimeoutMs: number;
   private readonly maxShells: number;
@@ -48,6 +78,10 @@ export class PersistentShellManager {
   private readonly nowMs: () => number;
   private readonly spawnSandboxed: SandboxSpawner | undefined;
   private readonly awakeTimer: AwakeTimer | undefined;
+  private readonly gitDir: string | undefined;
+  private readonly agentTemp: AgentTempDir | undefined;
+  /** One-off runs still going; `disposeAll` keeps the temp folder until they end. */
+  private readonly oneShots = new Set<Promise<unknown>>();
   private readonly sweepTimer: NodeJS.Timeout;
 
   constructor(opts: ShellManagerOptions) {
@@ -58,6 +92,8 @@ export class PersistentShellManager {
     this.nowMs = opts.nowMs ?? (() => Date.now());
     this.spawnSandboxed = opts.spawnSandboxed;
     this.awakeTimer = opts.awakeTimer;
+    this.gitDir = opts.gitDir;
+    this.agentTemp = opts.agentTemp;
     this.sweepTimer = setInterval(() => this.sweepIdle(), SWEEP_INTERVAL);
     this.sweepTimer.unref();
   }
@@ -78,14 +114,22 @@ export class PersistentShellManager {
       env?: NodeJS.ProcessEnv;
       /** Passed to the new shell as is — see `PersistentShellOptions.clearSecretsAfterStartup`. */
       clearSecretsAfterStartup?: readonly string[];
+      /**
+       * Names taken out of `env` because the owner turned off the skill that asked for them. A shell started before
+       * one of them was withdrawn may still hold it, so it is started again.
+       */
+      withdrawnEnv?: ReadonlySet<string>;
     },
   ): PersistentShell {
     const existing = this.shells.get(sessionKey);
+    const withdrawnBefore = existing && this.withdrawnAtStart.get(existing);
+    const newlyWithdrawn = [...(opts.withdrawnEnv ?? [])].some((name) => !withdrawnBefore?.has(name));
     if (
       existing &&
       existing.alive &&
       existing.kernelFingerprint === kernelFingerprint(opts.kernel) &&
-      !existing.stale
+      !existing.stale &&
+      !newlyWithdrawn
     ) {
       return existing;
     }
@@ -95,7 +139,9 @@ export class PersistentShellManager {
       // folder was removed or replaced by the host. The kernel boundary applies only at startup, so the shell
       // must respawn to apply it (Phase B D-B7, measured S3·S7). cwd and env vars are reset.
       this.shells.delete(sessionKey);
-      void existing.dispose();
+      void this.close(existing);
+      // A withdrawn env name takes the same path: whether the shell really holds it cannot be seen from outside (its
+      // login profile may have set it), so any newly withdrawn name counts.
       this.logger?.info("bash.shell.recreated", { sessionKey, reason: "boundary_changed" });
       this.recreatedForBoundary.add(sessionKey);
     } else if (existing) {
@@ -103,16 +149,18 @@ export class PersistentShellManager {
       // once; as a separate `if`, the same shell would be cleaned up twice and the recreate log
       // emitted twice.
       this.shells.delete(sessionKey);
-      void existing.dispose();
+      this.rememberLost(sessionKey, existing);
+      void this.close(existing);
       this.logger?.warn("bash.shell.recreated", { sessionKey });
     }
     if (this.shells.size >= this.maxShells) {
       this.evictLRU();
     }
     const workingDir = opts.workingDir ?? this.workingDir;
+    const settings = this.shellSettings();
     // The env applies only at spawn, like the kernel profile — but unlike it, a changed env does not
     // respawn the shell: a key from a newly added skill shows up in the next shell rather than resetting
-    // the cwd and shell variables mid-session.
+    // the cwd and shell variables mid-session. A withdrawn name is the exception, handled above.
     const shell = new PersistentShell({
       workingDir,
       logger: this.logger,
@@ -120,10 +168,13 @@ export class PersistentShellManager {
       kernel: opts.kernel,
       ...(this.spawnSandboxed ? { spawnSandboxed: this.spawnSandboxed } : {}),
       ...(this.awakeTimer ? { awakeTimer: this.awakeTimer } : {}),
-      ...(opts.env ? { env: opts.env } : {}),
+      ...(this.gitDir === undefined ? {} : { gitDir: this.gitDir }),
+      env: { ...(opts.env ?? childProcessEnv()), ...settings },
+      exports: settings,
       ...(opts.clearSecretsAfterStartup ? { clearSecretsAfterStartup: opts.clearSecretsAfterStartup } : {}),
     });
     this.shells.set(sessionKey, shell);
+    this.withdrawnAtStart.set(shell, new Set(opts.withdrawnEnv));
     this.logger?.info("bash.shell.created", {
       sessionKey,
       workingDir,
@@ -145,6 +196,37 @@ export class PersistentShellManager {
     return this.recreatedForBoundary.delete(sessionKey);
   }
 
+  /** What every shell gets on top of its env: the agents' own temp folder and `CODE_CACHES_OFF_ENV` (T-2345). */
+  private shellSettings(): Readonly<Record<string, string>> {
+    const tempDir = this.agentTemp?.ensure() ?? null;
+    return { ...CODE_CACHES_OFF_ENV, ...(tempDir === null ? {} : { TMPDIR: tempDir }) };
+  }
+
+  /**
+   * Whether this session's previous shell ended since the last call. Reading it clears the flag. Kept apart from the
+   * shell itself, because the sweep may drop the dead shell long before the session's next command.
+   */
+  consumeEndedRestart(sessionKey: string): boolean {
+    return this.consumeLost(sessionKey, "ended");
+  }
+
+  /** The same for a live shell this manager closed (idle, or over the shell limit). */
+  consumeClosedRestart(sessionKey: string): boolean {
+    return this.consumeLost(sessionKey, "closed");
+  }
+
+  private consumeLost(sessionKey: string, how: "ended" | "closed"): boolean {
+    return this.lostShells.get(sessionKey) === how && this.lostShells.delete(sessionKey);
+  }
+
+  /**
+   * Called where a shell leaves `shells` without the boundary having changed, before it is closed (closing makes it
+   * look dead). One that never ran a command had no cwd or variables to lose.
+   */
+  private rememberLost(sessionKey: string, shell: PersistentShell): void {
+    if (shell.hasRun) this.lostShells.set(sessionKey, shell.alive ? "closed" : "ended");
+  }
+
   /**
    * Runs one command in a separate process under `kernel`, outside the persistent shell — for a "once"
    * approval (widened writes). It lives here
@@ -156,22 +238,48 @@ export class PersistentShellManager {
     command: string,
     options: { cwd: string; timeoutMs: number; signal: AbortSignal; env?: NodeJS.ProcessEnv },
   ): Promise<BashOutput> {
-    return runOneShot(kernel, command, { ...options, ...(this.awakeTimer ? { awakeTimer: this.awakeTimer } : {}) });
+    const env = { ...(options.env ?? childProcessEnv()), ...this.shellSettings() };
+    const searchPath = env["PATH"];
+    const run = runOneShot(kernel, command, {
+      ...options,
+      env: this.gitDir === undefined || searchPath === undefined ? env : { ...env, PATH: withDirectGit(searchPath, this.gitDir) },
+      ...(this.awakeTimer ? { awakeTimer: this.awakeTimer } : {}),
+    });
+    const ended = run.then(
+      () => undefined,
+      () => undefined, // The caller gets the failure from `run`.
+    );
+    this.oneShots.add(ended);
+    void ended.then(() => this.oneShots.delete(ended));
+    return run;
   }
 
   async release(sessionKey: string): Promise<void> {
+    // The conversation is over: whoever uses the key next never saw the old shell.
+    this.recreatedForBoundary.delete(sessionKey);
+    this.lostShells.delete(sessionKey);
     const shell = this.shells.get(sessionKey);
     if (!shell) return;
     this.shells.delete(sessionKey);
-    await shell.dispose();
+    await this.close(shell);
     this.logger?.info("bash.shell.disposed", { sessionKey, reason: "release" });
   }
 
   async disposeAll(): Promise<void> {
     clearInterval(this.sweepTimer);
-    const entries = [...this.shells.entries()];
+    const shells = [...this.shells.values()];
     this.shells.clear();
-    await Promise.all(entries.map(([, shell]) => shell.dispose()));
+    for (const shell of shells) void this.close(shell);
+    await Promise.all(this.closing);
+    // Last: what the shells had open is in there. A shutdown that runs out of time leaves it to the next Gateway.
+    await Promise.all(this.oneShots);
+    await this.agentTemp?.remove();
+  }
+
+  private close(shell: PersistentShell): Promise<void> {
+    const closed = shell.dispose().finally(() => this.closing.delete(closed));
+    this.closing.add(closed);
+    return closed;
   }
 
   /** Test/introspection helper. */
@@ -191,7 +299,10 @@ export class PersistentShellManager {
     if (oldestKey !== null) {
       const shell = this.shells.get(oldestKey);
       this.shells.delete(oldestKey);
-      void shell?.dispose();
+      if (shell) {
+        this.rememberLost(oldestKey, shell);
+        void this.close(shell);
+      }
       this.logger?.info("bash.shell.evicted", { sessionKey: oldestKey, reason: "lru" });
     }
   }
@@ -201,7 +312,8 @@ export class PersistentShellManager {
     for (const [key, shell] of [...this.shells]) {
       if (!shell.alive || now - shell.lastActivityAt > this.idleTimeoutMs) {
         this.shells.delete(key);
-        void shell.dispose();
+        this.rememberLost(key, shell);
+        void this.close(shell);
         this.logger?.info("bash.shell.disposed", { sessionKey: key, reason: "idle" });
       }
     }

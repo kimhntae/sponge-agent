@@ -8,6 +8,12 @@ import {
 } from "../../../src/platform/skills/frontmatter.js";
 import { isEligible, getMissingEnvs } from "../../../src/platform/skills/gate.js";
 import { scanUntrustedContent } from "../../../src/core/security/untrusted-content-scanner.js";
+import {
+  renderAvailableSkills,
+  SKILL_LIST_WARN_CHARS,
+  skillListChars,
+} from "../../../src/core/skills/available-skills.js";
+import { realPrompts } from "../../helpers/prompt-templates.js";
 
 /**
  * 번들 스킬(`skills/`)의 실제 파일을 검사한다. 다른 스킬 테스트는 전부 인메모리
@@ -132,5 +138,19 @@ describe("calendar 스킬", () => {
   it("생성 전 조회를 의무화한다", () => {
     // WARN-02: 삭제가 지원 범위 밖이라 중복 등록을 되돌릴 수 없다.
     expect(parsed.body).toContain("Before creating an event, read the same date first.");
+  });
+});
+
+// 목록은 매 턴 프롬프트에 실린다. 키·프로그램이 다 있어 모든 내장 스킬이 켜진 최악에서도 경고 선을 넘지 않아야
+// 한다. 넘으면 설명부터 줄인다.
+describe("내장 스킬 목록의 크기", () => {
+  it("T-2239 B-W1 게이트 없이 모든 내장 스킬을 실어도 8,000자를 넘지 않는다", () => {
+    const skills = skillDirs.map((dirName) => {
+      const parsed = unwrap(fs.readFileSync(path.join(SKILLS_DIR, dirName, "SKILL.md"), "utf-8"), dirName);
+      return { ...parsed, dirPath: path.join(SKILLS_DIR, dirName), source: "bundled" as const };
+    });
+    const block = renderAvailableSkills(skills, realPrompts().skillsUsage.body)!;
+    expect(block.match(/<skill>/g)).toHaveLength(skillDirs.length);
+    expect(skillListChars(block)).toBeLessThanOrEqual(SKILL_LIST_WARN_CHARS);
   });
 });

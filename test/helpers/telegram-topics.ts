@@ -202,7 +202,7 @@ export function makeTopicHarness(options: {
       answer: vi.fn(async () => true),
     });
   const unbound = (topicId: number, message: string, incomingMessageId = 4242) =>
-    commands.openUnboundTopic({ chatId: TOPIC_CHAT, topicId, caller: OWNER, isDirect: true, ownerVerified: true, message, incomingMessageId });
+    commands.openUnboundTopic({ chatId: TOPIC_CHAT, topicId, caller: OWNER, isDirect: true, ownerVerified: true, message, incomingMessageId, forwarded: false });
   /** 빈 토픽의 "만들까요?" 버튼 누름(T-817). `data` 는 버튼의 callback_data(`prj:ny:<t>`·`prj:nn:<t>`). */
   const pressCreate = (data: string | undefined, topicId: number | undefined, extra: { ownerVerified?: boolean } = {}) => {
     const match = /^prj:(ny|nn):(.+)$/.exec(data ?? "");

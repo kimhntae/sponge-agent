@@ -108,4 +108,32 @@ describe("번들 스킬 배선 (PM-22) — 실제로 흘려 승인 요청 0건�
     expect(logsOf(app, "path_boundary.denied").map((entry) => entry["rule"])).toEqual(["write-carved-out"]);
     expect(approvalRequests(app, client)).toEqual([]);
   });
+
+  it("PM-22 E4 꺼진 내장 스킬 — 폴더 판정은 그대로다: 두 세션 모두 묻지 않고 읽고, 고치지 못한다", async () => {
+    const { app, client } = await launch();
+    expect((await client.request("session.init", { sessionKey: OWNER_KEY, cwd: "/tmp" }))["ok"]).toBe(true);
+    const skillMd = path.join(BUNDLED_SKILLS_DIR, "weather", "SKILL.md");
+    const body = fs.readFileSync(skillMd, "utf-8");
+    cleanups.push(() => {
+      if (fs.readFileSync(skillMd, "utf-8") !== body) fs.writeFileSync(skillMd, body, "utf-8");
+    });
+    const off = await client.request("skill.setEnabled", { sessionKey: OWNER_KEY, name: "weather", enabled: false });
+    expect(failureOf(off), "skill.setEnabled").toBeUndefined();
+
+    for (const session of [OWNER_KEY, GROUP_KEY]) {
+      const read = await run(client, session, [{ name: "read_file", input: { path: skillMd } }]);
+      expect(toolResultOf(read), session).toContain(nameLineOf(body));
+    }
+    const write = await run(client, OWNER_KEY, [{ name: "write_file", input: { path: skillMd, content: "E4_OVERWRITTEN" } }]);
+    expect(toolResultOf(write)).toContain("tool_result");
+    expect(fs.readFileSync(skillMd, "utf-8")).toBe(body);
+    // 그룹(제3자 입력) 세션에는 파일을 고치는 도구가 아예 없다.
+    const groupTools = ((await run(client, GROUP_KEY))[0]?.tools ?? []).map((tool) => tool.name);
+    expect(groupTools).toContain("read_file");
+    for (const name of ["write_file", "edit_file", "bash"]) expect(groupTools).not.toContain(name);
+    const shell = await run(client, OWNER_KEY, [{ name: "bash", input: { command: `cat '${skillMd}'; echo E4_OVERWRITTEN >> '${skillMd}'` } }]);
+    expect(toolResultOf(shell)).toContain(nameLineOf(body));
+    expect(fs.readFileSync(skillMd, "utf-8")).toBe(body);
+    expect(approvalRequests(app, client)).toEqual([]);
+  });
 });

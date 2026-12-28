@@ -4,6 +4,9 @@
     "projectDeleted": "'{{name}}' 프로젝트는 삭제됐어요 — 메시지를 실행하지 않았습니다. /project use <이름> 으로 다른 프로젝트를 고른 뒤 다시 보내 주세요.",
     "missedFileTerminal": "📎 {{path}} — 터미널은 파일을 받지 못해 보내지 않았습니다."
   },
+  "skill": {
+    "turnedOff": "'{{name}}' 스킬은 꺼져 있어요 — 메시지를 실행하지 않았습니다. /skills on {{name}} 으로 켠 뒤 다시 보내 주세요."
+  },
   "context": {
     "unavailable": "세션 컨텍스트를 사용할 수 없습니다.",
     "notOwnerSession": "공유 세션에서는 세션 컨텍스트를 설정할 수 없습니다 (owner 1:1 세션 전용).",

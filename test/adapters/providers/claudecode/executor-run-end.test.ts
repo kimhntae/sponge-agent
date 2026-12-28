@@ -17,7 +17,7 @@ vi.mock("node:fs/promises", () => ({
 
 import { spawn } from "node:child_process";
 import { writeFile, unlink } from "node:fs/promises";
-import { claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
 const mockSpawn = vi.mocked(spawn);
 
 type Child = EventEmitter & {
@@ -62,7 +62,7 @@ function makeInput(overrides: Partial<AttemptInput> = {}): AttemptInput {
     model: "cc-claude-sonnet-4-5",
     history: [], turn: "hello",
     sessionKey: normalizeStoreSessionKey("project:main:test"),
-    abortSignal: new AbortController().signal,
+    abortSignal: new AbortController().signal, workingDir: "/tmp",
     ...overrides,
   };
 }
@@ -83,7 +83,7 @@ describe("ClaudeCodeAttemptExecutor — run 종료 경로 (T-546)", () => {
   const success = (fields: Record<string, unknown>) =>
     JSON.stringify({ type: "result", subtype: "success", is_error: false, usage: { input_tokens: 1, output_tokens: 1 }, ...fields }) + "\n";
   const runOnce = () =>
-    new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger: new InMemoryStructuredLogger() }).execute(makeInput());
+    new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger: new InMemoryStructuredLogger() }).execute(makeInput());
 
   it("CC1 성공 + result \"\" → cutOff empty", async () => {
     mockSpawn.mockReturnValue(asSpawn(childEmitting([initChunk, success({ result: "" })])));
@@ -115,7 +115,7 @@ describe("ClaudeCodeAttemptExecutor — run 종료 경로 (T-546)", () => {
   it("C1 result 없이 code 0 → endedWithoutResult 로 reject, no-result 경고 1회", async () => {
     mockSpawn.mockReturnValue(asSpawn(childEmitting([initChunk, assistantLine + "\n"])));
     const logger = new InMemoryStructuredLogger();
-    const run = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute(makeInput());
+    const run = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger }).execute(makeInput());
     await expect(run).rejects.toThrow(CATALOGS.ko.claudecode.endedWithoutResult);
     expect(noResultWarns(logger)).toHaveLength(1);
   });
@@ -123,7 +123,7 @@ describe("ClaudeCodeAttemptExecutor — run 종료 경로 (T-546)", () => {
   it("C2 줄바꿈 없는 마지막 result 줄 + code 0 → 그 result 로 resolve", async () => {
     mockSpawn.mockReturnValue(asSpawn(childEmitting([initChunk, assistantLine + "\n", resultLine])));
     const logger = new InMemoryStructuredLogger();
-    const out = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute(makeInput());
+    const out = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger }).execute(makeInput());
     expect(out.assistantText).toBe("쓰는 중");
     expect(out.usage).toMatchObject({ inputTokens: 10, outputTokens: 5 });
     expect(noResultWarns(logger)).toHaveLength(0);
@@ -132,7 +132,7 @@ describe("ClaudeCodeAttemptExecutor — run 종료 경로 (T-546)", () => {
   it("C3 줄바꿈으로 끝나는 result 줄 + code 0 → resolve 1회, no-result 없음", async () => {
     mockSpawn.mockReturnValue(asSpawn(childEmitting([initChunk, resultLine + "\n"])));
     const logger = new InMemoryStructuredLogger();
-    const out = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute(makeInput());
+    const out = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger }).execute(makeInput());
     expect(out.assistantText).toBe("답");
     expect(noResultWarns(logger)).toHaveLength(0);
   });
@@ -140,7 +140,7 @@ describe("ClaudeCodeAttemptExecutor — run 종료 경로 (T-546)", () => {
   it("C4 줄바꿈 없는 마지막 조각이 result 가 아님 + code 0 → endedWithoutResult reject", async () => {
     mockSpawn.mockReturnValue(asSpawn(childEmitting([initChunk, assistantLine])));
     const logger = new InMemoryStructuredLogger();
-    const run = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute(makeInput());
+    const run = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger }).execute(makeInput());
     await expect(run).rejects.toThrow(CATALOGS.ko.claudecode.endedWithoutResult);
     expect(noResultWarns(logger)).toHaveLength(1);
   });
@@ -148,7 +148,7 @@ describe("ClaudeCodeAttemptExecutor — run 종료 경로 (T-546)", () => {
   it("C5 code ≠ 0 (result 없음) → 기존 비정상 종료 오류, endedWithoutResult 아님", async () => {
     mockSpawn.mockReturnValue(asSpawn(childEmitting([initChunk, assistantLine + "\n"], 1)));
     const logger = new InMemoryStructuredLogger();
-    const err = await Promise.resolve(new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute(makeInput())).catch(
+    const err = await Promise.resolve(new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger }).execute(makeInput())).catch(
       (e: unknown) => e,
     );
     expect(err).toBeInstanceOf(Error);
@@ -161,7 +161,7 @@ describe("ClaudeCodeAttemptExecutor — run 종료 경로 (T-546)", () => {
     const ac = new AbortController();
     ac.abort();
     const longPrompt = "s".repeat(5000);
-    const run = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(
+    const run = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(
       makeInput({ abortSignal: ac.signal, systemContext: { stable: longPrompt } as AttemptInput["systemContext"] }),
     );
     await expect(run).rejects.toMatchObject({ name: "AbortError" });
@@ -175,7 +175,7 @@ describe("ClaudeCodeAttemptExecutor — run 종료 경로 (T-546)", () => {
     const ac = new AbortController();
     const child = childEmitting([initChunk, resultLine + "\n"]);
     mockSpawn.mockReturnValue(asSpawn(child));
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput({ abortSignal: ac.signal }));
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput({ abortSignal: ac.signal }));
     ac.abort();
     expect(child.kill).not.toHaveBeenCalled();
   });
@@ -185,7 +185,7 @@ describe("ClaudeCodeAttemptExecutor — run 종료 경로 (T-546)", () => {
     const child = childEmitting([initChunk, assistantLine + "\n"], null);
     mockSpawn.mockReturnValue(asSpawn(child));
     const logger = new InMemoryStructuredLogger();
-    const run = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute(makeInput({ abortSignal: ac.signal }));
+    const run = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger }).execute(makeInput({ abortSignal: ac.signal }));
     setImmediate(() => setImmediate(() => {
       ac.abort();
       child.emit("close", 0);

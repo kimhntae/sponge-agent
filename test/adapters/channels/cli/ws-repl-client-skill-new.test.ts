@@ -1,5 +1,5 @@
 /**
- * T-1189 — `/skills new` 는 이름만 `skill.new` 로 보낸다. 지시문은 Gateway 가 만든다(도구 이름을 세션의 provider 로 채워야 해서).
+ * T-1189 — `/skills new` 는 이름과, 적었으면 목적(T-2321)만 `skill.new` 로 보낸다. 지시문은 Gateway 가 만든다(도구 이름을 세션의 provider 로 채워야 해서).
  * 그 run 은 이 창의 run 이다 — `chat.send` 로 보내던 때처럼 초안 승인 질문(T-1173)이 이 창에 뜬다.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -56,6 +56,18 @@ describe("WsReplClient.requestSkillNew (T-1189)", () => {
     client.requestSkillNew("deploy-check", "project:p1:cli:main");
     const firstLine = MODEL_COPY.messages.skillNew.instruction.split("\n")[0]!.split("{{")[0]!;
     expect(JSON.stringify(sent)).not.toContain(firstLine);
+  });
+
+  it("T-2321 목적을 적었으면 purpose 칸으로 그대로 보내고, 없으면 칸도 없다", () => {
+    const { client, sent } = setup();
+    client.requestSkillNew("deploy-check", "project:p1:cli:main", "배포 전\n  점검");
+    client.requestSkillNew("deploy-check", "project:p1:cli:main");
+    const params = sent.filter((f) => f["method"] === "skill.new").map((f) => f["params"] as Frame);
+    expect(params).toHaveLength(2);
+    expect(params[0]).toEqual({ sessionKey: "project:p1:cli:main", name: "deploy-check", purpose: "배포 전\n  점검" });
+    expect(Object.keys(params[1]!).sort()).toEqual(["name", "sessionKey"]);
+    expect(sent.some((f) => f["method"] === "chat.send")).toBe(false);
+    expect(JSON.stringify(sent)).not.toContain(MODEL_COPY.messages.skillNew.purpose);
   });
 
   it("받아들인 run 은 이 창의 run 이다 — 그 run 이 저장한 초안 이름이 끝에 넘어온다 (T-1173 회귀)", () => {

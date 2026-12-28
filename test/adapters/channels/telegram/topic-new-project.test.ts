@@ -5,9 +5,10 @@
  * 실제 모델이 이름을 잘 뽑는가·실제 Telegram 화면은 통합 TC 가 본다.
  */
 import { describe, expect, it, vi } from "vitest";
+import { channelCaller } from "../../../../src/adapters/channels/telegram/owner-command-parts.js";
 import { chatIdToSessionKey, telegramBindingKey } from "../../../../src/adapters/channels/telegram/session-key.js";
 import { telegramText } from "../../../../src/adapters/channels/telegram/telegram-text.js";
-import { fakeExtractor, makeTopicHarness, TOPIC_CHAT } from "../../../helpers/telegram-topics.js";
+import { fakeExtractor, makeTopicHarness, OWNER, TOPIC_CHAT } from "../../../helpers/telegram-topics.js";
 
 const T = telegramText("ko").project;
 const key = (topicId?: number) => telegramBindingKey(TOPIC_CHAT, topicId);
@@ -221,6 +222,41 @@ describe("고를 것이 없으면 말로 만든다 (T-817 §2)", () => {
     expect(h.logger.snapshot().find((r) => r.event === "telegram.topic.name_extract_failed")).toMatchObject({
       reason: "unavailable",
     });
+  });
+
+  it("F6 만들 권한이 없으면 전달된 글도 전달 아닌 글과 같은 거부만 받고 이름을 묻지 않는다 (T-2270)", async () => {
+    const stranger = channelCaller(false, true, chatIdToSessionKey(TOPIC_CHAT, undefined, 380));
+    /** `create` 만 거부: 목록은 보지만 만들 수 없는 자리. `all` 은 진짜 판정이 목록부터 거부한다. */
+    const open = async (forwarded: boolean, refuse: "create" | "all") => {
+      const extractor = fakeExtractor({ kind: "named", name: "blog" });
+      const h = makeTopicHarness({ ...ALL_BOUND, extractProjectName: extractor });
+      const admit = h.service.admit.bind(h.service);
+      if (refuse === "create") {
+        vi.spyOn(h.service, "admit").mockImplementation((caller, probe, target) => admit(probe === "project.create" ? stranger : caller, probe, target));
+      }
+      await h.commands.openUnboundTopic({
+        chatId: TOPIC_CHAT,
+        topicId: 380,
+        caller: refuse === "create" ? OWNER : stranger,
+        isDirect: true,
+        ownerVerified: false,
+        message: "blog 만들어줘",
+        incomingMessageId: 1,
+        forwarded,
+      });
+      const sent = h.sent();
+      expect(extractor.calls).toEqual([]);
+      vi.restoreAllMocks();
+      await h.unbound(380, "blog");
+      expect(h.bindings[key(380)]).toBeUndefined();
+      return sent;
+    };
+    for (const refuse of ["create", "all"] as const) {
+      const sent = await open(true, refuse);
+      expect(sent).toEqual(await open(false, refuse));
+      expect(sent).toHaveLength(refuse === "create" ? 1 : 0);
+      expect(sent.map((s) => s.text)).not.toContain(T.topicForwardedNotName);
+    }
   });
 
   it("TC17 버튼을 못 쓰는 곳은 묻지 않고 이름을 청한다 — 다음 글에서 뽑아 생성 1회", async () => {

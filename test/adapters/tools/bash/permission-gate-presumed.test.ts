@@ -165,3 +165,103 @@ describe("BashPermissionGate — 읽기 승인 있는 추정 쓰기 (PM-08·PM-0
     }
   });
 });
+
+/** T-2275 — `readlink` 는 쓰기로 추정하지 않고 읽기로 묻는다. */
+describe("BashPermissionGate — readlink (T-2275, PM-05·PM-08)", () => {
+  it.each(["readlink /o/x", "readlink -f /o/x"])("PM-05 PM-08 G1 %s — 밖 경로를 읽기로 묻고, 거절하면 거부한다", async (command) => {
+    const h = harness();
+    expect((await h.check(command)).verdict).toBe("deny");
+    expect(h.accesses()).toEqual([[{ path: "/o/x", mode: "read" }]]);
+  });
+
+  it.each(["readlink /etc/localtime", "readlink -f /etc/localtime"])("PM-05 G2 %s — cat 과 같은 접근을 읽기로 묻는다", async (command) => {
+    const h = harness();
+    await h.check(command);
+    const cat = harness();
+    await cat.check("cat /etc/localtime");
+    expect(h.accesses()[0]!.length).toBeGreaterThan(0);
+    expect(h.accesses()[0]!.every((a) => a.mode === "read")).toBe(true);
+    expect(h.accesses()).toEqual(cat.accesses());
+  });
+
+  it("G3 리다이렉트로 쓰는 경로는 그대로 쓰기로 묻는다", async () => {
+    const h = harness();
+    await h.check("readlink /o/a > /o/b");
+    const cat = harness();
+    await cat.check("cat /o/a > /o/b");
+    const written = h.accesses()[0]!.find((a) => a.path === "/o/b");
+    expect(written?.mode).toBe("write");
+    expect(written?.basis).not.toBe("presumed");
+    expect(h.accesses()).toEqual(cat.accesses());
+  });
+
+  it("G4 다른 명령(stat)은 그대로 추정 쓰기로 묻는다", async () => {
+    const h = harness();
+    await h.check("stat /o/x");
+    expect(h.accesses()).toEqual([[{ path: "/o/x", mode: "write", basis: "presumed" }]]);
+  });
+
+  it("PM-08 G5 읽기 승인이 있으면 묻지 않고, 읽기만 안내도 붙지 않는다", async () => {
+    const h = harness({ readGrants: ["/o/x"] });
+    const result = await h.check("readlink /o/x", "macos-seatbelt");
+    expect(h.approval).not.toHaveBeenCalled();
+    expect(result.verdict).toBe("allow");
+    if (result.verdict !== "allow") return;
+    expect(result.kernelRefusalNotice ?? "").not.toContain(readOnlySentence("/o/x"));
+  });
+});
+
+/**
+ * run 20261226_leading-redirect-command-t2327 §5 GT — 앞에 온 리다이렉트가 tee 의 쓰기를 추정으로 낮추면, 읽기 승인이 있는
+ * 밖 경로에 묻지 않고 쓰러 간다. 리다이렉트는 집 안에 두어 밖 경로 하나만 물을 이유가 되게 한다.
+ */
+describe("BashPermissionGate — 앞에 온 리다이렉트 뒤의 밖 쓰기 (T-2327)", () => {
+  it.each([
+    ["GT-1", `> ${P}/out env tee /o/a`],
+    ["GT-2", `env > ${P}/out tee /o/a`],
+    ["GT-2", "2>&1 env tee /o/a"],
+  ])("PM-04 %s 읽기 승인만 있는 밖 경로의 쓰기를 묻는다: %s", async (_id, command) => {
+    const h = harness({ readGrants: ["/o/a"] });
+    const result = await h.check(command);
+    expect(h.approval).toHaveBeenCalledTimes(1);
+    const accesses = h.accesses()[0]!;
+    expect(accesses).toHaveLength(1);
+    expect(accesses[0]).toMatchObject({ path: "/o/a", mode: "write" });
+    expect(accesses[0]!.basis).not.toBe("presumed");
+    expect(result.verdict).toBe("deny");
+  });
+
+  it("PM-05 GT-3 앞에 쓴 명령과 뒤에 쓴 명령의 승인 요청이 같다", async () => {
+    const asked = async (command: string) => {
+      const h = harness();
+      await h.check(command);
+      expect(h.approval, command).toHaveBeenCalledTimes(1);
+      return [...h.accesses()[0]!].sort((a, b) => a.path.localeCompare(b.path));
+    };
+    const leading = await asked("> /o/b env tee /o/a");
+    expect(leading).toEqual(await asked("env tee /o/a > /o/b"));
+    expect(leading.map((a) => [a.path, a.mode])).toEqual([
+      ["/o/a", "write"],
+      ["/o/b", "write"],
+    ]);
+    expect(leading.every((a) => a.basis !== "presumed")).toBe(true);
+  });
+
+  it("PM-05 GT-7 부르기만 하는 시스템 프로그램은 앞에 리다이렉트가 와도 묻지 않는다", async () => {
+    const leading = harness();
+    await leading.check(`> ${P}/out /usr/bin/head /o/a`);
+    const trailing = harness();
+    await trailing.check(`/usr/bin/head /o/a > ${P}/out`);
+    expect(leading.approval).toHaveBeenCalledTimes(1);
+    expect(leading.accesses()[0]!.map((a) => a.path)).toEqual(["/o/a"]);
+    expect(leading.accesses()).toEqual(trailing.accesses());
+  });
+
+  it("PM-05 GT-8 그 프로그램 파일에 쓰는 리다이렉트는 계속 묻는다", async () => {
+    const h = harness();
+    await h.check("> /usr/bin/head /usr/bin/head /o/a");
+    const program = h.accesses()[0]!.find((a) => a.path === "/usr/bin/head");
+    expect(program?.mode).toBe("write");
+    expect(program?.basis).not.toBe("presumed");
+  });
+});

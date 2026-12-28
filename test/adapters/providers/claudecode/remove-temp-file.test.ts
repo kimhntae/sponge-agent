@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
-import { removeTempFile } from "../../../../src/adapters/providers/claudecode/executor.js";
+import { removeTempFile } from "../../../../src/adapters/providers/claudecode/child-files.js";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 
 describe("removeTempFile", () => {

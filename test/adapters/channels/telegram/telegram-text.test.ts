@@ -27,6 +27,15 @@ describe("Telegram 문구 — ko·en 두 벌", () => {
   const ko = flatten(telegramText("ko"));
   const en = flatten(telegramText("en"));
 
+  it("T-2243 쓰지 않은 사진의 안내는 두 언어에 있고 명령 경로의 말과 다르다", () => {
+    for (const locale of ["ko", "en"] as const) {
+      const { notKept, unused } = telegramText(locale).photo;
+      expect(notKept).toBeTruthy();
+      expect(notKept).not.toBe(unused);
+      expect(notKept.toLowerCase()).not.toMatch(/명령|command/);
+    }
+  });
+
   it("T-817 TT 빈 토픽 만들기 문구 7개가 두 언어에 있고 어디에도 /project 명령을 쓰지 않는다", () => {
     const keys = ["topicCreateAsk", "topicCreateYes", "topicCreateNo", "topicCreateAskName", "topicCreateDeclined", "topicCreateExpired"] as const;
     for (const locale of ["ko", "en"] as const) {
@@ -38,6 +47,17 @@ describe("Telegram 문구 — ko·en 두 벌", () => {
       expect(p.topicCreateAskNamed("블로그")).toContain("블로그");
       expect(p.topicCreateAskNamed("블로그")).not.toContain("/project");
     }
+  });
+
+  it("T-2255 X1 전달된 글을 답으로 쓰지 않는다는 안내 두 개가 두 언어에 있고 서로 다르다", () => {
+    const [ko, en] = (["ko", "en"] as const).map((l) => telegramText(l).project);
+    const lines = [ko!, en!].flatMap((p) => [p.topicForwardedNotName, p.topicForwardedNotAnswer]);
+    expect(new Set(lines).size).toBe(4);
+    expect(lines).not.toContain("");
+    expect(ko!.topicForwardedNotName).toMatch(/이름으로 쓰지 않.*직접 입력/);
+    expect(ko!.topicForwardedNotAnswer).toMatch(/직접 답/);
+    expect(en!.topicForwardedNotName).toMatch(/not used as the project name.*yourself/);
+    expect(en!.topicForwardedNotAnswer).toMatch(/Answer .*yourself/);
   });
 
   it("T2 두 언어의 키가 같다", () => {
@@ -154,5 +174,23 @@ describe("Telegram 점검 창 마감 줄 (T-1945)", () => {
       timeout: "⌛ 시간 초과 — 점검하고 진행",
     });
     expect(telegramText("en").approval.skipDryRunClosed.timeout).toBe("⌛ Timed out — pre-check, then go ahead");
+  });
+});
+
+describe("Telegram 꺼진 내장 스킬 문구 (T-2242)", () => {
+  it.each([
+    ["ko", /소유자/],
+    ["en", /owner/i],
+  ] as const)("%s 는 소유자가 껐다는 말과 CLI 의 켜는 명령을 담는다", (locale, who) => {
+    const text = telegramText(locale).run.skillTurnedOff("weather");
+    expect(text).toContain("/skills on weather");
+    expect(text).toContain("CLI");
+    expect(text).toMatch(who);
+    expect(text).not.toContain("{{");
+  });
+
+  it("T-2244 N1 켤 수 있는 자리 둘(소유자 1:1 대화·CLI)을 함께 말한다", () => {
+    expect(telegramText("ko").run.skillTurnedOff("weather")).toMatch(/소유자 1:1 대화나 sponge CLI 에서 \/skills on weather/);
+    expect(telegramText("en").run.skillTurnedOff("weather")).toMatch(/\/skills on weather in the owner's 1:1 chat or the sponge CLI/);
   });
 });

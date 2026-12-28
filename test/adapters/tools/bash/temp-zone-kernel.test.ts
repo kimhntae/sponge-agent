@@ -3,7 +3,7 @@
  * 실커널 케이스는 macOS 전용이다(다른 플랫폼에서는 건너뛴다 — 판정 층은 `test/app/security/temp-zone.test.ts`가 본다).
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { extendKernelForOnce, runOneShot } from "../../../../src/adapters/tools/bash/one-shot.js";
@@ -12,6 +12,7 @@ import { DEFAULT_SANDBOX_CONFIG } from "../../../../src/contracts/config/sandbox
 import type { InputTrust } from "../../../../src/contracts/projects/context.js";
 import type { KernelSandbox } from "../../../../src/contracts/security/sandbox.js";
 import { describeKernel, machineKernel } from "../../../helpers/kernel-backend.js";
+import { makeSharedZoneFixture, type SharedZoneFixture } from "../../../helpers/shared-zone-fixture.js";
 import { seedInstructionFiles } from "../../../helpers/project-seed.js";
 
 
@@ -114,6 +115,68 @@ describeKernel("임시 구역 → 커널 (macOS, PM-23)", () => {
     });
   });
 });
+
+/** 구역 안의 쓰기 거부 파일 하나 (T-2331) — 실제 캐시가 아니라 임시 폴더의 표지 파일로만 본다. */
+describeKernel(
+  "임시 구역의 개발 도구 캐시 → 커널 (macOS, T-2331)",
+  () => {
+    const sessions = [
+      { name: "소유자", trust: "live-owner" },
+      { name: "bypass", trust: "live-owner", bypassOn: true },
+      { name: "예약 실행", trust: "deferred-owner" },
+    ] as const;
+    let f: SharedZoneFixture;
+    let zone: string;
+    let marker: string;
+    beforeEach(() => {
+      f = makeSharedZoneFixture();
+      zone = path.join(f.tmp, "outer", "zone");
+      marker = path.join(zone, "marker_db");
+      mkdirSync(zone, { recursive: true });
+      expect(marker.startsWith(realpathSync.native(tmpdir()))).toBe(true);
+    });
+    afterEach(() => f.cleanup());
+
+    const run = (session: (typeof sessions)[number], command: string) => {
+      const { spec } = f.boundary({ ...session, tempZoneRoots: [zone], developerCacheFile: marker });
+      return runOneShot(machineKernel(spec), command, { cwd: f.projectDir, timeoutMs: 10_000, signal: new AbortController().signal });
+    };
+
+    for (const session of sessions) {
+      it(`PM-23 CK-1 ${session.name} — 덮어쓰기·삭제·바꿔치기·글자 크기만 다른 이름이 모두 막히고 내용이 남는다`, async () => {
+        writeFileSync(marker, "orig");
+        for (const command of [
+          `printf x > ${marker}`,
+          `rm -f ${marker}`,
+          `printf x > ${zone}/other && mv -f ${zone}/other ${marker}`,
+          `printf x > ${zone}/MARKER_DB`,
+        ]) {
+          expect((await run(session, command)).exitCode, command).not.toBe(0);
+          expect(readFileSync(marker, "utf8"), command).toBe("orig");
+        }
+      });
+
+      it(`PM-23 CK-2 ${session.name} — 옆 파일은 만들고 고치고 지우며, 표지 파일은 읽힌다`, async () => {
+        writeFileSync(marker, "orig");
+        const result = await run(session, `cd ${zone} && printf a > marker_db-1 && printf b >> marker_db-1 && rm marker_db-1 && cat ${marker}`);
+        expect(result.exitCode).toBe(0);
+        expect(result.stdout).toContain("orig");
+      });
+
+      it(`PM-23 CK-3 ${session.name} — 파일이 아직 없어도 만들지 못하고, 품은 폴더는 옮기지 못한다`, async () => {
+        for (const name of ["marker_db", "MARKER_DB"]) {
+          expect((await run(session, `printf x > ${zone}/${name}`)).exitCode, name).not.toBe(0);
+        }
+        expect(existsSync(marker)).toBe(false);
+        for (const folder of [zone, path.dirname(zone)]) {
+          expect((await run(session, `mv ${folder} ${folder}-moved`)).exitCode, folder).not.toBe(0);
+          expect(existsSync(zone)).toBe(true);
+        }
+      });
+    }
+  },
+  { only: "macos-seatbelt" },
+);
 
 /**
  * 구역 폴더 자체의 삭제·이동 (T-077, 명세 PM-04·PM-23·PM-07) — macOS Seatbelt 전용. 쓰기 루트는 bwrap 에서 bind mount

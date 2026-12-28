@@ -34,34 +34,36 @@ describe("T-1710 checkUnreadConfigExposure — 설정을 못 읽었을 때 env �
   });
 
   it("T-1710 G6 읽힌 설정의 바인드 발견과 같은 발견이다", () => {
-    const full = checkGatewayConfig({ port: 3000, hasAuthToken: false, hasRateLimit: false, bindHost: "0.0.0.0" }, "en");
+    const full = checkGatewayConfig({ port: 3000, hasAuthToken: false, bindHost: "0.0.0.0" }, "en");
     expect(exposed("0.0.0.0")).toEqual(full.filter((f) => f.checkId === "gateway.non-loopback-bind"));
   });
 });
 
 describe("checkGatewayConfig", () => {
-  it("authToken 없음 → warning finding", () => {
-    const findings = checkGatewayConfig({ port: 3000, hasAuthToken: false, hasRateLimit: false }, "en");
-    const authFinding = findings.find(f => f.checkId === "gateway.no-auth-token");
-    expect(authFinding).toBeDefined();
-    expect(authFinding!.severity).toBe("warning");
+  it("T-2329 G1 토큰이 없으면 밖에 연 주소만 critical 한 건이고, loopback 에서는 아무것도 내지 않는다", () => {
+    const found = (bindHost?: string) =>
+      checkGatewayConfig({ port: 3000, hasAuthToken: false, ...(bindHost !== undefined ? { bindHost } : {}) }, "en").map(
+        (f) => [f.checkId, f.severity],
+      );
+    for (const local of [undefined, "127.0.0.1", "localhost"]) expect(found(local), String(local)).toEqual([]);
+    for (const open of ["0.0.0.0", "::"]) expect(found(open), open).toEqual([["gateway.non-loopback-bind", "critical"]]);
   });
 
-  it("rateLimit 없음 → info finding", () => {
-    const findings = checkGatewayConfig({ port: 3000, hasAuthToken: false, hasRateLimit: false }, "en");
-    const rateFinding = findings.find(f => f.checkId === "gateway.no-rate-limit");
-    expect(rateFinding).toBeDefined();
-    expect(rateFinding!.severity).toBe("info");
+  it("T-2329 G2 토큰이 있으면 밖에 연 주소는 warning 한 건, loopback 은 없다", () => {
+    const found = (bindHost: string) =>
+      checkGatewayConfig({ port: 3000, hasAuthToken: true, bindHost }, "en").map((f) => [f.checkId, f.severity]);
+    expect(found("0.0.0.0")).toEqual([["gateway.non-loopback-bind", "warning"]]);
+    expect(found("127.0.0.1")).toEqual([]);
   });
 
-  it("authToken·rateLimit 모두 있음 → critical·warning finding 없음", () => {
-    const findings = checkGatewayConfig({ port: 3000, hasAuthToken: true, hasRateLimit: true }, "en");
+  it("authToken 있음 → critical·warning finding 없음", () => {
+    const findings = checkGatewayConfig({ port: 3000, hasAuthToken: true }, "en");
     const critOrWarn = findings.filter(f => f.severity === "critical" || f.severity === "warning");
     expect(critOrWarn).toHaveLength(0);
   });
 
   it("warning finding에 remediation 포함", () => {
-    const findings = checkGatewayConfig({ port: 3000, hasAuthToken: false, hasRateLimit: false }, "en");
+    const findings = checkGatewayConfig({ port: 3000, hasAuthToken: false }, "en");
     const warnFindings = findings.filter(f => f.severity === "warning");
     for (const f of warnFindings) {
       expect(f.remediation).toBeTruthy();
@@ -69,7 +71,7 @@ describe("checkGatewayConfig", () => {
   });
 
   it("bindHost 미지정 → loopback 간주, non-loopback finding 없음", () => {
-    const findings = checkGatewayConfig({ port: 3000, hasAuthToken: true, hasRateLimit: true }, "en");
+    const findings = checkGatewayConfig({ port: 3000, hasAuthToken: true }, "en");
     expect(findings.find(f => f.checkId === "gateway.non-loopback-bind")).toBeUndefined();
   });
 
@@ -77,7 +79,6 @@ describe("checkGatewayConfig", () => {
     const findings = checkGatewayConfig({
       port: 3000,
       hasAuthToken: false,
-      hasRateLimit: true,
       bindHost: "0.0.0.0",
     }, "en");
     const finding = findings.find(f => f.checkId === "gateway.non-loopback-bind");
@@ -90,7 +91,6 @@ describe("checkGatewayConfig", () => {
     const findings = checkGatewayConfig({
       port: 3000,
       hasAuthToken: true,
-      hasRateLimit: true,
       bindHost: "0.0.0.0",
     }, "en");
     const finding = findings.find(f => f.checkId === "gateway.non-loopback-bind");
@@ -102,7 +102,6 @@ describe("checkGatewayConfig", () => {
     const findings = checkGatewayConfig({
       port: 3000,
       hasAuthToken: true,
-      hasRateLimit: true,
       bindHost: "127.0.0.1",
     }, "en");
     expect(findings.find(f => f.checkId === "gateway.non-loopback-bind")).toBeUndefined();
@@ -110,35 +109,35 @@ describe("checkGatewayConfig", () => {
 
   // T-1521 — the bind host's "local" judgment is the same function connection trust uses (core/security/loopback.ts).
   it("A-1 T-1521 127.0.0.2 바인드 + 토큰 없음 → non-loopback finding 없음", () => {
-    const findings = checkGatewayConfig({ port: 3000, hasAuthToken: false, hasRateLimit: false, bindHost: "127.0.0.2" }, "en");
+    const findings = checkGatewayConfig({ port: 3000, hasAuthToken: false, bindHost: "127.0.0.2" }, "en");
     expect(findings.find(f => f.checkId === "gateway.non-loopback-bind")).toBeUndefined();
   });
 
   it("A-2 T-1521 mapped·localhost 바인드 → non-loopback finding 없음", () => {
     for (const bindHost of ["::ffff:127.0.0.1", "localhost"]) {
-      const findings = checkGatewayConfig({ port: 3000, hasAuthToken: false, hasRateLimit: false, bindHost }, "en");
+      const findings = checkGatewayConfig({ port: 3000, hasAuthToken: false, bindHost }, "en");
       expect(findings.find(f => f.checkId === "gateway.non-loopback-bind"), bindHost).toBeUndefined();
     }
   });
 
   it("A-3 T-1521 0.0.0.0 바인드 → 토큰 없으면 critical, 있으면 warning", () => {
-    const open = checkGatewayConfig({ port: 3000, hasAuthToken: false, hasRateLimit: false, bindHost: "0.0.0.0" }, "en");
+    const open = checkGatewayConfig({ port: 3000, hasAuthToken: false, bindHost: "0.0.0.0" }, "en");
     expect(open.find(f => f.checkId === "gateway.non-loopback-bind")?.severity).toBe("critical");
-    const tokened = checkGatewayConfig({ port: 3000, hasAuthToken: true, hasRateLimit: false, bindHost: "0.0.0.0" }, "en");
+    const tokened = checkGatewayConfig({ port: 3000, hasAuthToken: true, bindHost: "0.0.0.0" }, "en");
     expect(tokened.find(f => f.checkId === "gateway.non-loopback-bind")?.severity).toBe("warning");
   });
 
   it("A-4 T-1521 :: 바인드 + 토큰 없음 → critical", () => {
-    const findings = checkGatewayConfig({ port: 3000, hasAuthToken: false, hasRateLimit: false, bindHost: "::" }, "en");
+    const findings = checkGatewayConfig({ port: 3000, hasAuthToken: false, bindHost: "::" }, "en");
     expect(findings.find(f => f.checkId === "gateway.non-loopback-bind")?.severity).toBe("critical");
   });
 });
 
 // T-1555 — the findings are worded in the configured language; check ids, severities and branches do not change.
 describe("T-1555 checkGatewayConfig 문구가 설정 언어를 따른다", () => {
-  const G1 = { port: 3000, hasAuthToken: false, hasRateLimit: false, bindHost: "0.0.0.0" };
-  const G2 = { port: 3000, hasAuthToken: true, hasRateLimit: true, bindHost: "0.0.0.0" };
-  const G3 = { port: 3000, hasAuthToken: false, hasRateLimit: false };
+  const G1 = { port: 3000, hasAuthToken: false, bindHost: "0.0.0.0" };
+  const G2 = { port: 3000, hasAuthToken: true, bindHost: "0.0.0.0" };
+  const G3 = { port: 3000, hasAuthToken: false };
   const HANGUL = /[가-힣]/;
 
   it("T-1555 SA-1 en 문장은 바뀌기 전과 글자까지 같다", () => {
@@ -150,14 +149,6 @@ describe("T-1555 checkGatewayConfig 문구가 설정 언어를 따른다", () =>
         remediation:
           "Bind to 127.0.0.1 (default) or set gateway.authToken — without a token, a non-loopback bind exposes secrets and RPCs to the local network.",
       },
-      {
-        checkId: "gateway.no-auth-token",
-        severity: "warning",
-        message: "Gateway has no authentication token configured",
-        remediation:
-          "Set gateway.authToken in sponge.config.json (or SPONGE_GATEWAY_TOKEN) to allow authenticated non-loopback access. Loopback clients are always trusted.",
-      },
-      { checkId: "gateway.no-rate-limit", severity: "info", message: "Gateway has no rate limiting configured" },
     ]);
     expect(checkGatewayConfig(G2, "en")[0]!.remediation).toBe(
       "Ensure the auth token is strong and the port is firewalled; remote clients must present the token.",

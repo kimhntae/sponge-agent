@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { READONLY_COMMANDS } from "../../../src/adapters/tools/bash/permission-gate.js";
+import { guessBashMode } from "../../../src/core/security/path-escape.js";
 import {
   CHANGING_COMMANDS,
   ELEVATING_WRAPPERS,
@@ -20,10 +21,11 @@ import {
   readFlagWrittenFiles,
   readOperandWrittenFiles,
   readProgramOperand,
+  readWrittenOperands,
   writesOperands,
   writingOptionPattern,
 } from "../../../src/core/security/shell-command-reading.js";
-import { readShellArguments } from "../../../src/core/security/shell-write-targets.js";
+import { readShellArguments, readShellPieces } from "../../../src/core/security/shell-write-targets.js";
 
 /**
  * 명령 한 줄의 바깥 조각 해석 — 실사용과 같이 렉서 낱말을 넘긴다. 렉서는 치환 안의 조각을 바깥 조각보다 먼저 내므로
@@ -348,6 +350,36 @@ describe("T-1584 어휘표에서 파생된 목록 — 바뀌면 판정기가 바
 
   it("R2 게이트 READONLY_COMMANDS 는 모두 어휘표에서 read", () => {
     for (const name of READONLY_COMMANDS) expect(SHELL_COMMANDS.get(name)?.effect, name).toBe("read");
+  });
+
+  it("T-2297 R1 게이트 읽기 목록 — 정확히 이 목록", () => {
+    expect([...READONLY_COMMANDS].sort()).toEqual(
+      ["cat", "echo", "find", "grep", "head", "ls", "readlink", "tail", "wc"],
+    );
+  });
+
+  it("T-2297 R2 쓰는 플래그를 가진 읽기 명령은 게이트 목록 밖이다", () => {
+    const flagged = [...SHELL_COMMANDS]
+      .filter(([, entry]) => entry.effect === "read" && entry.writingFlag !== undefined)
+      .map(([name]) => name);
+    expect(flagged).toContain("sed");
+    for (const name of flagged) expect(READONLY_COMMANDS.has(name), name).toBe(false);
+  });
+
+  it.each(["sed -n 1p /o/a", "sed -i s/a/b/ /o/a", "sed -n 'w /o/b' /o/a", "cat /o/a | sed s/a/b/"])(
+    "PM-05 T-2297 sed 로 밖 경로를 읽는 명령은 지금처럼 쓰기로 본다 — %j",
+    (command) => {
+      expect(guessBashMode(command, READONLY_COMMANDS)).toBe("write");
+    },
+  );
+
+  it("T-2275 V1 readlink 는 읽기 명령이다 — 파생 목록에는 없다", () => {
+    expect(SHELL_COMMANDS.get("readlink")?.effect).toBe("read");
+    expect(READONLY_COMMANDS.has("readlink")).toBe(true);
+    expect(CHANGING_COMMANDS.has("readlink")).toBe(false);
+    expect(FLAG_WRITING_COMMANDS.has("readlink")).toBe(false);
+    expect(commandsWithEffect(["delete", "move"]).has("readlink")).toBe(false);
+    expect(OPERAND_WRITING_COMMANDS.has("readlink")).toBe(false);
   });
 
   it("R2·T-1691 P6 find 의 쓰는 옵션표(읽기 추정이 쓴다) — 패턴이 아홉 옵션에만 맞는다", () => {
@@ -1101,5 +1133,155 @@ describe("T-1909 readProgramOperand — 명령이 실행하는 프로그램 낱�
     expect(FLAG_WRITING_COMMANDS.has("awk")).toBe(false);
     expect(OPERAND_WRITING_COMMANDS.has("awk")).toBe(false);
     expect(READONLY_COMMANDS.has("awk")).toBe(false);
+  });
+});
+
+/** run 20261226_shell-tee-operand-reading §5 RWO — 쓰는 피연산자는 한 곳에서 읽고, 뺄지는 부르는 쪽이 정한다 (T-2298). */
+describe("T-2298 readWrittenOperands — 피연산자에 쓰는 명령의 피연산자", () => {
+  const MIXED = "env tee -a /x/a < /x/in - /x/b > /x/c";
+  const marks = (command: string) =>
+    readWrittenOperands(read(command)).map(({ word, dashWord, redirectOperand }) => [word.text, dashWord, redirectOperand]);
+
+  it("RWO-1 쓴 순서대로, 대시 낱말과 리다이렉트 피연산자를 표시해 낸다", () => {
+    expect(marks(MIXED)).toEqual([
+      ["-a", true, false],
+      ["/x/a", false, false],
+      ["/x/in", false, true],
+      ["-", true, false],
+      ["/x/b", false, false],
+      ["/x/c", false, true],
+    ]);
+  });
+
+  it("RWO-2 아무것도 거르지 않는다 — 해석의 피연산자 그대로다", () => {
+    const reading = read(MIXED);
+    const written = readWrittenOperands(reading);
+    expect(written).toHaveLength(reading.operands.length);
+    written.forEach(({ word }, at) => expect(word).toBe(reading.operands[at]));
+  });
+
+  it.each(["tee /x/a", "/usr/bin/tee /x/a", "env tee /x/a", "A=1 tee /x/a", "sudo -u bob tee /x/a"])(
+    "RWO-3 명령 위치의 모양은 가리지 않는다: %s",
+    (command) => {
+      expect(marks(command)).toEqual([["/x/a", false, false]]);
+    },
+  );
+
+  it.each(["cat /x/a", "cp /x/a /x/b", "install /x/a /x/b", "sed -i s/a/b/ /x/f", "echo tee /x/a", "$T /x/a", ""])(
+    "RWO-4 피연산자에 쓰지 않는 명령은 아무것도 내지 않는다: %j",
+    (command) => {
+      expect(marks(command)).toEqual([]);
+    },
+  );
+
+  it("RWO-5 리다이렉트 피연산자가 없는 읽기에서는 표시가 늘 false 다", () => {
+    const words = readShellPieces(MIXED).at(-1)?.words ?? [];
+    const written = readWrittenOperands(readCommandPosition(words));
+    expect(written.map(({ word, dashWord, redirectOperand }) => [word.text, dashWord, redirectOperand])).toEqual([
+      ["-a", true, false],
+      ["/x/a", false, false],
+      ["-", true, false],
+      ["/x/b", false, false],
+    ]);
+  });
+
+  it("RWO-6 -- 도 대시 낱말이다", () => {
+    expect(marks("tee -- /x/a")).toEqual([
+      ["--", true, false],
+      ["/x/a", false, false],
+    ]);
+  });
+});
+
+/** run 20261226_leading-redirect-command-t2327 §5 CP — 리다이렉트는 명령의 어느 자리에 와도 같은 명령이다 (T-2327). */
+describe("T-2327 readCommandPosition — 앞·사이에 온 리다이렉트를 건너뛴다", () => {
+  const wordsOf = (command: string) => readShellArguments(command).at(-1) ?? [];
+
+  it.each([
+    ["> f rm a", 1],
+    ["> f > g rm a", 2],
+    [">> f rm a", 1],
+    ["< f rm a", 1],
+    ["2> f rm a", 1],
+    ["2>&1 rm a", 1],
+  ] as const)("CP-1 명령 앞: %s", (command, index) => {
+    const reading = read(command);
+    expect(reading).toMatchObject({ name: "rm", effect: "delete", certain: true, stripped: [], index });
+    expect(wordsOf(command)[reading.index]?.text).toBe("rm");
+    expect(reading.operands.map((word) => word.text)).toEqual(["a"]);
+  });
+
+  it.each([
+    ["env > f tee /x/a", 2, "tee", "env"],
+    ["nice -n > f 5 tee /x/a", 4, "tee", "nice"],
+    ["timeout > f 5 rm a", 3, "rm", "timeout"],
+    ["flock > f /tmp/l rm a", 3, "rm", "flock"],
+    ["sudo -u > f bob rm a", 4, "rm", "sudo"],
+  ] as const)("CP-2 래퍼 뒤, 래퍼의 값·앞 피연산자 사이: %s", (command, index, name, wrapper) => {
+    const reading = read(command);
+    expect(reading).toMatchObject({ name, index, stripped: [wrapper], certain: true });
+    expect(wordsOf(command)[reading.index]?.text).toBe(name);
+  });
+
+  it.each([
+    ["> f A=1 tee /x/a", "tee", []],
+    ["A=1 > f tee /x/a", "tee", []],
+    ["> f sudo nice rm a", "rm", ["sudo", "nice"]],
+    ["timeout 5 > f rm a", "rm", ["timeout"]],
+  ] as const)("CP-3 할당·겹친 래퍼와 섞인 모양: %s", (command, name, stripped) => {
+    expect(read(command)).toMatchObject({ name, stripped });
+  });
+
+  it("CP-4 명령 낱말이 없으면 이름도 없다 — 파일 이름은 명령이 아니다", () => {
+    for (const command of ["> f", "> f > g"]) {
+      expect(read(command), command).toMatchObject({ name: undefined, effect: "unknown" });
+    }
+    expect(read("env > f").name).toBeUndefined();
+  });
+
+  it("PM-12 CP-5 치환으로 만든 명령 이름은 앞에 리다이렉트가 와도 모른다", () => {
+    expect(read("> f $(echo rm) a")).toMatchObject({ name: undefined, effect: "unknown", certain: false });
+  });
+
+  it("CP-6 피연산자는 명령 뒤 낱말만, 쓴 순서대로 표시째 낸다", () => {
+    const marks = (command: string) => read(command).operands.map((word) => [word.text, word.redirectOperand === true]);
+    expect(marks("> f tee /x/a > /x/b")).toEqual([
+      ["/x/a", false],
+      ["/x/b", true],
+    ]);
+    expect(marks("tee > /x/b /x/a")).toEqual([
+      ["/x/b", true],
+      ["/x/a", false],
+    ]);
+  });
+
+  it("CP-7 같은 낱말은 같은 답을 내고 입력을 바꾸지 않는다", () => {
+    const words = wordsOf("env > f nice -n > g 5 rm a");
+    const copy = structuredClone(words);
+    const first = readCommandPosition(words);
+    expect(first.name).toBe("rm");
+    expect(readCommandPosition(words)).toEqual(first);
+    expect(words).toEqual(copy);
+  });
+
+  it.each([
+    ["> f rm a", "rm a > f"],
+    ["> f > g rm a", "rm a > f > g"],
+    [">> f rm a", "rm a >> f"],
+    ["< f rm a", "rm a < f"],
+    ["2> f rm a", "rm a 2> f"],
+    ["2>&1 rm a", "rm a 2>&1"],
+    ["env > f tee /x/a", "env tee /x/a > f"],
+    ["nice -n > f 5 tee /x/a", "nice -n 5 tee /x/a > f"],
+    ["timeout > f 5 rm a", "timeout 5 rm a > f"],
+    ["flock > f /tmp/l rm a", "flock /tmp/l rm a > f"],
+    ["sudo -u > f bob rm a", "sudo -u bob rm a > f"],
+    ["> f A=1 tee /x/a", "A=1 tee /x/a > f"],
+    ["A=1 > f tee /x/a", "A=1 tee /x/a > f"],
+    ["> f sudo nice rm a", "sudo nice rm a > f"],
+    ["timeout 5 > f rm a", "timeout 5 rm a > f"],
+  ])("CP-8 앞에 쓴 답과 뒤에 쓴 답이 같다: %s", (leading, trailing) => {
+    const { name, effect, stripped, certain } = read(trailing);
+    expect(read(leading)).toMatchObject({ name, effect, stripped, certain });
   });
 });

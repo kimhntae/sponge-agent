@@ -18,7 +18,7 @@ vi.mock("node:fs/promises", () => ({
 }));
 
 import { spawn } from "node:child_process";
-import {
+import { CHILD_FILES_DIR,
   claudeInitLine,
   MALFORMED_INIT_TOOLS,
   RESULT_FLAG_COMBINATIONS,
@@ -93,7 +93,7 @@ async function runScript(
   const onChunk = vi.fn();
   const onToolCall = vi.fn();
   const onToolResult = vi.fn();
-  const executor = new ClaudeCodeAttemptExecutor({ mcp, locale, logger, usageAggregator: usage, onContextWindow, oneshotWorkFolder: oneshotFolder("/data/state/cli-work/oneshot") });
+  const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp, locale, logger, usageAggregator: usage, onContextWindow, oneshotWorkFolder: oneshotFolder("/data/state/cli-work/oneshot") });
   const outcome = await Promise.resolve(
     executor.execute({
       runId: "run-1",
@@ -104,7 +104,7 @@ async function runScript(
       history: [],
       turn: "hello",
       sessionKey,
-      abortSignal: new AbortController().signal,
+      abortSignal: new AbortController().signal, workingDir: "/tmp",
       ...(toolsDisabled ? { toolsDisabled: true } : {}),
       onChunk,
       onToolCall,

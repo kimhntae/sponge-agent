@@ -16,7 +16,7 @@ export type ToolSecurity = {
   readonly shapesLaterSessions: boolean;
   /** Creates, changes or lists scheduled jobs. */
   readonly schedules: boolean;
-  /** Reads the owner's own records of what sponge did (job history). */
+  /** Hands out records that are the owner's own: what sponge did for them (job history), the pictures they sent. */
   readonly readsOwnerRecords: boolean;
   /** Lists, creates or deletes the owner's projects. */
   readonly administersProjects: boolean;

@@ -1,3 +1,5 @@
+import { MODEL_COPY } from "../../../src/contracts/model-copy/catalog.js";
+import { fillTemplate } from "../../../src/core/text/template.js";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -111,6 +113,8 @@ const BOUNDARY_OPTS: NonNullable<Parameters<typeof createSessionAwareExecutor>[0
   gatewayPort: 39217,
   guideDir: null,
   bundledSkillsDir: null,
+  developerCacheFile: null,
+  tempCodeCacheNames: [],
 };
 
 describe("createSessionAwareExecutor — per-session registry + 컨텍스트 반영", () => {
@@ -348,7 +352,7 @@ describe("createSessionAwareExecutor — per-session registry + 컨텍스트 반
       const calls: Array<[string, string]> = [];
       const conversationRecords = async (sessionKey: string, sessionId: string) => {
         calls.push([sessionKey, sessionId]);
-        return [{ role: "tool" as const, runId: RUN, toolName: "bash", input: {}, result: `from ${sessionId}`, callNo: 1 }];
+        return { entries: [{ role: "tool" as const, runId: RUN, toolName: "bash", input: {}, result: `from ${sessionId}`, callNo: 1 }], complete: true };
       };
       return { calls, conversationRecords };
     };
@@ -387,6 +391,18 @@ describe("createSessionAwareExecutor — per-session registry + 컨텍스트 반
       await bundle.execute(input({ sessionKey: normalizeStoreSessionKey("project:main:group"), sessionTrust: { reach: "third-party", trust: "third-party" } }));
       expect(await namesOf(received[0]!)).toContain("tool_output");
       expect(await namesOf(received[1]!)).toContain("tool_output");
+    });
+
+    it("T-2259 T1 기록을 일부만 읽었어도 읽힌 줄은 그대로 돌려주고, 없는 ref 의 답도 그대로다", async () => {
+      const conversationRecords = async () => ({
+        entries: [{ role: "tool" as const, runId: RUN, toolName: "bash", input: {}, result: "kept", callNo: 1 }],
+        complete: false,
+      });
+      const { bundle, received } = makeBundle(undefined, { conversationRecords });
+      await bundle.execute(input(ownerCli));
+      const call = (ref: string) => received[0]!.toolRegistry!.executeTool("tool_output", { ref }, new AbortController().signal);
+      expect(String(await call("2a0a6e23#1")).endsWith("kept")).toBe(true);
+      await expect(call("2a0a6e23#2")).rejects.toThrow(fillTemplate(MODEL_COPY.results.toolOutput.notFound, { ref: "2a0a6e23#2" }));
     });
 
     it("기록 읽기를 주입하지 않으면 등록되지 않는다", async () => {
@@ -983,6 +999,9 @@ function makeBundleWithFakeShell(opts: {
       shellCalls.push({ sessionKey, workingDir: o?.workingDir });
       return fakeShell;
     },
+    consumeBoundaryRestart: () => false,
+    consumeEndedRestart: () => false,
+    consumeClosedRestart: () => false,
   } as unknown as PersistentShellManager;
 
   // 게이트가 실제로 받은 컨텍스트를 관찰한다 — workspaceRoot가 이탈 판정의 입력이다.
@@ -1498,6 +1517,8 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
         gatewayPort: 39217,
         guideDir: null,
         bundledSkillsDir: null,
+        developerCacheFile: null,
+        tempCodeCacheNames: [],
       },
     });
   }
@@ -1518,6 +1539,8 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
           gatewayPort: 39217,
           guideDir: null,
           bundledSkillsDir: B,
+          developerCacheFile: null,
+          tempCodeCacheNames: [],
         },
       });
       const sessions = [
@@ -1562,6 +1585,8 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
         gatewayPort: 39217,
         guideDir: null,
         bundledSkillsDir: null,
+        developerCacheFile: null,
+        tempCodeCacheNames: [],
       },
     });
     const sessions = [
@@ -1602,6 +1627,8 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
           gatewayPort: 39217,
           guideDir: null,
           bundledSkillsDir: null,
+          developerCacheFile: null,
+          tempCodeCacheNames: [],
           ...(tempZoneRoots ? { tempZoneRoots } : {}),
         },
       });
@@ -1637,6 +1664,31 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
     });
   });
 
+  it("PM-23 WR-1 WR-4 옵션의 developerCacheFile 이 세 세션의 쓰기 거부에 실리고, null 이면 아무것도 더해지지 않는다 (T-2331)", async () => {
+    const zone = mkdtempSync(path.join(realpathSync(tmpdir()), "sponge-cache-exec-"));
+    const marker = path.join(zone, "marker_db");
+    try {
+      const denied = async (developerCacheFile: string | null) => {
+        const { bundle, received } = makeBundle(undefined, { sandbox: { ...makeSandboxOptions(HOME), tempZoneRoots: [zone], developerCacheFile } });
+        for (const [rest, trust] of [["cli", "live-owner"], ["cron:job", "deferred-owner"], ["group", "third-party"]] as const) {
+          const reach = trust === "third-party" ? "third-party" : "owner-only";
+          await bundle.execute(
+            input({ sessionKey: normalizeStoreSessionKey(`project:main:${rest}`), isOwner: trust !== "third-party", sessionTrust: { reach, trust } }),
+          );
+        }
+        return received.map((r) => r.sandbox!.denyWritePaths);
+      };
+      const [closed, open] = [await denied(marker), await denied(null)];
+      expect(closed).toHaveLength(3);
+      for (const [at, paths] of closed.entries()) {
+        expect(paths).toContain(marker);
+        expect(paths.filter((p) => p !== marker)).toEqual(open[at]);
+      }
+    } finally {
+      rmSync(zone, { recursive: true, force: true });
+    }
+  });
+
   it("PM-21 E1 옵션의 guideDir가 세션의 경계에 실린다 — 소유자는 읽기 허용·쓰기 거부, 제3자는 쓰기 거부만", async () => {
     const G = mkdtempSync(path.join(realpathSync(tmpdir()), "sponge-guide-exec-"));
     try {
@@ -1653,6 +1705,8 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
           gatewayPort: 39217,
           guideDir: G,
           bundledSkillsDir: null,
+          developerCacheFile: null,
+          tempCodeCacheNames: [],
         },
       });
       await bundle.execute(
@@ -1779,6 +1833,8 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
         gatewayPort: 39217,
         guideDir: null,
         bundledSkillsDir: null,
+        developerCacheFile: null,
+        tempCodeCacheNames: [],
       },
     });
     await bundle.execute(input({ sessionKey: normalizeStoreSessionKey("project:main:cron:job-1") }));
@@ -1846,6 +1902,8 @@ describe("createSessionAwareExecutor — onProbeUnavailable (CS-1~CS-8)", () => 
         gatewayPort: 39217,
         guideDir: null,
         bundledSkillsDir: null,
+        developerCacheFile: null,
+        tempCodeCacheNames: [],
       },
     });
     return { bundle, received, loadEligibleSkills };
@@ -2260,6 +2318,8 @@ describe("예약 실행 — 커널 가용성에 따른 셸 노출 (PM-02)", () =
         gatewayPort: 39217,
         guideDir: null,
         bundledSkillsDir: null,
+        developerCacheFile: null,
+        tempCodeCacheNames: [],
       },
     });
 
@@ -2341,13 +2401,13 @@ describe("createSessionAwareExecutor — 노출은 정책 표에서 파생된다
     "live-owner": [] as readonly string[],
     "deferred-owner": [
       "skill_create", "skill_update", "project_distill", "user_profile_update",
-      "cron_create", "cron_update", "cron_delete", "cron_list", "system_jobs_history",
+      "cron_create", "cron_update", "cron_delete", "cron_list", "system_jobs_history", "picture_view",
       "project_list", "project_create", "project_delete",
       // T-1472 D1: the browser tools are shown to a scheduled run — the site verdict decides what it opens (PM-30).
     ] as readonly string[],
     "third-party": [
       "bash", "write_file", "edit_file", "delete_file", "move_file", "skill_create", "skill_update",
-      "project_distill", "user_profile_update", "cron_create", "cron_update", "cron_delete", "cron_list", "system_jobs_history",
+      "project_distill", "user_profile_update", "cron_create", "cron_update", "cron_delete", "cron_list", "system_jobs_history", "picture_view",
       "project_list", "project_create", "project_delete",
       "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_screenshot", "browser_responses", "browser_close",
       // T-1863: send_file is denied only on the third-party axis (sendsFiles).
@@ -2371,7 +2431,8 @@ describe("createSessionAwareExecutor — 노출은 정책 표에서 파생된다
       cron: { registrar: cron, dryRun: passingDryRun() },
       projectDistill: { distill: async () => ({ status: "nothing" as const }) },
       systemJobHistory: { read: () => [] },
-      conversationRecords: async () => [],
+      conversationRecords: async () => ({ entries: [], complete: true }),
+      turnPictures: { read: async () => undefined },
       userProfile: { store: { read: () => undefined, write: () => ({ ok: true }) } } as never,
       projectAdmin: { service: () => undefined },
       browser: {
@@ -2412,11 +2473,11 @@ describe("createSessionAwareExecutor — 노출은 정책 표에서 파생된다
       }));
   }
 
-  it("W6 live-owner 는 전체 34종을 본다 (T-174 D7 이 system_jobs_history 를, T-308 이 cron_update 를, T-818 이 프로젝트 도구 셋을, T-1152 가 tool_output 을, T-1183 이 skill_status 를 더했고, T-1179 가 skill_run 을 뺐고, T-046 이 브라우저 도구 8개를, T-1771 이 move_file 을, T-1863 이 send_file 을 더했다)", () =>
+  it("W6 live-owner 는 전체 35종을 본다 (T-174 D7 이 system_jobs_history 를, T-308 이 cron_update 를, T-818 이 프로젝트 도구 셋을, T-1152 가 tool_output 을, T-1183 이 skill_status 를 더했고, T-1179 가 skill_run 을 뺐고, T-046 이 브라우저 도구 8개를, T-1771 이 move_file 을, T-1863 이 send_file 을, T-2231 이 picture_view 를 더했다)", () =>
     withPorts(async (h) => {
       await h.bundle.execute(runOf("live-owner"));
       expect(sorted(await h.received[0]!.toolRegistry!.listTools())).toEqual(ALL);
-      expect(ALL).toHaveLength(34);
+      expect(ALL).toHaveLength(35);
     }));
 
   it("W6 skill_create·skill_update 는 비-live-owner 에 노출되지 않는다 (이 run 에서 새로 숨는 둘)", () =>

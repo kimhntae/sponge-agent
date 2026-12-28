@@ -7,6 +7,8 @@ import {
   type McpSessionContext,
 } from "../../../../src/adapters/mcp/server/index.js";
 import type { ToolRegistry } from "../../../../src/contracts/tools/registry.js";
+import { MODEL_COPY } from "../../../../src/contracts/model-copy/catalog.js";
+import { fillTemplate } from "../../../../src/core/text/template.js";
 import { PictureToolResult } from "../../../../src/contracts/tools/tool-picture.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
 import { allowAllPolicy } from "../../../helpers/allow-all-policy.js";
@@ -71,6 +73,16 @@ describe("CallTool 응답 — 그림 (T-1481)", () => {
     const res = await answer();
     expect(res.content.flatMap((block) => (block.type === "image" ? [block.data] : []))).toEqual(data);
     for (const d of data) expect(JSON.stringify(recorded)).not.toContain(d);
+  });
+
+  it("PN5 사용자가 보낸 그림 → [글, 사용자 사진 안내, image], 도구 이름은 MCP 이름 (T-2231)", async () => {
+    const { answer } = setup(new PictureToolResult("Picture x", [{ mimeType: "image/png", data: "TUNQ" }], undefined, "user"));
+    const res = await answer();
+    expect(res.content).toEqual([
+      { type: "text", text: "Picture x" },
+      { type: "text", text: fillTemplate(MODEL_COPY.results.toolPicture.userNotice, { tool: "mcp__sponge__bash" }) },
+      { type: "image", data: "TUNQ", mimeType: "image/png" },
+    ]);
   });
 
   it("MP2 상한 초과 응답에는 그림이 없다", async () => {

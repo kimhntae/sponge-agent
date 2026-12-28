@@ -13,6 +13,7 @@ import type { StructureReviewAdmin } from "../../src/contracts/projects/structur
 import type { GrantAdmin } from "../../src/contracts/security/path-grants.js";
 import type { SessionBypassAdmin } from "../../src/contracts/security/session-bypass.js";
 import type { ProjectRemoval } from "../../src/contracts/commands/owner-commands.js";
+import type { BuiltinSkillAdmin } from "../../src/contracts/skills/builtin-admin.js";
 import type { SkillDraftAdmin } from "../../src/contracts/skills/draft-admin.js";
 import type { ProfilesAccessor } from "../../src/contracts/models/profiles-accessor.js";
 import { TelegramChannelAdapter, type RoutedProject } from "../../src/adapters/channels/telegram/adapter.js";
@@ -62,6 +63,7 @@ export function makeAdapter(
     browserLogin?: BrowserLoginPort;
     removeProject?: ProjectRemoval;
     skills?: SkillDraftAdmin;
+    builtinSkills?: BuiltinSkillAdmin;
     projectKickoff?: (name: string) => string;
     listBindings?: () => Record<string, string>;
     clearBinding?: (channelKey: string) => void;

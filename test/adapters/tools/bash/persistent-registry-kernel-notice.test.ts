@@ -4,7 +4,7 @@
  *
  * 셸 매니저는 대역이다 — 출력·종료 코드를 케이스마다 정해 안내 줄의 조건만 본다. 게이트는 진짜다.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createBashTool } from "../../../../src/adapters/tools/bash/persistent-registry.js";
@@ -13,8 +13,9 @@ import type { PersistentShellManager } from "../../../../src/adapters/tools/bash
 import { BashPermissionGate, type BashGateInput } from "../../../../src/adapters/tools/bash/permission-gate.js";
 import { PROBE_RESULT } from "../../../../src/adapters/tools/probe-result.js";
 import { SandboxRefusedError } from "../../../../src/platform/sandbox/spawn-sandboxed.js";
-import { APPROVAL_DENY_REASON } from "../../../../src/contracts/security/approval.js";
+import { APPROVAL_DENY_REASON, type RequestPathApproval } from "../../../../src/contracts/security/approval.js";
 import type { KernelSandbox, SandboxBackend } from "../../../../src/contracts/security/sandbox.js";
+import type { InputTrust } from "../../../../src/contracts/projects/context.js";
 import type { ChannelContext } from "../../../../src/contracts/channels/adapter.js";
 import { makeSharedZoneFixture, type SharedZoneFixture } from "../../../helpers/shared-zone-fixture.js";
 
@@ -25,15 +26,15 @@ describe("PersistentBashToolRegistry — 커널 거부 안내 (T-1109)", () => {
   let f: SharedZoneFixture;
   afterEach(() => f?.cleanup());
 
-  function harness(backend: SandboxBackend, output: Output | Error) {
+  function harness(backend: SandboxBackend, output: Output | Error, trust: InputTrust = "live-owner", ended = false) {
     f = makeSharedZoneFixture();
     mkdirSync(path.join(f.homeDir, ".ssh"), { recursive: true });
     writeFileSync(path.join(f.homeDir, ".ssh", "id"), "x\n");
-    const boundary = f.boundary({ trust: "live-owner" });
+    const boundary = f.boundary({ trust });
     // The manager is a stand-in, so the Linux helper paths are never used.
     const kernel: KernelSandbox =
       backend === "linux-bwrap"
-        ? { backend, tools: { bwrap: "/unused/bwrap", slirp4netns: "/unused/slirp4netns" }, spec: boundary.spec }
+        ? { backend, tools: { bwrap: "/unused/bwrap", slirp4netns: "/unused/slirp4netns" }, launchFilesDir: "/unused", spec: boundary.spec }
         : { backend, spec: boundary.spec };
     const shellRuns: string[] = [];
     const manager = {
@@ -46,13 +47,17 @@ describe("PersistentBashToolRegistry — 커널 거부 안내 (T-1109)", () => {
         },
       }),
       consumeBoundaryRestart: () => false,
+      consumeEndedRestart: () => ended,
+      consumeClosedRestart: () => false,
       runOnce: async () => ({ stdout: "", stderr: "", exitCode: 0, cwd: f.projectDir }),
     } as unknown as PersistentShellManager;
+    const approval = vi.fn<RequestPathApproval>(async () => ({ granted: true, scope: "once" }));
     const ctx: ChannelContext = {
       channelId: f.sessionKey,
       channelType: "cli",
       sessionKey: f.sessionKey,
-      isOwner: true,
+      isOwner: trust === "live-owner",
+      requestPathApproval: approval,
       workspaceRoot: f.projectDir,
       sandbox: boundary.spec,
       pathGrants: boundary.grants,
@@ -73,7 +78,8 @@ describe("PersistentBashToolRegistry — 커널 거부 안내 (T-1109)", () => {
       getChannelContext: () => ctx,
     })]);
     const run = async (command: string) => String(await registry.executeTool("bash", { command }, signal));
-    return { registry, run, gateInputs, shellRuns };
+    const probe = async (command: string) => String(await registry.executeProbe("bash", { command }, signal));
+    return { registry, run, probe, approval, gateInputs, shellRuns };
   }
 
   const sealedRead = () => `cat ${f.homeDir}/.ssh/id`;
@@ -95,6 +101,15 @@ describe("PersistentBashToolRegistry — 커널 거부 안내 (T-1109)", () => {
     expect(lastLine).toContain(APPROVAL_DENY_REASON.hard);
     expect(lastLine).toContain(`${f.homeDir}/.ssh/id`);
     expect(notices(out)).toBe(1);
+  });
+
+  it("N2 셸이 새로 떴다는 줄은 맨 앞, 커널 거부 안내는 맨 끝이다 (T-2363)", async () => {
+    const h = harness("macos-seatbelt", refused("cat: x: Operation not permitted"), "live-owner", true);
+    const lines = (await h.run(sealedRead())).split("\n");
+    expect(lines[0]).toBe(
+      "[shell restarted — the previous shell ended (stopped, timed out, or exited), so cwd and environment variables were reset]",
+    );
+    expect(lines.at(-1)).toContain(APPROVAL_DENY_REASON.hard);
   });
 
   it("PM-06 G-R2b Read-only file system 도 커널 거부로 본다", async () => {
@@ -159,5 +174,33 @@ describe("PersistentBashToolRegistry — 커널 거부 안내 (T-1109)", () => {
     const h = harness("macos-seatbelt", refused("x"));
     expect(await h.registry.executeProbe("bash", { command: `ls ${f.projectDir}` }, signal)).toBe(PROBE_RESULT);
     expect(h.shellRuns).toEqual([]);
+  });
+
+  const SEALED_HINT =
+    " It cannot be read, and it cannot be copied into the work folder either. When something is refused, do not work around it another way — tell the user what was blocked and why.";
+  const HOME_HINT = "creating or copying the files you need inside it";
+
+  it("PM-06 B9 관문이 봉인 읽기를 거부하면(점검) 승인 요청·셸 없이 봉인 안내가 붙는다 (T-2216)", async () => {
+    const h = harness("macos-seatbelt", refused("x"));
+    const out = await h.probe(sealedRead());
+    expect(out).toMatch(/^\[DENIED by permission mode:/);
+    expect(out).toContain(SEALED_HINT);
+    expect(out).not.toContain(HOME_HINT);
+    expect(h.approval).not.toHaveBeenCalled();
+    expect(h.shellRuns).toEqual([]);
+  });
+
+  it("B11 실제 실행에서 커널이 막으면 커널 알림만 있고 두 안내 모두 없다 (T-2216)", async () => {
+    const out = await harness("macos-seatbelt", refused("cat: x: Operation not permitted")).run(sealedRead());
+    expect(notices(out)).toBe(1);
+    expect(out).not.toContain(SEALED_HINT);
+    expect(out).not.toContain(HOME_HINT);
+  });
+
+  it("B12 예약 실행 경계의 점검은 거부하고 두 안내 모두 없다 (T-2216)", async () => {
+    const out = await harness("macos-seatbelt", refused("x"), "deferred-owner").probe(sealedRead());
+    expect(out).toMatch(/^\[DENIED by permission mode:/);
+    expect(out).not.toContain(SEALED_HINT);
+    expect(out).not.toContain(HOME_HINT);
   });
 });

@@ -27,6 +27,7 @@ import {
 import { telegramSetupDescriptor } from "../../../../src/adapters/channels/telegram/setup-descriptor.js";
 import { cleanupDir, makeTempDir } from "../../../helpers/temp-dir.js";
 import { IDLE_CLAIM_PAUSE } from "../../../helpers/setup-gateway-port.js";
+import { lastScreen } from "../../../helpers/ink-screen.js";
 
 const noop = () => {};
 const env: SetupEnvironment = { installed: false, gatewayRunning: false, service: { available: true } };
@@ -53,10 +54,7 @@ function fakeTerminal() {
   stdout.columns = 120;
   stdout.rows = 60;
   stdout.isTTY = true;
-  let last = "";
-  stdout.on("data", (chunk: Buffer) => {
-    last = chunk.toString().replace(ANSI, "");
-  });
+  const last = lastScreen(stdout);
   const stdin = new PassThrough() as PassThrough & {
     isTTY: boolean;
     setRawMode: (on: boolean) => void;
@@ -67,7 +65,7 @@ function fakeTerminal() {
   stdin.setRawMode = noop;
   stdin.ref = noop;
   stdin.unref = noop;
-  return { stdout, stdin, frame: () => last, press: (keys: string) => stdin.write(keys) };
+  return { stdout, stdin, frame: () => last().replace(ANSI, ""), press: (keys: string) => stdin.write(keys) };
 }
 
 const claimBot: TelegramClaimBot = {
@@ -94,20 +92,24 @@ function writeConfig(language: Locale): string {
   return configPath;
 }
 
-/** Starts the wizard, walks to the review step, applies `spoil` to the config, then confirms. */
-async function confirmAfter(language: Locale, spoil: (configPath: string) => void) {
-  const configPath = writeConfig(language);
-  const prefill = prefillFromConfig(readSavedSetup(await loadWizardConfig(configPath)), telegramSetupDescriptor);
-  const terminal = fakeTerminal();
-  const apply = vi.fn(async (): Promise<SetupGatewayOutcome> => ({
+/** Starts the wizard and walks to the review step of a readable saved config. */
+async function atReview(
+  language: Locale,
+  apply = vi.fn(async (): Promise<SetupGatewayOutcome> => ({
     mode: "session",
     gateway: { state: "off" },
     gatewayLogPath: "/tmp/gateway.log",
-  }));
+  })),
+) {
+  const configPath = writeConfig(language);
+  const prefill = prefillFromConfig(readSavedSetup(await loadWizardConfig(configPath)), telegramSetupDescriptor);
+  const terminal = fakeTerminal();
+  const onDone = vi.fn();
+  const onAbort = vi.fn();
   const app = render(
     React.createElement(WizardApp, {
-      onDone: noop,
-      onAbort: noop,
+      onDone,
+      onAbort,
       configPath,
       environment: env,
       gateway: { probe: async () => env, apply, ...IDLE_CLAIM_PAUSE },
@@ -128,6 +130,7 @@ async function confirmAfter(language: Locale, spoil: (configPath: string) => voi
     text.keptSecret,
     text.model.title,
     text.tools.title,
+    text.skills.title,
     text.channel.title,
     text.runMode.title,
   ]) {
@@ -135,10 +138,16 @@ async function confirmAfter(language: Locale, spoil: (configPath: string) => voi
     terminal.press(ENTER);
   }
   await vi.waitFor(() => expect(terminal.frame()).toContain(text.review.hint));
-  spoil(configPath);
-  terminal.press(ENTER);
-  await vi.waitFor(() => expect(terminal.frame()).toContain(text.backHint));
-  return { app, apply, configPath, frame: terminal.frame() };
+  return { app, apply, configPath, onDone, onAbort, terminal, text };
+}
+
+/** Walks to the review step, applies `spoil` to the config, then confirms and waits for the refusal. */
+async function confirmAfter(language: Locale, spoil: (configPath: string) => void) {
+  const run = await atReview(language);
+  spoil(run.configPath);
+  run.terminal.press(ENTER);
+  await vi.waitFor(() => expect(run.terminal.frame()).toContain(run.text.backHint));
+  return { ...run, frame: run.terminal.frame() };
 }
 
 /** Ink wraps long lines, and each side has its own temp path and backup stamp: compare without those. */
@@ -217,6 +226,85 @@ describe("T-1680 위자드 저장 거부 — 고른 언어의 문장", () => {
       expect(shown).not.toContain((await expected("ko", corrupt)).sentence);
       expect(shown).not.toContain((await expected("ko", newer)).sentence);
       expect(run.apply).not.toHaveBeenCalled();
+    } finally {
+      run.app.unmount();
+    }
+  });
+});
+
+/** Enter and Ctrl+C in one write: Ink hands them over as two events with no redraw in between. */
+const ENTER_THEN_CTRL_C = `${ENTER}\u0003`;
+const CTRL_C = "\u0003";
+const ESCAPE = "\u001B";
+
+describe("T-2325 저장이 시작된 뒤의 Ctrl+C", () => {
+  it("T-2325 Enter 와 함께 온 Ctrl+C 는 취소가 아니다", async () => {
+    const run = await atReview("ko");
+    try {
+      fs.rmSync(run.configPath);
+      run.terminal.press(ENTER_THEN_CTRL_C);
+      await vi.waitFor(() => expect(run.onDone).toHaveBeenCalledTimes(1));
+      expect(run.onAbort).not.toHaveBeenCalled();
+      expect(run.apply).toHaveBeenCalledTimes(1);
+      expect(await loadWizardConfig(run.configPath)).toMatchObject({ defaultModel: "claude-sonnet-test" });
+    } finally {
+      run.app.unmount();
+    }
+  });
+
+  it("T-2325 확정 전 Ctrl+C 는 취소이고 아무것도 저장하지 않는다", async () => {
+    const run = await atReview("ko");
+    try {
+      const before = fs.readFileSync(run.configPath, "utf-8");
+      run.terminal.press(CTRL_C);
+      await vi.waitFor(() => expect(run.onAbort).toHaveBeenCalledTimes(1));
+      expect(run.onDone).not.toHaveBeenCalled();
+      expect(run.apply).not.toHaveBeenCalled();
+      expect(fs.readFileSync(run.configPath, "utf-8")).toBe(before);
+    } finally {
+      run.app.unmount();
+    }
+  });
+
+  it("T-2325 저장이 거부된 화면에서는 Ctrl+C 로 취소할 수 있다", async () => {
+    const run = await confirmAfter("ko", corrupt);
+    try {
+      run.terminal.press(CTRL_C);
+      await vi.waitFor(() => expect(run.onAbort).toHaveBeenCalledTimes(1));
+      expect(run.onDone).not.toHaveBeenCalled();
+      expect(run.apply).not.toHaveBeenCalled();
+    } finally {
+      run.app.unmount();
+    }
+  });
+
+  it("T-2325 저장이 거부된 뒤 다시 확정하면 다시 Ctrl+C 를 받지 않는다", async () => {
+    const run = await confirmAfter("ko", corrupt);
+    try {
+      fs.writeFileSync(run.configPath, JSON.stringify(configIn("ko"), null, 2));
+      run.terminal.press(ESCAPE);
+      await vi.waitFor(() => expect(run.terminal.frame()).toContain(run.text.review.hint));
+      run.terminal.press(ENTER_THEN_CTRL_C);
+      await vi.waitFor(() => expect(run.onDone).toHaveBeenCalledTimes(1));
+      expect(run.onAbort).not.toHaveBeenCalled();
+      expect(run.apply).toHaveBeenCalledTimes(1);
+    } finally {
+      run.app.unmount();
+    }
+  });
+
+  it("T-2325 적용 중의 Ctrl+C 는 받지 않는다", async () => {
+    let finish: (outcome: SetupGatewayOutcome) => void = noop;
+    const apply = vi.fn(() => new Promise<SetupGatewayOutcome>((resolve) => (finish = resolve)));
+    const run = await atReview("ko", apply);
+    try {
+      run.terminal.press(ENTER);
+      await vi.waitFor(() => expect(run.terminal.frame()).toContain(run.text.applying));
+      await vi.waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+      run.terminal.press(CTRL_C);
+      finish({ mode: "session", gateway: { state: "off" }, gatewayLogPath: "/tmp/gateway.log" });
+      await vi.waitFor(() => expect(run.onDone).toHaveBeenCalledTimes(1));
+      expect(run.onAbort).not.toHaveBeenCalled();
     } finally {
       run.app.unmount();
     }

@@ -16,6 +16,7 @@ import type { PathGrantView } from "./security/path-tier.js";
 import type { RequestPathApproval } from "./security/approval.js";
 import type { NoticePayload } from "./runtime-events.js";
 import type { StoreSessionKey } from "./routing/store-session-key.js";
+import type { TurnPicture } from "./sessions/turn-picture.js";
 
 /** What a notice may carry besides its kind and sentence. See `NoticePayload` for what each field means. */
 export type NoticeOptions = Pick<NoticePayload, "severity" | "toolResultText" | "skillDraft">;
@@ -76,6 +77,13 @@ export type SentPrompt =
  */
 export type RunDate = { readonly atMs: number } | "in-message";
 
+/**
+ * Why a run did not get the user's pictures (T-2258): the model is known to take none (its provider takes none, or a
+ * refusal said so), or a request with them was refused for a reason nobody could read, which may be about these
+ * pictures alone — so nothing is said about what the model can do.
+ */
+export type PicturesUnseenReason = "model-takes-none" | "refused-this-time";
+
 export type AttemptInput = {
   runId: string;
   sessionId: string;
@@ -93,6 +101,18 @@ export type AttemptInput = {
    * sends `[...history, { role: "user", content: turn }]` and nothing else as the conversation (T-1224).
    */
   turn: string;
+  /**
+   * The pictures the user attached to this turn (T-2229), sent with `turn` and with no later turn. An executor gets them
+   * only when its provider takes them (`takesTurnPictures` of the descriptor); for any other the router takes them out,
+   * tells the model so in `turn` and calls `onPicturesUnseen`. An executor does the same for a model that refuses them.
+   * The reason decides what the user is told (`PicturesUnseenReason`).
+   */
+  pictures?: readonly TurnPicture[];
+  /**
+   * Called when this attempt's model does not get the user's pictures. The runtime tells the user, once the run is
+   * answered by such an attempt — a candidate that failed over to one that saw them leaves nothing to say.
+   */
+  onPicturesUnseen?: (reason: PicturesUnseenReason) => void;
   /**
    * Always a store key, one-shot calls included: providers bill usage under it (the usage key), so a
    * synthetic name would put the cost in no project.

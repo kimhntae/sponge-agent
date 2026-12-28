@@ -48,6 +48,7 @@ import {
   assembleGatewayCore,
   browserShutdownResource,
   claudeCodeSessionsShutdownResource,
+  shellManagerShutdownResource,
 } from "./assembly/gateway-core.js";
 import { assembleListen } from "./assembly/listen.js";
 import { assembleMaintenance } from "./assembly/maintenance.js";
@@ -151,6 +152,8 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
     spongeConfig,
     injectionScan,
     gatewayWorkingDir,
+    developerTools,
+    agentTemp,
     locale,
     gatewayPidPath,
     toolPolicy,
@@ -191,6 +194,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
 
   const {
     sessionStore,
+    turnPictures,
     projectStore,
     projectIsLive,
     personalLayerWriter,
@@ -205,6 +209,8 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
     rollbackReview,
     skillDraftStore,
     skillDraftService,
+    builtinSkillService,
+    disabledSkills,
     runtime,
     bundledSkillsDir,
     prompts,
@@ -263,13 +269,14 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
       learnedContextWindows,
       profilesAccessor,
       dataLayoutPaths,
+      sandboxAvailability,
       stderr: host.stderr,
     },
     cells,
   );
 
   const { shellManager, approvalRouter, grantStore, browserGrantStore, grantAdmin, bypassStore, bashGate, claimedByChannel } = assembleApprovals(
-    { logger, gatewayWorkingDir, projectStore, webGrantStore, channels, wakeSignal },
+    { logger, gatewayWorkingDir, projectStore, webGrantStore, channels, wakeSignal, developerTools, agentTemp },
     cells,
   );
 
@@ -310,6 +317,8 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
       injectionScan,
       spongeConfig,
       gatewayWorkingDir,
+      developerTools,
+      agentTemp,
       wakeSignal,
       locale,
       globalToolRules,
@@ -329,10 +338,12 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
       userProfileStore,
       guide,
       skillLoader,
+      disabledSkills,
       runtime,
       sandboxParse,
       sandboxAvailability,
       transcriptWriter,
+      turnPictures,
       webAddressGate,
       channels,
       cronScheduler,
@@ -420,7 +431,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
   // Shutdown `release` and `RunningGateway.dispose` share this one list, so new resources go in one place.
   const resources: readonly ShutdownResource[] = [
     { name: "mcp-server", dispose: () => mcpServer.close() },
-    { name: "shell-manager", dispose: () => shellManager.disposeAll() },
+    shellManagerShutdownResource(shellManager),
     { name: "wake-signal", dispose: async () => wakeSignal.stop() },
     browserShutdownResource(browser.fleet),
     claudeCodeSessionsShutdownResource(claudeCodeSessions),
@@ -445,6 +456,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
       projectIsLive,
       deliverMissed,
       skillDraftService,
+      builtinSkillService,
       structureReviewService,
       skillLoader,
       channels,
@@ -521,6 +533,8 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
       locale,
       configPath,
       runtime,
+      turnPictures,
+      builtinSkillService,
       projectStore,
       missedInbox,
       deliverMissed,

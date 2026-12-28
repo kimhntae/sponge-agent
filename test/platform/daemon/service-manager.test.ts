@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,8 +39,7 @@ function makeSpec(home: string, port = "3000"): DaemonSpec {
   return {
     label: "com.sponge.gateway",
     nodePath: "/usr/local/bin/node",
-    loaderPath: "/opt/sponge/node_modules/tsx/dist/loader.mjs",
-    entryPath: "/opt/sponge/src/entrypoints/gateway/index.ts",
+    entryPath: "/opt/sponge/bin/sponge.js",
     workingDir: path.join(home, ".sponge"),
     env: { PORT: port },
     logPath: path.join(home, ".sponge", "daemon.log"),
@@ -490,6 +489,26 @@ describe("daemonDefinitionFreshness (T-1286)", () => {
     expect(logger.calls).toEqual([]);
   });
 
+  it("PM-35 P8 로더를 직접 부르던 정의(T-2304 이전)는 launchd·systemd 모두 stale", () => {
+    const logger = recordingLogger();
+    const mac = makeHome();
+    const plist = renderLaunchdPlist(makeSpec(mac));
+    const oldPlist = plist.replace(
+      /<string>\/opt\/sponge\/bin\/sponge\.js<\/string>\s*<string>gateway<\/string>\s*<string>run<\/string>/,
+      "<string>--import</string>\n    <string>/opt/sponge/loader.mjs</string>\n    <string>/opt/sponge/src/entrypoints/gateway/index.ts</string>",
+    );
+    expect(oldPlist).not.toBe(plist);
+    write(launchdPlistPath(mac), oldPlist);
+    const linux = makeHome();
+    const unit = renderSystemdUnit(makeSpec(linux));
+    const oldUnit = unit.replace('"/opt/sponge/bin/sponge.js" "gateway" "run"', '"--import" "/opt/sponge/loader.mjs" "/opt/sponge/src/entrypoints/gateway/index.ts"');
+    expect(oldUnit).not.toBe(unit);
+    write(systemdUnitPath(linux), oldUnit);
+    expect(daemonDefinitionFreshness({ platform: "darwin", homeDir: mac }, logger)).toBe("stale");
+    expect(daemonDefinitionFreshness({ platform: "linux", homeDir: linux }, logger)).toBe("stale");
+    expect(logger.calls).toEqual([]);
+  });
+
   it("P3 darwin — 정의 파일이 없으면 unknown, 로그 없음", () => {
     const logger = recordingLogger();
     expect(daemonDefinitionFreshness({ platform: "darwin", homeDir: makeHome() }, logger)).toBe("unknown");
@@ -617,5 +636,27 @@ describe("readDaemonDefinition — 정의 내용 읽기 (T-1890 C2~C4)", () => {
     expect(logger.calls[0]?.[0]).toBe("daemon.definition_read_failed");
     expect(readDaemonDefinition({ platform: "win32", homeDir: home }, logger)).toEqual({ state: "absent" });
     expect(logger.calls).toHaveLength(1);
+  });
+});
+
+describe("데이터 폴더를 처음 만드는 자리 — 서비스 로그 (T-2337)", () => {
+  const mode = (p: string) => (fs.statSync(p).mode & 0o777).toString(8);
+  let umask: number;
+  beforeEach(() => {
+    umask = process.umask();
+  });
+  afterEach(() => {
+    process.umask(umask);
+  });
+
+  it.each([0o022, 0o002])("SA-14·SA-15 umask %o — 만든 폴더는 700, 있던 폴더는 그대로", async (mask) => {
+    process.umask(mask);
+    for (const platform of ["darwin", "linux"] as const) {
+      const h = harness(platform, platform === "darwin" ? notLoaded : undefined);
+      fs.chmodSync(h.home, 0o755);
+      const logs = path.join(h.home, ".sponge", "logs");
+      expect((await installDaemon(h.deps, { ...makeSpec(h.home), logPath: path.join(logs, "daemon.log") })).ok, platform).toBe(true);
+      expect([h.home, path.dirname(logs), logs].map(mode), platform).toEqual(["755", "700", "700"]);
+    }
   });
 });

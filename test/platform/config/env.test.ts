@@ -8,6 +8,7 @@ import {
   childProcessEnv,
   secretNamesToClear,
 } from "../../../src/platform/config/env.js";
+import { LOADER_PIN_ENV_NAMES } from "../../../src/platform/process/ts-launch.js";
 import * as wizardStore from "../../../src/platform/config/wizard-config-store.js";
 import {
   telegramTokenSwitchedOn,
@@ -543,6 +544,35 @@ describe("자식 프로세스 env 에서 sponge 비밀 빼기 (T-097)", () => {
     expect(childProcessEnv(new Set(["ANTHROPIC_API_KEY"]))["ANTHROPIC_API_KEY"]).toBe("x");
     plain["SPONGE_T097_MARK"] = "changed";
     expect(process.env["SPONGE_T097_MARK"]).toBe("m");
+  });
+});
+
+describe("childProcessEnv — sponge 를 띄운 로더 설정은 에이전트의 자식에 가지 않는다 (T-2283)", () => {
+  beforeEach(() => {
+    for (const name of LOADER_PIN_ENV_NAMES) vi.stubEnv(name, "pinned");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("PM-35 TL-10 그 이름만 키째 빠지고, 이 프로세스의 환경은 그대로다", () => {
+    vi.stubEnv("TSX_OTHER", "o");
+    vi.stubEnv("GH_TOKEN", "fake-gh");
+    const env = childProcessEnv();
+    expect(LOADER_PIN_ENV_NAMES.filter((name) => name in env)).toEqual([]);
+    expect(env["TSX_OTHER"]).toBe("o");
+    expect(env["GH_TOKEN"] === "fake-gh").toBe(true);
+    for (const name of LOADER_PIN_ENV_NAMES) expect(process.env[name]).toBe("pinned");
+  });
+
+  it("TL-11 keep 이 되살리지 못한다", () => {
+    const env = childProcessEnv(new Set(LOADER_PIN_ENV_NAMES));
+    expect(LOADER_PIN_ENV_NAMES.filter((name) => name in env)).toEqual([]);
+  });
+
+  it("TL-12 비밀 목록에도, 로그인 셸이 지울 목록에도 들지 않는다", () => {
+    const secrets = new Set([...SPONGE_SECRET_ENV_NAMES, ...secretNamesToClear()]);
+    expect(LOADER_PIN_ENV_NAMES.filter((name) => secrets.has(name))).toEqual([]);
   });
 });
 

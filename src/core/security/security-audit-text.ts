@@ -17,16 +17,15 @@ function build(locale: Locale) {
     /** The fix for a non-loopback bind depends on whether a token already guards it. */
     nonLoopbackBindFix: (hasAuthToken: boolean): string =>
       hasAuthToken ? c.nonLoopbackBindFixWithToken : c.nonLoopbackBindFixWithoutToken,
-    noAuthToken: c.noAuthToken,
-    noAuthTokenFix: c.noAuthTokenFix,
-    noRateLimit: c.noRateLimit,
     /** Only the detected pattern's name goes in — never the secret itself (`SecurityFinding.message`). */
     plainSecret: (patternName: string): string => fillTemplate(c.plainSecret, { patternName }),
-    /** Names the provider's key env var when there is one; otherwise the sentence without it. */
-    plainSecretFix: (configPath: string, envName: string | undefined): string =>
-      envName
-        ? fillTemplate(c.plainSecretFixWithEnv, { envName, configPath })
-        : fillTemplate(c.plainSecretFix, { configPath }),
+    /**
+     * The same advice for a key and a bot token: the config file is where they belong. It does not suggest the
+     * environment — a Gateway run as an OS service would lose the key, and a key in the shell profile reaches the
+     * children of every shell (T-2338). A file others can reach needs its permissions fixed and the secret replaced.
+     */
+    plainSecretFix: (configPath: string, exposed: boolean): string =>
+      fillTemplate(exposed ? c.plainSecretExposedFix : c.plainSecretFix, { configPath }),
     stateDirNotFound: (path: string): string => fillTemplate(c.stateDirNotFound, { path }),
     stateDirSymlink: (path: string): string => fillTemplate(c.stateDirSymlink, { path }),
     stateDirSymlinkFix: c.stateDirSymlinkFix,
@@ -46,6 +45,8 @@ function build(locale: Locale) {
       fillTemplate(c.sessionsDirPermissions, { mode, path }),
     sessionsDirUnreadable: (code: string, path: string): string =>
       fillTemplate(c.sessionsDirUnreadable, { code, path }),
+    dataDirPermissions: (mode: string, path: string): string => fillTemplate(c.dataDirPermissions, { mode, path }),
+    dataDirUnreadable: (code: string, path: string): string => fillTemplate(c.dataDirUnreadable, { code, path }),
     hookWorldWritable: (mode: string, path: string): string => fillTemplate(c.hookWorldWritable, { mode, path }),
     hookNotExecutable: (path: string): string => fillTemplate(c.hookNotExecutable, { path }),
     hookUnreadable: (code: string, path: string): string => fillTemplate(c.hookUnreadable, { code, path }),
@@ -57,6 +58,9 @@ function build(locale: Locale) {
     summary: (critical: number, warning: number, info: number): string =>
       fillTemplate(c.summary, { critical: String(critical), warning: String(warning), info: String(info) }),
     criticalExit: c.criticalExit,
+    uncheckedExit: c.uncheckedExit,
+    /** Said on stderr when the old flag name is used. */
+    fixFlagRenamed: c.fixFlagRenamed,
   };
 }
 

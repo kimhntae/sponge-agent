@@ -9,6 +9,7 @@ import { describe, it, expect } from "vitest";
 import { dataLayout } from "../../../src/core/config/data-layout.js";
 import { decidePathTier, hardDenyReason, isSealedRead, isWriteRootAllowed } from "../../../src/core/security/path-tier.js";
 import { decidePathAccess } from "../../../src/core/security/path-boundary.js";
+import { approvedPathKey, foldedPath, foldPathName } from "../../../src/core/security/folded-path.js";
 import type { SandboxSpec } from "../../../src/contracts/security/sandbox.js";
 import type { PathGrantView } from "../../../src/contracts/security/path-tier.js";
 import { APPROVAL_DENY_REASON } from "../../../src/contracts/security/approval.js";
@@ -926,6 +927,197 @@ describe("PM-06 이름을 알 수 없는 경로 (T-2064)", () => {
   it("MA-31 뿌리 목록이 없거나 비면(macOS 밖) 다른 밖 경로와 같은 판정이다", () => {
     for (const v of [view, { ...view, unnamedRoots: [] }]) {
       for (const mode of MODES) expect(tier(mode, "/.vol/1/2", spec, v)).toEqual(tier(mode, `${O}/x`, spec, v));
+    }
+  });
+});
+
+describe("decidePathTier — 글자 크기만 다른 이름 (T-2344)", () => {
+  const MODES = ["read", "write", "delete"] as const;
+  const GUIDE = "/opt/app/docs";
+  const ZONE = "/zone";
+  const CACHE = `${ZONE}/marker_db`;
+  const refusing = makeSandboxSpec({
+    writePaths: [P, ZONE],
+    denyWritePaths: [`${P}/memory.md`, GUIDE, CACHE],
+    denyReadPaths: [D, `${H}/.ssh`],
+    allowReadPaths: [P, `${D}/shared/skills`],
+  });
+  const foldedPaths = [...refusing.denyWritePaths, ...refusing.denyReadPaths].map(foldedPath);
+  const situations: readonly { name: string; s: SandboxSpec; v: PathGrantView }[] = [
+    { name: "기본", s: refusing, v: view },
+    { name: "부모 폴더 쓰기 승인", s: { ...refusing, writePaths: [P, ZONE, "/opt/app"] }, v: view },
+    { name: "임시 구역", s: refusing, v: { ...view, tempZones: [ZONE] } },
+    { name: "bypass", s: refusing, v: { ...view, bypass: { persistenceRoots: [] } } },
+  ];
+  /** 경로의 마지막 `levels` 마디를 대문자로 바꾼다. */
+  const respell = (target: string, levels = 1): string => {
+    const parts = target.split("/");
+    return parts.map((part, i) => (i >= parts.length - levels ? part.toUpperCase() : part)).join("/");
+  };
+
+  it("PM-06 T-1 봉인 폴더와 그 아래는 목록 철자와 같은 규칙으로 거부된다", () => {
+    for (const { name, s, v } of situations) {
+      for (const [target, other] of [[`${H}/.ssh`, `${H}/.SSH`], [`${H}/.ssh/key`, `${H}/.SSH/key`]] as const) {
+        for (const mode of MODES) {
+          const expected = tier(mode, target, s, v);
+          expect(expected.tier).toBe("hard");
+          expect(tier(mode, other, s, { ...v, foldedPaths }), `${name} ${mode} ${other}`).toEqual(expected);
+        }
+      }
+    }
+  });
+
+  it("T-2 쓰기 거부 파일은 승인·임시 구역·bypass 에서도 목록 철자와 같은 규칙으로 거부된다", () => {
+    for (const { name, s, v } of situations) {
+      for (const target of [`${P}/memory.md`, CACHE, GUIDE, `${GUIDE}/a.md`]) {
+        const other = target.replace(/(memory|marker|docs)/, (word) => word.toUpperCase());
+        for (const mode of ["write", "delete"] as const) {
+          const expected = tier(mode, target, s, v);
+          expect(expected.tier).toBe("hard");
+          expect(tier(mode, other, s, { ...v, foldedPaths }), `${name} ${mode} ${other}`).toEqual(expected);
+        }
+      }
+    }
+  });
+
+  it("PM-21 PM-22 T-3 거부 폴더를 품은 폴더는 지우지 못한다", () => {
+    for (const { name, s, v } of situations) {
+      const got = tier("delete", respell("/opt/app"), s, { ...v, foldedPaths });
+      expect(got, name).toEqual({ tier: "hard", rule: "write-covers-carved-out" });
+    }
+  });
+
+  it("T-4 옆 이름과 목록 밖 경로의 판정은 그대로다", () => {
+    for (const { name, s, v } of situations) {
+      for (const target of [`${P}/MEMORY.md2`, `${ZONE}/MARKER_DB-1`, `${ZONE}/MARKER_DB.txt`, "/opt/app/DOCS2", `${O}/File.TXT`, `${P}/Work/A.txt`]) {
+        for (const mode of MODES) {
+          expect(tier(mode, target, s, { ...v, foldedPaths }), `${name} ${mode} ${target}`).toEqual(tier(mode, target, s, v));
+        }
+      }
+    }
+  });
+
+  it("T-5 목록이 없거나 비면 이름을 적힌 그대로 비교한다", () => {
+    for (const mode of MODES) {
+      expect(tier(mode, `${P}/MEMORY.md`, refusing, { ...view, foldedPaths: [] })).toEqual(tier(mode, `${P}/MEMORY.md`, refusing));
+    }
+    expect(tier("write", `${P}/MEMORY.md`, refusing).tier).toBe("free");
+  });
+
+  it("PM-06 T-6 어떤 접근도 목록을 주기 전보다 느슨해지지 않는다", () => {
+    const strictness = { free: 0, ask: 1, hard: 2 } as const;
+    const thirdParty = { name: "제3자", s: refusing, v: { ...view, outsideAskable: false } };
+    const names = [P, Q, D, H, GUIDE, "/opt/app", CACHE, ZONE, `${H}/.ssh`, `${P}/memory.md`, `${D}/shared`, `${D}/shared/skills`, `${D}/shared/skills/x`, `${P}/a.txt`];
+    for (const { name, s, v } of [...situations, thirdParty]) {
+      for (const base of names) {
+        for (const target of [base, respell(base), respell(base, 2), base.toUpperCase()]) {
+          for (const mode of MODES) {
+            const before = tier(mode, target, s, v);
+            const after = tier(mode, target, s, { ...v, foldedPaths });
+            expect(strictness[after.tier], `${name} ${mode} ${target}`).toBeGreaterThanOrEqual(strictness[before.tier]);
+          }
+        }
+      }
+    }
+  });
+
+  it("T-7 이름을 알 수 없는 경로는 여전히 unnamed-path 다", () => {
+    for (const mode of MODES) {
+      expect(tier(mode, "/.vol/1/2", refusing, { ...view, unnamedRoots: ["/.vol"], foldedPaths })).toEqual({ tier: "hard", rule: "unnamed-path" });
+    }
+  });
+
+  it("PM-06 T-12 다른 철자까지 덮는 승인도 봉인과 쓰기 거부를 열지 못한다", () => {
+    const strictness = { free: 0, ask: 1, hard: 2 } as const;
+    const names = [D, `${H}/.ssh`, `${H}/.ssh/key`, GUIDE, `${GUIDE}/a.md`, "/opt/app", CACHE, ZONE, `${P}/memory.md`, `${P}/a.txt`, `${O}/x`];
+    const everything = ["/opt/app", H, ZONE, O].map(approvedPathKey);
+    const folded = { roots: [`${H}/.zshrc`, `${O}/x`].map(foldPathName), segments: true };
+    for (const { name, s, v } of situations) {
+      for (const base of names) {
+        for (const target of [base, respell(base), base.toUpperCase()]) {
+          for (const mode of MODES) {
+            const label = `${name} ${mode} ${target}`;
+            const before = tier(mode, target, s, { ...v, foldedPaths });
+            const bypass = v.bypass === null ? null : { ...v.bypass, folded };
+            const persistence = tier(mode, target, s, { ...v, foldedPaths, bypass });
+            expect(strictness[persistence.tier], label).toBeGreaterThanOrEqual(strictness[before.tier]);
+            const granted = tier(mode, target, s, { ...v, foldedPaths, bypass, foldedGrants: { write: everything, read: everything } });
+            if (before.tier === "hard") expect(granted, label).toEqual(before);
+          }
+        }
+      }
+    }
+  });
+});
+
+describe("decidePathTier — 지속성 경로와 승인의 다른 철자 (T-2347)", () => {
+  const MODES = ["read", "write", "delete"] as const;
+  const MARK = `${H}/.zshrc`;
+  const AGENTS = `${H}/Library/LaunchAgents`;
+  const roots = [MARK, AGENTS];
+  const open = makeSandboxSpec({ ...spec, denyReadPaths: [D] });
+  const folded = { roots: roots.map(foldPathName), segments: true };
+  const bypassed: PathGrantView = { ...view, bypass: { persistenceRoots: roots, folded } };
+  const upper = (target: string): string => path.join(path.dirname(target), path.basename(target).toUpperCase());
+  const granted = (paths: readonly string[], mode: "read" | "write", v: PathGrantView): [SandboxSpec, PathGrantView] => {
+    const keys = paths.map(approvedPathKey);
+    return mode === "write"
+      ? [{ ...open, writePaths: [...open.writePaths, ...paths] }, { ...v, foldedGrants: { write: keys, read: [] } }]
+      : [open, { ...v, readGrants: paths, foldedGrants: { write: [], read: keys } }];
+  };
+
+  it("T-8 새 칸이 없으면 이름을 적힌 그대로 비교한다", () => {
+    const plain: PathGrantView = { ...view, bypass: { persistenceRoots: roots } };
+    expect(tier("write", MARK, open, plain).tier).toBe("ask");
+    expect(tier("write", upper(MARK), open, plain).tier).toBe("free");
+    const s = { ...open, writePaths: [...open.writePaths, `${O}/a`] };
+    for (const mode of MODES) {
+      expect(tier(mode, `${O}/a`, s).tier).toBe("free");
+      expect(tier(mode, `${O}/A`, s).tier).toBe("ask");
+    }
+  });
+
+  it("PM-14 T-9 bypass 에서 다른 철자의 판정은 목록 철자와 같다", () => {
+    for (const target of [MARK, AGENTS, `${AGENTS}/m.plist`, `${H}/Library`, `${O}/.git/hooks`, `${O}/.git/config`, `${O}/.envrc`]) {
+      for (const mode of MODES) {
+        expect(tier(mode, upper(target), open, bypassed), `${mode} ${target}`).toEqual(tier(mode, target, open, bypassed));
+      }
+      expect(tier("delete", upper(target), open, bypassed), target).toEqual({ tier: "ask", rule: "outside" });
+    }
+    for (const mode of MODES) expect(tier(mode, `${O}/File.TXT`, open, bypassed)).toEqual({ tier: "free", rule: "bypass" });
+  });
+
+  it("PM-07 T-10 승인한 파일과 폴더 아래는 다른 철자로도 묻지 않는다", () => {
+    for (const v of [view, bypassed]) {
+      const [s, withGrant] = granted([MARK, `${O}/a`], "write", v);
+      for (const target of [upper(MARK), `${O}/A`, `${O}/A/b.txt`]) {
+        for (const mode of MODES) expect(tier(mode, target, s, withGrant), `${mode} ${target}`).toEqual({ tier: "free", rule: "grant" });
+      }
+      const exact = `${H}/.z\u017Fhrc`;
+      const [own, ownView] = granted([exact], "write", v);
+      expect(tier("write", exact, own, ownView).tier).toBe("free");
+    }
+  });
+
+  it("PM-09 T-11 승인은 다른 파일·옆 이름·부모·더 넓은 접근으로 번지지 않는다", () => {
+    const [s, v] = granted([MARK, `${O}/file`], "write", view);
+    for (const target of [`${H}/.z\u017Fhrc`, `${O}/f\u0131le`, `${O}/FILE2`, `${O}/FILE.txt`, O]) {
+      for (const mode of MODES) expect(tier(mode, target, s, v).tier, `${mode} ${target}`).toBe("ask");
+    }
+    const [reading, readView] = granted([MARK], "read", bypassed);
+    expect(tier("read", upper(MARK), reading, readView).tier).toBe("free");
+    for (const mode of ["write", "delete"] as const) expect(tier(mode, upper(MARK), reading, readView).tier).toBe("ask");
+    const [wide, wideView] = granted([MARK], "write", bypassed);
+    expect(tier("write", `${H}/.z\u017Fhrc`, wide, wideView).tier).toBe("ask");
+  });
+
+  it("PM-11 T-13 밖을 묻지 않는 실행에서 읽기 승인은 다른 철자로도 읽기만 연다", () => {
+    const [s, v] = granted([`${O}/a`], "read", { ...view, outsideAskable: false, tempZones: ["/zone"] });
+    expect(tier("read", `${O}/A`, s, v).tier).toBe("free");
+    for (const mode of ["write", "delete"] as const) expect(tier(mode, `${O}/A`, s, v)).toEqual({ tier: "hard", rule: "third-party-outside" });
+    const without: PathGrantView = { ...v, foldedGrants: { write: [], read: [] } };
+    for (const target of [`${P}/A.txt`, "/zone/X", "/ZONE/x"]) {
+      for (const mode of MODES) expect(tier(mode, target, s, v), `${mode} ${target}`).toEqual(tier(mode, target, s, without));
     }
   });
 });

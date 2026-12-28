@@ -9,7 +9,6 @@
  * Pure logic (argument parsing, decisions, output) is tested with injected dependencies.
  * `runGatewayCommand` assembles the real ones.
  */
-import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -86,7 +85,6 @@ import {
   type UninstallOutcome,
 } from "../../../platform/daemon/service-manager.js";
 import {
-  gatewayEntryPath,
   gatewayPort,
   isPortOpen,
   readBootLogTail,
@@ -169,8 +167,8 @@ export interface GatewayCommandDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly homeDir: string;
   readonly nodePath: string;
-  readonly loaderPath: string;
-  readonly gatewayEntryPath: string;
+  /** The installed `bin/sponge.js`, which the service definition runs. */
+  readonly spongeBinPath: string;
   readonly gatewayLogPath: string;
   /** Whether the Gateway is running, based on the pid file. */
   readonly readProcess: () => GatewayProcess;
@@ -216,16 +214,23 @@ export function dataDirOf(env: Readonly<Record<string, string | undefined>>, hom
   return resolveDataDir(env, homeDir);
 }
 
-/** Copies only the allowlisted env vars into the spec (`pickDaemonEnv`). API keys and tokens are never included. */
-export function buildDaemonSpec(deps: Pick<GatewayCommandDeps, "env" | "homeDir" | "nodePath" | "loaderPath" | "gatewayEntryPath">): DaemonSpec {
-  const dataDir = dataDirOf(deps.env, deps.homeDir);
+/**
+ * Copies only the allowlisted env vars into the spec (`pickDaemonEnv`). API keys and tokens are never included.
+ * The service manager does not know which folder the command was typed in, so a relative `SPONGE_DATA_DIR` is
+ * written as an absolute path, in the env value and in every path derived from it. An empty value is not a path
+ * and is left alone.
+ */
+export function buildDaemonSpec(deps: Pick<GatewayCommandDeps, "env" | "homeDir" | "nodePath" | "spongeBinPath">): DaemonSpec {
+  const given = dataDirOf(deps.env, deps.homeDir);
+  const dataDir = given === "" || path.isAbsolute(given) ? given : path.resolve(given);
+  const env = pickDaemonEnv(deps.env);
+  if (env["SPONGE_DATA_DIR"] !== undefined) env["SPONGE_DATA_DIR"] = dataDir;
   return {
     label: LAUNCHD_LABEL,
     nodePath: deps.nodePath,
-    loaderPath: deps.loaderPath,
-    entryPath: deps.gatewayEntryPath,
+    entryPath: deps.spongeBinPath,
     workingDir: dataDir,
-    env: pickDaemonEnv(deps.env),
+    env,
     logPath: dataLayout(dataDir).daemonLogFile,
   };
 }
@@ -238,11 +243,11 @@ export function buildDaemonSpec(deps: Pick<GatewayCommandDeps, "env" | "homeDir"
  * `sponge setup` share this line.
  */
 export function protectedFolderHint(
-  deps: Pick<GatewayCommandDeps, "platform" | "env" | "homeDir" | "nodePath" | "loaderPath" | "gatewayEntryPath" | "text">,
+  deps: Pick<GatewayCommandDeps, "platform" | "env" | "homeDir" | "nodePath" | "spongeBinPath" | "text">,
 ): string | undefined {
   if (deps.platform !== "darwin") return undefined;
   const spec = buildDaemonSpec(deps);
-  const folder = macProtectedFolderOf([spec.nodePath, spec.loaderPath, spec.entryPath, spec.workingDir], deps.homeDir);
+  const folder = macProtectedFolderOf([spec.nodePath, spec.entryPath, spec.workingDir], deps.homeDir);
   return folder === undefined ? undefined : deps.text.gateway.protectedFolderHint(folder);
 }
 
@@ -259,15 +264,19 @@ export function protectedFolderHint(
  * reads as session mode here. Which folder and port it serves is worked out from its own environment by the same
  * rules the Gateway uses. A definition that cannot be read keeps service mode: the folder is unknown, and a
  * session Gateway started next to this folder's real service would hold the port and make the service fail.
+ *
+ * `servicePid` is the main process of this folder's service while it runs: the wrapper around the Gateway, or the
+ * Gateway itself for a definition written before the wrapper.
  */
 export async function resolveRunMode(
   deps: Pick<GatewayCommandDeps, "manager" | "env" | "homeDir">,
-): Promise<{ mode: RunMode; definitionPath?: string }> {
+): Promise<{ mode: RunMode; definitionPath?: string; servicePid?: number }> {
   const result = await deps.manager.status();
   if (!(result.ok && result.value.status === "ok" && result.value.installed)) return { mode: "session" };
   const owner = serviceDefinitionOwner(deps);
   if (owner.kind === "read" && !(owner.sameDataDir && owner.port === gatewayPort(deps.env))) return { mode: "session" };
-  return { mode: "service", definitionPath: result.value.definitionPath };
+  const { definitionPath, pid } = result.value;
+  return { mode: "service", definitionPath, ...(pid !== undefined ? { servicePid: pid } : {}) };
 }
 
 /**
@@ -713,6 +722,27 @@ export async function stopRunningGateway(
   return { status: "stopped", pid: result.pid };
 }
 
+/**
+ * `stopRunningGateway` for a stop that a start may follow. In always-on mode the service's wrapper ends just after the
+ * Gateway, and a service start asked for while it is still there does nothing and reports success (`launchctl
+ * kickstart`, `systemctl start`), so the wrapper is waited for too. Registering again needs no such wait: it takes the
+ * whole service down itself.
+ *
+ * The wrapper's pid is read before the signal: afterwards the service manager may already name another process. A
+ * wrapper that outlives the limit is not reported as `stuck`: the Gateway did exit, and whatever starts next answers for
+ * itself.
+ */
+export async function stopGatewayForRestart(
+  deps: Pick<GatewayCommandDeps, "stopProcess" | "waitUntilStopped" | "manager" | "env" | "homeDir">,
+): Promise<StopGatewayStep> {
+  const { servicePid } = await resolveRunMode(deps);
+  const stopped = await stopRunningGateway(deps);
+  if (stopped.status === "stopped" && servicePid !== undefined && servicePid !== stopped.pid) {
+    await deps.waitUntilStopped(servicePid, GATEWAY_STOP_TIMEOUT_MS);
+  }
+  return stopped;
+}
+
 // ── Decision — the Gateway up check is made in this one place ──────
 
 function daemonLogPathOf(deps: Pick<GatewayCommandDeps, "env" | "homeDir">): string {
@@ -1037,7 +1067,7 @@ export async function restartGateway(
   // Read before stopping: the stopped Gateway removes its pid file, the sign of when it started.
   const lastStartMs = deps.lastGatewayStartMs?.();
   // Starting before shutdown is confirmed: the old process still holds the port and the new one cannot bind.
-  const stopped = await stopRunningGateway(deps);
+  const stopped = await stopGatewayForRestart(deps);
   if (stopped.status === "stuck") return stopped;
   const result = await ensureGatewayRunning(deps, {
     ...options,
@@ -1418,7 +1448,7 @@ async function handleStop(deps: GatewayCommandDeps): Promise<number> {
   const text = deps.text.gateway.stop;
   const { mode } = await resolveRunMode(deps);
   // Returns after shutdown is confirmed, so an immediate `start` or `chat` never meets a dying Gateway.
-  const result = await stopRunningGateway(deps);
+  const result = await stopGatewayForRestart(deps);
   if (result.status === "stuck") {
     deps.stderr(text.stuck(result.pid));
     return 1;
@@ -1619,7 +1649,6 @@ function createCommandFileLogger(): StructuredLogger {
  * `sponge gateway …` and `sponge setup` use the same ones.
  */
 export function createRealGatewayDeps(locale: Locale): GatewayCommandDeps {
-  const requireFromHere = createRequire(import.meta.url);
   const pidPath = getDefaultGatewayPidPath();
   const port = gatewayPort();
   const bootLogPath = getDefaultGatewayBootLogPath();
@@ -1634,9 +1663,7 @@ export function createRealGatewayDeps(locale: Locale): GatewayCommandDeps {
     env: process.env,
     homeDir: os.homedir(),
     nodePath: process.execPath,
-    // Same combined CJS+ESM loader as bin/sponge.js; tsx/esm alone crashes on CJS dependencies.
-    loaderPath: requireFromHere.resolve("tsx"),
-    gatewayEntryPath: gatewayEntryPath(),
+    spongeBinPath: path.join(packageRootOf(), "bin/sponge.js"),
     gatewayLogPath: getDefaultGatewayLogPath(),
     readProcess: () => readGatewayProcess(pidPath),
     stopProcess: () => stopGateway(pidPath),

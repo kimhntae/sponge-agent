@@ -5,8 +5,10 @@ import {
   HOME_PERSISTENCE_FILES,
   SYSTEM_PERSISTENCE_DIRS,
   buildPersistenceRoots,
+  holdsPersistencePath,
   isPersistencePath,
 } from "../../../src/core/security/persistence-paths.js";
+import { foldPathName } from "../../../src/core/security/folded-path.js";
 import { decidePathTier } from "../../../src/core/security/path-tier.js";
 import type { PathGrantView } from "../../../src/contracts/security/path-tier.js";
 import { makeSandboxSpec } from "../../helpers/sandbox-spec.js";
@@ -112,5 +114,48 @@ describe("S2 bypass 판정 연결 — Linux 홈의 자동 실행 폴더 (PM-14 �
 
   it.each([`${LINUX_HOME}/.config/systemd/other/x`, "/o/x"])("PM-14 bypass 에서 %s 쓰기는 묻지 않는다", (target) => {
     expect(write(target).tier).toBe("free");
+  });
+});
+
+describe("글자 크기만 다른 이름 (T-2347)", () => {
+  const keys = roots.map(foldPathName);
+  const both = { roots: keys, segments: true };
+  const listed = [
+    `${HOME}/.zshrc`,
+    `${HOME}/Library/LaunchAgents`,
+    `${HOME}/Library/LaunchAgents/m.plist`,
+    "/private/var/at/tabs/m",
+  ];
+  const named = ["/r/.git/hooks", "/r/.git/hooks/m", "/r/.git/config", "/r/.envrc"];
+  const spellings = (target: string): string[] => [
+    target.toUpperCase(),
+    target.replace(/[a-z]/g, (letter, at: number) => (at % 2 === 0 ? letter.toUpperCase() : letter)),
+    target.replace(/s/g, "\u017F"),
+  ];
+
+  it("PM-14 S-1 다른 철자도 지속성 경로다", () => {
+    for (const target of [...listed, ...named]) {
+      for (const other of spellings(target)) expect(isPersistencePath(other, roots, both), other).toBe(true);
+    }
+  });
+
+  it("PM-14 S-2 품은 폴더도 철자와 무관하게 같은 답이다", () => {
+    for (const [target, holds] of [[`${HOME}/Library`, true], [`${HOME}/.config`, true], [`${HOME}/Documents`, false]] as const) {
+      for (const name of [target, ...spellings(target)]) expect(holdsPersistencePath(name, roots, both), name).toBe(holds);
+    }
+  });
+
+  it("S-3 목록과 이름은 따로 켜지고, 꺼지면 적힌 그대로 비교한다", () => {
+    for (const folded of [both, { roots: [], segments: true }, { roots: keys, segments: false }, { roots: [], segments: false }, undefined]) {
+      for (const target of [...listed, ...named]) expect(isPersistencePath(target, roots, folded), target).toBe(true);
+      for (const target of listed) expect(isPersistencePath(target.toUpperCase(), roots, folded)).toBe((folded?.roots.length ?? 0) > 0);
+      for (const target of named) expect(isPersistencePath(target.toUpperCase(), roots, folded)).toBe(folded?.segments ?? false);
+    }
+  });
+
+  it("S-4 옆 이름은 다른 철자로도 지속성 경로가 아니다", () => {
+    for (const target of [`${HOME}/.ZSHRC.bak`, "/r/.GIT/HEAD", "/r/.GIT/config.d/x", "/r/ENVRC"]) {
+      expect(isPersistencePath(target, roots, both), target).toBe(false);
+    }
   });
 });

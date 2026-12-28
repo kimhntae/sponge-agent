@@ -29,6 +29,7 @@ import { loadWizardConfig } from "../../src/platform/config/wizard-config-store.
 import { FAKE_TOKEN, startFakeTelegramApi, type FakeTelegramApi } from "./fake-telegram-api.js";
 import { cleanupDir, makeTempDir } from "./temp-dir.js";
 import { IDLE_CLAIM_PAUSE } from "./setup-gateway-port.js";
+import { lastScreen } from "./ink-screen.js";
 
 export const ENTER = "\r";
 /**
@@ -68,12 +69,10 @@ export function fakeTerminal() {
   stdout.columns = 110;
   stdout.rows = 60;
   stdout.isTTY = true;
-  let last = "";
+  const last = lastScreen(stdout);
   const rawFrames: string[] = [];
   stdout.on("data", (chunk: Buffer) => {
-    const raw = chunk.toString();
-    rawFrames.push(raw);
-    last = raw.replace(ANSI, "");
+    rawFrames.push(chunk.toString());
   });
   const stdin = new PassThrough() as PassThrough & {
     isTTY: boolean;
@@ -88,7 +87,7 @@ export function fakeTerminal() {
   return {
     stdout,
     stdin,
-    frame: () => last,
+    frame: () => last().replace(ANSI, ""),
     /** 지금까지 그린 모든 화면, ANSI 를 지우기 전. */
     raw: () => rawFrames.join(""),
     press: (keys: string) => stdin.write(keys),
@@ -218,7 +217,7 @@ export async function startClaimWizard(options: ClaimWizardOptions = {}) {
 
   /** 위자드를 띄운 뒤 채널 단계까지 Enter 로 간다. */
   const toChannel = async () => {
-    for (const wanted of ["(●)", text.welcomeHint, text.provider.title, text.model.title, text.tools.title]) {
+    for (const wanted of ["(●)", text.welcomeHint, text.provider.title, text.model.title, text.tools.title, text.skills.title]) {
       await see(wanted);
       terminal.press(ENTER);
     }

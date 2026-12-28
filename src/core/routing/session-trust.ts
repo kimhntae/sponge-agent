@@ -90,7 +90,8 @@ export function resolveSessionTrust(input: SessionTrustInput): SessionTrust {
 }
 
 /**
- * Whether this input is a **trust root** — the single definition of injection-scan exemption.
+ * Whether this input is a **trust root** — the only sessions whose input may skip the injection scan. A message the
+ * owner forwarded is still scanned (`InboundScreenInput.forwarded`): the session is the owner's, the words are not.
  *
  * If each channel rewrote an expression such as `ownerVerified && audience === "main"`, a newly
  * added channel that missed just one spot would silently widen the trust root.

@@ -8,7 +8,9 @@
  * 틀려 실커널 테스트가 통째로 skip 된 채 초록이 되는 것을 막는다.
  */
 import { describe, it } from "vitest";
-import { networkInterfaces } from "node:os";
+import { mkdirSync } from "node:fs";
+import { networkInterfaces, tmpdir } from "node:os";
+import path from "node:path";
 import { detectSandboxAvailability } from "../../src/platform/sandbox/availability.js";
 import type { KernelSandbox, SandboxAvailability, SandboxBackend, SandboxSpec } from "../../src/contracts/security/sandbox.js";
 
@@ -27,12 +29,25 @@ export function machineBackend(): SandboxBackend | undefined {
   return a.kind === "available" ? a.backend : undefined;
 }
 
-/** 이 기계의 백엔드로 커널 값을 만든다. 백엔드가 없으면 던진다 — `describeKernel` 안에서만 부른다. */
-export function machineKernel(spec: SandboxSpec): KernelSandbox {
+/**
+ * 리눅스 셸의 보조 폴더가 생기는 자리 — 제품에서는 조립이 만드는 상태 폴더다. 이름이 하나로 정해져 있어 쌓이지 않고,
+ * 안의 폴더는 셸마다 따로 생겼다 지워진다. 자리 자체를 보는 테스트는 `machineKernel` 에 자리를 직접 준다.
+ */
+function testLaunchFilesDir(): string {
+  const dir = path.join(tmpdir(), `sponge-test-launch-files-${String(process.getuid?.())}`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
+/**
+ * 이 기계의 백엔드로 커널 값을 만든다. 백엔드가 없으면 던진다 — `describeKernel` 안에서만 부른다.
+ * `launchFilesDir` 을 주면(리눅스에서만 쓰인다) 그 자리를 그대로 쓰고 임시 폴더에 아무것도 만들지 않는다.
+ */
+export function machineKernel(spec: SandboxSpec, launchFilesDir?: string): KernelSandbox {
   const a = machineSandbox();
   if (a.kind !== "available") throw new Error(`no kernel sandbox on this machine: ${a.reason}`);
   const { kind: _kind, ...backend } = a;
-  return { ...backend, spec };
+  return backend.backend === "macos-seatbelt" ? { ...backend, spec } : { ...backend, launchFilesDir: launchFilesDir ?? testLaunchFilesDir(), spec };
 }
 
 /**

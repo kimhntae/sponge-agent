@@ -1,3 +1,7 @@
+import { createSkillStatusTool } from "../../../../src/adapters/tools/skills/skill-status-tool.js";
+import { SkillDraftStore } from "../../../../src/platform/skills/draft-store.js";
+import { SkillLoader as RealSkillLoader } from "../../../../src/platform/skills/loader.js";
+import { testApprovalsFileFor } from "../../../helpers/skill-approvals.js";
 import { describe, it, expect, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
@@ -31,6 +35,7 @@ const GITHUB: SkillEntry = {
 function loaderWith(entries: SkillEntry[]): SkillLoader {
   return {
     findEligibleSkill: async (name: string) => entries.find((e) => e.name === name),
+    isSkillTurnedOff: async () => false,
   } as unknown as SkillLoader;
 }
 
@@ -42,6 +47,7 @@ function spyLoader(entries: SkillEntry[]) {
       calls.push(overrides ?? {});
       return entries.find((e) => e.name === name);
     },
+    isSkillTurnedOff: async () => false,
   } as unknown as SkillLoader;
   return { loader, calls };
 }
@@ -275,5 +281,99 @@ describe("skill_view — 폴더 줄과 경로 경계 (PM-22)", () => {
     } finally {
       f.cleanup();
     }
+  });
+});
+
+describe("꺼진 내장 스킬 — skill_view 와 skill_status 가 같은 말을 한다 (T-2233)", () => {
+  const SIGNAL = new AbortController().signal;
+  const MISSING_BIN = "t2233-no-such-bin";
+  const MISSING_ENV = "T2233_NO_SUCH_ENV";
+  const UNMET = `metadata: {"sponge": {"requires": {"bins": ["${MISSING_BIN}"], "env": ["${MISSING_ENV}"]}}}\n`;
+  const md = (name: string, extra = "") => `---\nname: ${name}\ndescription: d\n${extra}---\n\n${name} 본문\n`;
+  const offSentence = (name: string) => fillTemplate(MODEL_COPY.results.skillSwitch.turnedOff, { name });
+
+  async function withTools(
+    off: string[],
+    fn: (t: {
+      put: (tier: "bundled" | "user", name: string, extra?: string) => void;
+      draft: (name: string) => void;
+      view: (name: string) => Promise<unknown>;
+      status: (name: string) => Promise<unknown>;
+    }) => Promise<void>,
+  ): Promise<void> {
+    const base = makeTempDir("sponge-skill-off-tools-");
+    try {
+      const skillsRoot = path.join(base, "project", "skills");
+      const store = new SkillDraftStore({ approvalsFileFor: testApprovalsFileFor });
+      const skillLoader = new RealSkillLoader({
+        approvalsFileFor: testApprovalsFileFor,
+        bundledSkillsDir: path.join(base, "bundled"),
+        userSkillsDir: path.join(base, "user"),
+        disabledSkills: async () => new Set(off),
+      });
+      const deps = { skillLoader, approvalStore: store, skillsRoot };
+      const tools = toolRegistryForTest([createSkillViewTool(skillLoader, skillsRoot, undefined, store), createSkillStatusTool(deps)]);
+      await fn({
+        put: (tier, name, extra) => {
+          const dir = path.join(base, tier, name);
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(path.join(dir, "SKILL.md"), md(name, extra));
+        },
+        draft: (name) => void store.writeDraft(skillsRoot, name, md(name)),
+        view: (name) => tools.executeTool("skill_view", { name }, SIGNAL),
+        status: (name) => tools.executeTool("skill_status", { name }, SIGNAL),
+      });
+    } finally {
+      cleanupDir(base);
+    }
+  }
+
+  it("T-2233 V1 V2 소유자가 껐다고 답한다 — skill_view 는 실패로, skill_status 는 답으로", async () => {
+    await withTools(["a"], async (t) => {
+      t.put("bundled", "a");
+      const viewed = await rejectionMessage(t.view("a"));
+      expect(viewed).toBe(offSentence("a"));
+      expect(viewed).not.toContain("Unknown skill");
+      expect(viewed).not.toContain("a 본문");
+      expect(await t.status("a")).toBe(viewed);
+    });
+  });
+
+  it("T-2233 V3 조건 미충족은 없는 이름과 같은 답이고 빠진 것의 이름을 말하지 않는다", async () => {
+    await withTools([], async (t) => {
+      t.put("bundled", "a", UNMET);
+      for (const ask of [t.view, t.status]) {
+        const unmet = await rejectionMessage(ask("a"));
+        expect(unmet).toContain("Unknown skill");
+        expect(unmet).toBe((await rejectionMessage(ask("zzz"))).replaceAll("zzz", "a"));
+        expect(unmet).not.toContain(MISSING_BIN);
+        expect(unmet).not.toContain(MISSING_ENV);
+      }
+    });
+  });
+
+  it("T-2233 V4 꺼졌고 조건도 안 맞으면 껐다고만 답한다", async () => {
+    await withTools(["a"], async (t) => {
+      t.put("bundled", "a", UNMET);
+      expect(await rejectionMessage(t.view("a"))).toBe(offSentence("a"));
+      expect(await t.status("a")).toBe(offSentence("a"));
+    });
+  });
+
+  it("T-2233 V5 같은 이름의 초안이 있어도 껐다는 답이 먼저다", async () => {
+    await withTools(["a"], async (t) => {
+      t.put("bundled", "a");
+      t.draft("a");
+      expect(await rejectionMessage(t.view("a"))).toBe(offSentence("a"));
+      expect(await t.status("a")).toBe(offSentence("a"));
+    });
+  });
+
+  it("T-2233 V6 공용 스킬이 덮었으면 그 본문을 준다", async () => {
+    await withTools(["a"], async (t) => {
+      t.put("bundled", "a");
+      t.put("user", "a", "homepage: x\n");
+      expect(String(await t.view("a"))).toContain("a 본문");
+    });
   });
 });

@@ -4,7 +4,25 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 While the version is `0.x`, breaking changes and major features bump the minor version (`0.1.x` to `0.2.0`); small features and fixes bump the patch version (`0.1.1` to `0.1.2`).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-28
+
+### Added
+- Photo understanding in Telegram direct chats.
+- Turn built-in skills on and off, with a short description for each.
+- Gemini on Google's current SDK.
+
+### Fixed
+- Stop and timeouts now end everything a shell started.
+- Smoother CLI: no flicker, whole-emoji editing, command output preview.
+
+### Changed
+- `sponge security audit`: clearer severity levels, and `--fix` is now `--how-to-fix`.
+- macOS: the agent's shell can no longer use unix sockets — run Docker from your own terminal.
+
+### Security
+- Stronger sandbox against cache tampering — if you run sponge as a service, run `sponge gateway install` again.
+- API keys are kept away from helper programs and masked in logs.
+- Forwarded Telegram messages are never treated as your commands.
 
 ## [0.1.3] - 2026-12-23
 

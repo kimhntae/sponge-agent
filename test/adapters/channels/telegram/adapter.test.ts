@@ -65,8 +65,8 @@ describe("TelegramChannelAdapter", () => {
       const { adapter, submitSpy } = makeAdapter();
       await adapter.start();
       await simulateMessage(12345, "hello bot");
-      // `channel`·`seat` (T-942 D9·D17) say where the message came from; still no waiting policy.
-      expect(Object.keys(submitSpy.mock.calls[0]![0]).sort()).toEqual(["channel", "message", "onAccepted", "runAttempt", "seat", "sessionKey"]);
+      // `channel`·`seat` (T-942 D9·D17) say where the message came from, `typed` (T-2289) that it was not forwarded; still no waiting policy.
+      expect(Object.keys(submitSpy.mock.calls[0]![0]).sort()).toEqual(["channel", "message", "onAccepted", "runAttempt", "seat", "sessionKey", "typed"]);
     });
 
     it("pipeline.submit에 onAccepted 콜백이 전달됨", async () => {

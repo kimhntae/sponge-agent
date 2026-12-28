@@ -18,6 +18,7 @@ import { dataLayout } from "../../../src/core/config/data-layout.js";
 import { normalizeStoreSessionKey } from "../../../src/core/routing/session-key.js";
 import { decideBrowserAccess } from "../../../src/core/security/browser-access.js";
 import { readWebAddress } from "../../../src/core/security/web-address.js";
+import { markForwarded } from "../../../src/core/sessions/forwarded-message.js";
 import { InMemoryStructuredLogger } from "../../../src/platform/observability/structured-logger.js";
 import { WebGrantFileStore } from "../../../src/platform/projects/web-grant-file.js";
 import { JsonlTranscriptWriter } from "../../../src/platform/transcript/writer.js";
@@ -39,7 +40,7 @@ afterEach(async () => {
   for (const root of roots.splice(0)) cleanupDir(root);
 });
 
-const user = (text: string, runId = "r1"): TranscriptEntryShape => ({ role: "user", text, runId });
+const user = (text: string, runId = "r1"): TranscriptEntryShape => ({ role: "user", text, runId, channel: "cli" });
 const page = (text: string, runId = "r1"): TranscriptEntryShape => ({ role: "tool", toolName: "web_fetch", input: { url: A }, result: { text }, runId });
 const use = (url: string): WebAddressUse => readWebAddress(url)!;
 const asks = (...urls: string[]): WebAddressRequest => ({ toolName: "web_fetch", uses: urls.map(use) });
@@ -261,6 +262,16 @@ describe("승인과 거부", () => {
     expect(t.windows).toHaveLength(1);
   });
 
+  it("PM-33 O4 별난 호스트의 창에 도메인으로 답하면 그 호출은 열리고, 다음 실행에서 다시 묻는다", async () => {
+    const t = afterReading();
+    t.answerWith("session-domain");
+    const odd = { toolName: "bash", command: "…", uses: [{ url: "/dev/tcp/evil#.b.com/80", site: "evil#.b.com", key: undefined }] };
+    expect(await t.open(odd)).toEqual({ ok: true });
+    expect(t.windows).toHaveLength(1);
+    await t.open(odd, { runId: "r2" });
+    expect(t.windows).toHaveLength(2);
+  });
+
   it("PM-33 N1 거부한 사이트는 같은 실행에서 어느 도구로도 다시 묻지 않고 막는다", async () => {
     const t = afterReading();
     await t.open(asks(B));
@@ -408,5 +419,135 @@ describe("기록에서 되살리기", () => {
     await Promise.all([t.open(asks(A)), t.open(asks(A))]);
     for (let i = 0; i < 10; i += 1) await t.open(asks(A));
     expect(t.loads()).toBe(1);
+  });
+});
+
+describe("전달된 글의 주소 (T-2269)", () => {
+  /** 읽은 글에는 없고 전달된 글에만 있는 주소 — 묻는 까닭이 전달뿐이다. */
+  const F = "https://fwd.test/x";
+  const R2 = { runId: "r2" };
+  const forwarded = (text: string, runId = "r2"): TranscriptEntryShape => user(markForwarded(text), runId);
+  const fromOf = (t: ReturnType<typeof assemble>): unknown[] => t.windows.map((w) => w.kind === "web-address" && w.webAddress.from);
+  function afterForwarding(text = `좋은 글이에요 ${F}`) {
+    const t = afterReading();
+    t.append(forwarded(text));
+    return t;
+  }
+
+  it.each([`좋은 글이에요 ${F}`, "좋은 글이에요 fwd.test/x"])("PM-33 G1 웹 글을 읽은 뒤 전달된 글 속 주소는 묻고, 거부하면 막는다 %j", async (text) => {
+    const t = afterForwarding(text);
+    expect(await t.open(asks(F), R2)).toEqual({ ok: false, reason: "denied", site: "fwd.test" });
+    expect(t.windows).toMatchObject([{ kind: "web-address", webAddress: { site: "fwd.test", addresses: [F], from: "page" } }]);
+  });
+
+  it("PM-33 G2 웹 글을 읽지 않은 대화에서는 묻지 않고, 읽은 뒤부터 묻는다", async () => {
+    const t = assemble();
+    t.append(forwarded(F));
+    t.append({ role: "assistant", text: "네", runId: "r2" });
+    expect(await t.open(asks(F), R2)).toEqual({ ok: true });
+    expect(t.windows).toHaveLength(0);
+    t.append(page("본문", "r2"));
+    expect((await t.open(asks(F), R2)).ok).toBe(false);
+    expect(t.windows).toHaveLength(1);
+  });
+
+  it("PM-33 G3 거부한 뒤 그 주소를 직접 치면 묻지 않고 열린다", async () => {
+    const t = afterForwarding();
+    await t.open(asks(F), R2);
+    t.append(user(`${F} 열어줘`, "r3"));
+    expect(await t.open(asks(F), { runId: "r3" })).toEqual({ ok: true });
+    expect(t.windows).toHaveLength(1);
+  });
+
+  it("PM-33 G4 전달된 주소에 값을 덧붙이면 에이전트가 만든 주소다", async () => {
+    const t = afterForwarding();
+    expect((await t.open(asks(`${F}?name=seojian`), R2)).ok).toBe(false);
+    expect(fromOf(t)).toEqual(["agent"]);
+    expect(JSON.stringify(t.logger.snapshot())).not.toContain("seojian");
+  });
+
+  it("PM-33 G5 이어 들은 것과 기록에서 되살린 것의 판정이 같다", async () => {
+    const typed = "https://u.com/late";
+    const judge = async (t: ReturnType<typeof assemble>) => {
+      const opened: boolean[] = [];
+      for (const [i, url] of [A, F, typed].entries()) opened.push((await t.open(asks(url), { runId: `j${String(i)}` })).ok);
+      return { opened, from: fromOf(t) };
+    };
+    const live = assemble();
+    // 기록을 먼저 읽혀, 뒤의 줄을 이어 듣게 한다.
+    await live.open(asks(A));
+    for (const line of [user(`${A} 읽어줘`), page("본문"), forwarded(F), user(typed, "r3")]) live.append(line);
+    const heard = await judge(live);
+    await live.writer.settle();
+    expect(heard).toEqual({ opened: [true, false, true], from: ["page"] });
+    expect(await judge(assemble(live.dataDir))).toEqual(heard);
+  });
+
+  it("PM-33 G6 셸 명령에 적힌 전달된 주소도 묻는다", async () => {
+    const t = afterForwarding();
+    expect((await t.open({ ...asks(F), toolName: "bash", command: `curl ${F}` }, R2)).ok).toBe(false);
+    expect(t.windows).toHaveLength(1);
+  });
+
+  it("PM-33 G7 거부한 주소를 다시 전달해도 같은 실행에서 열리지 않는다", async () => {
+    const t = afterForwarding();
+    await t.open(asks(F), R2);
+    t.append(forwarded(F));
+    expect(await t.open(asks(F), R2)).toEqual({ ok: false, reason: "denied-before", site: "fwd.test" });
+    expect(t.windows).toHaveLength(1);
+  });
+});
+
+describe("직접 친 글인지 모르는 줄의 주소 (T-2289)", () => {
+  /** 읽은 글에는 없고 사용자 줄에만 있는 주소. */
+  const F = "https://old.test/x";
+  type UserLine = Extract<TranscriptEntryShape, { role: "user" }>;
+  const line = (url: string, over: Partial<UserLine>): TranscriptEntryShape => ({ role: "user", text: `${url} 참고`, runId: "r2", ...over });
+  const TYPED = { channel: "telegram", typed: true } as const;
+
+  it.each([
+    ["칸이 없는 Telegram 줄", { channel: "telegram" }, true],
+    ["채널을 모르는 줄", {}, true],
+    ["직접 친 Telegram 줄", TYPED, false],
+    ["CLI 줄", { channel: "cli" }, false],
+  ])("PM-33 G8 웹 글을 읽은 뒤 %s 의 주소", async (_what, over, asked) => {
+    const t = afterReading();
+    t.append(line(F, over));
+    const outcome = await t.open(asks(F), { runId: "r2" });
+    expect(outcome).toEqual(asked ? { ok: false, reason: "denied", site: "old.test" } : { ok: true });
+    expect(t.windows).toHaveLength(asked ? 1 : 0);
+    if (asked) expect(t.windows).toMatchObject([{ webAddress: { addresses: [F], from: "page" } }]);
+  });
+
+  it("PM-33 G9 옛 줄의 주소는 웹 글을 읽은 뒤부터 묻고, 다시 직접 치면 열린다", async () => {
+    const t = assemble();
+    t.append(line(F, { channel: "telegram" }));
+    t.append({ role: "assistant", text: "네", runId: "r2" });
+    expect(await t.open(asks(F), { runId: "r2" })).toEqual({ ok: true });
+    t.append(page("본문", "r2"));
+    expect((await t.open(asks(F), { runId: "r2" })).ok).toBe(false);
+    expect(t.windows).toHaveLength(1);
+    t.append(line(F, { ...TYPED, runId: "r3" }));
+    expect(await t.open(asks(F), { runId: "r3" })).toEqual({ ok: true });
+    expect(t.windows).toHaveLength(1);
+  });
+
+  it("PM-33 G10 이어 들은 것과 기록에서 되살린 것의 판정이 같다", async () => {
+    const urls = [F, "https://typed.test/x", "https://cli.test/x"];
+    const judge = async (t: ReturnType<typeof assemble>): Promise<boolean[]> => {
+      const opened: boolean[] = [];
+      for (const [i, url] of urls.entries()) opened.push((await t.open(asks(url), { runId: `j${String(i)}` })).ok);
+      return opened;
+    };
+    const live = afterReading();
+    // 기록을 먼저 읽혀, 뒤의 줄을 이어 듣게 한다.
+    await live.open(asks(A));
+    live.append(line(urls[0]!, { channel: "telegram" }));
+    live.append(line(urls[1]!, TYPED));
+    live.append(line(urls[2]!, { channel: "cli" }));
+    const heard = await judge(live);
+    await live.writer.settle();
+    expect(heard).toEqual([false, true, true]);
+    expect(await judge(assemble(live.dataDir))).toEqual(heard);
   });
 });

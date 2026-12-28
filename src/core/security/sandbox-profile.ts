@@ -24,6 +24,12 @@
  *                                     inside a seal: a metadata allow beats a `file-read*` deny whatever the order
  *                                     (measured on macOS, run T-1162). Null, no lines (no regression).
  *
+ *   5d. (deny file-write* (regex <zone root>/<shape>)) — native modules of bun executables, directly under every folder
+ *                                     holding a refused code cache (`temp-code-caches.ts`, T-2373), right after the step 5
+ *                                     list. Measured on macOS 2026-12-27: writing, creating, removing, moving either way,
+ *                                     replacing by a link, `chmod` and hard-linking the file all fail, in any letter case,
+ *                                     while it is still read. No refused code cache, no line (no regression).
+ *
  *   5b. (deny file-write-unlink (literal …)) — `denyUnlinkPaths`: the entry itself cannot be removed or
  *                                     renamed, its contents stay writable (spec PM-23, T-077). Measured on macOS
  *                                     2026-11-08: under a `subpath` write allow, this line makes `rmdir` and
@@ -83,8 +89,16 @@
  *    With it come four denials of exits through processes outside the sandbox: the DNS resolver's mach
  *    service, unix-socket connections, `lsopen` and `appleevent-send`. None is a file operation, so the
  *    order above does not touch them.
- *    When it is false but `narrowRead` is set (a narrowed shell that has the network — spec PM-25, T-1162), the IP
- *    and DNS lines are left out and the other three stay, with the DNS resolver's socket reopened.
+ *    When it is false the IP and DNS lines are left out, but unix-socket connections stay denied in **every** shell,
+ *    the live owner's and bypass included (spec PM-04, PM-06, PM-14, T-2360): a program outside the sandbox does what
+ *    it is asked over its socket, so a shell that reaches one writes and reads what the rules above refuse. No axis,
+ *    like the keychain line: nothing may turn it off. A narrowed shell (`narrowRead`, spec PM-25, T-1162) also keeps
+ *    `lsopen` and `appleevent-send` denied.
+ *    **Only the DNS resolver's socket is reopened.** It belongs to the system, so a shell cannot replace it. Do not
+ *    reopen a folder the shell can write to, `$TMPDIR` included: a socket stays connected to its server when it is
+ *    moved, so one from outside can be brought into that folder (measured on macOS, 2026-12-27, run
+ *    20261227_owner-shell-unix-socket). With this one socket git, curl, node, npm, python, ruby, go and clang worked;
+ *    a program that connects to a socket it made itself (python's `multiprocessing.Manager`) does not.
  * 9. (deny mach-lookup <keychain daemon>) — always, last. The keychain daemon's two mach names
  *    (`KEYCHAIN_MACH_SERVICES` in `sandbox-defaults.ts`): a credential store reached without a path, closed in
  *    every shell, the live owner's included (spec PM-06, T-1167). Not a file operation, so order does not touch
@@ -113,11 +127,12 @@ import { isReadDenied, isWithin, pathDepth } from "./path-boundary.js";
 import { foldersToPin } from "./holder-pins.js";
 import { narrowReadAncestors, narrowReadHoles } from "./narrow-read.js";
 import { KEYCHAIN_MACH_SERVICES } from "./sandbox-defaults.js";
+import { TEMP_BUN_MODULE_NAME, tempBunModuleZones } from "./temp-code-caches.js";
 import type { SandboxSpec } from "../../contracts/security/sandbox.js";
 
 /**
  * The socket the system DNS resolver answers on (`/var/run` is `/private/var/run`; the kernel matches the resolved
- * path). Reopened for a narrowed shell that has the network, which otherwise cannot resolve a name.
+ * path). Reopened for every shell that has the network, which otherwise cannot resolve a name.
  */
 const MDNS_RESPONDER_SOCKET = "/private/var/run/mDNSResponder";
 
@@ -262,6 +277,14 @@ export function buildSeatbeltProfile(spec: SandboxSpec): string {
     lines.push(...subpathRules("deny file-write*", spec.denyWritePaths));
   }
 
+  const bunModuleZones = tempBunModuleZones(spec.denyWritePaths);
+  if (bunModuleZones.length > 0) {
+    lines.push(
+      "; temporary zone: native modules that bun executables unpack and load again — refused by the shape of the name",
+      ...bunModuleZones.map((zone) => `(deny file-write* (regex #"^${escapeSbplRegexLiteral(zone)}/${TEMP_BUN_MODULE_NAME}(/|$)"))`),
+    );
+  }
+
   if (spec.denyUnlinkPaths.length > 0) {
     lines.push(
       "",
@@ -364,21 +387,27 @@ export function buildSeatbeltProfile(spec: SandboxSpec): string {
       "(deny lsopen)",
       "(deny appleevent-send)",
     );
-  } else if (spec.narrowRead !== null) {
-    // A narrowed shell with the network (a scheduled run on macOS, spec PM-25, T-1162): IP and DNS are open, but a
-    // local daemon or another app would read for it what the narrowing denies — an agent socket signs with the
-    // user's keys, an Apple Event reads another app's data, `open` hands a URL to the logged-in browser. So those
-    // three exits stay closed. DNS resolution itself goes through the mDNSResponder socket (measured on macOS 15,
-    // 2026-11-09: with every unix socket denied, `curl` fails with "Could not resolve host"), so that one socket is
-    // reopened; the mach service stays open as well.
+  } else {
+    // The shell has the network, but a unix socket leads to a program outside the sandbox that would act for it: an
+    // agent socket signs with the user's keys, a terminal server runs commands. Closed whoever the session is (step 8
+    // of the header). DNS resolution itself goes through the mDNSResponder socket (measured on macOS 15, 2026-11-09:
+    // with every unix socket denied, `curl` fails with "Could not resolve host"), so that one is reopened, after the
+    // deny; the mach service stays open as well.
     lines.push(
       "",
-      "; network: open — but a narrowed shell keeps the exits that read through another process closed (spec PM-25)",
+      "; network: open — but unix sockets reach programs outside the sandbox, so only the DNS resolver's is left open",
       "(deny network-outbound (remote unix-socket))",
       `(allow network-outbound (remote unix-socket (path-literal "${MDNS_RESPONDER_SOCKET}")))`,
-      "(deny lsopen)",
-      "(deny appleevent-send)",
     );
+    if (spec.narrowRead !== null) {
+      // A narrowed shell (a scheduled run on macOS, spec PM-25, T-1162): an Apple Event reads another app's data and
+      // `open` hands a URL to the logged-in browser, which would read for it what the narrowing denies.
+      lines.push(
+        "; network: a narrowed shell also keeps the exits that read through another app closed (spec PM-25)",
+        "(deny lsopen)",
+        "(deny appleevent-send)",
+      );
+    }
   }
 
   // Every profile, no axis: spec PM-06 cannot be switched off, so there is nothing to turn (T-1167).

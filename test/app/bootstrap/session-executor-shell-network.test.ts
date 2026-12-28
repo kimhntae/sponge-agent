@@ -23,6 +23,8 @@ import { ProjectStore } from "../../../src/platform/projects/store.js";
 import { basePromptFixture } from "../../helpers/base-prompt-fixture.js";
 import { passingDryRun } from "../../helpers/passing-dry-run.js";
 import { realBlockPrompts } from "../../helpers/prompt-templates.js";
+import { dataLayout } from "../../../src/core/config/data-layout.js";
+import { passThroughSpawner } from "../../helpers/fake-kernel.js";
 import { makeSandboxOptions } from "../../helpers/sandbox-options.js";
 import { requiredExecutorDeps } from "../../helpers/session-executor-deps.js";
 
@@ -84,6 +86,26 @@ const cronInput = (): AttemptInput =>
   input({ sessionKey: normalizeStoreSessionKey("project:main:cron:job-1"), isOwner: true, sessionTrust: SCHEDULED });
 const ownerInput = (): AttemptInput =>
   input({ sessionKey: normalizeStoreSessionKey("project:main:cli"), isOwner: true, sessionTrust: OWNER });
+
+describe("조립 — 리눅스 셸 격리의 보조 폴더 (T-2367)", () => {
+  it.each([["소유자", ownerInput], ["예약 실행", cronInput]] as const)("PM-35 X1 %s 셸은 봉인하는 데이터 폴더의 자리를 받는다", async (_label, makeInput) => {
+    const spawner = passThroughSpawner();
+    const base = mkdtempSync(path.join(tmpdir(), "sponge-launch-files-"));
+    const logger = new InMemoryStructuredLogger();
+    const shellManager = new PersistentShellManager({ workingDir: base, logger, spawnSandboxed: spawner });
+    try {
+      const { bundle, received } = makeBundle(LINUX, { shellManager, defaultWorkspaceRoot: base, sandbox: makeSandboxOptions(base, { availability: LINUX }) });
+      await bundle.execute(makeInput());
+      await received[0]!.toolRegistry!.executeTool("bash", { command: "echo hi" }, new AbortController().signal);
+      const expected = dataLayout(path.join(base, ".sponge")).sandboxFilesDir;
+      expect(spawner.calls.map((call) => (call.kernel.backend === "linux-bwrap" ? call.kernel.launchFilesDir : "seatbelt"))).toEqual([expected]);
+      expect(received[0]!.kernel).toMatchObject({ backend: "linux-bwrap", launchFilesDir: expected });
+    } finally {
+      await shellManager.disposeAll();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("조립 — 셸 백엔드가 예약 실행 셸의 네트워크를 정한다 (T-1162)", () => {
   it("PM-25 S1 macOS 백엔드의 예약 실행 세션은 셸 스펙의 네트워크가 열려 있다", async () => {

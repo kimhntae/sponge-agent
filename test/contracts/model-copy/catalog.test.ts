@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { cronToolText } from "../../../src/adapters/tools/cron/cron-tool-text.js";
 import { MODEL_COPY } from "../../../src/contracts/model-copy/catalog.js";
 import { CATALOGS } from "../../../src/contracts/copy/catalogs.js";
-import { fillTemplate } from "../../../src/core/text/template.js";
+import { fillTemplate, templatePlaceholders } from "../../../src/core/text/template.js";
 import { bareToolName, renderToolNames } from "../../../src/core/tools/tool-name-placeholder.js";
 import { CURRENT_TEMPLATE_VERSION, DEFAULT_BUDGETS } from "../../../src/contracts/projects/manifest.js";
 import type { LintFinding } from "../../../src/contracts/projects/context.js";
@@ -44,6 +44,27 @@ describe("모델 문구 카탈로그", () => {
     for (const [at, value] of all) {
       expect(typeof value, at).toBe("string");
       expect(String(value).trim().length, at).toBeGreaterThan(0);
+    }
+  });
+
+  it("T-1951 C1 지난 그림 문장은 도구 문장과 이름·값 자리가 같다", () => {
+    const { note: _note, ...past } = MODEL_COPY.messages.pastPicture;
+    expect(Object.keys(past).sort()).toEqual(["imageSheets", "imagesPicked", "screens", "screenshotShown"]);
+    for (const key of ["imageSheets", "imagesPicked", "screens", "screenshotShown"] as const) {
+      expect(templatePlaceholders(past[key]).sort(), key).toEqual(templatePlaceholders(MODEL_COPY.results.browser[key]).sort());
+    }
+  });
+
+  it("T-1951 C2 지난 그림 안내는 실측으로 고른 문장 그대로다", () => {
+    expect(MODEL_COPY.messages.pastPicture.note).toBe(
+      "The tool returned a picture with this result, for that turn only. This log keeps text, never pictures, so its absence here does not mean the answer below was written without it.",
+    );
+  });
+
+  it("T-1951 C3 지난 그림 문장은 뒤따른다고도, 모델이 봤다고도 하지 않는다", () => {
+    for (const [at, text] of leaves(MODEL_COPY.messages.pastPicture, "")) {
+      expect(text, at).not.toMatch(/\bfollow/i);
+      expect(text, at).not.toMatch(/\byou (saw|see|have seen|looked|viewed)\b/i);
     }
   });
 
@@ -129,6 +150,7 @@ describe("T-110 로 더한 항목 (run 20261019_model-copy-labels)", () => {
         "glob",
         "grep",
         "move_file",
+        "picture_view",
         "project_create",
         "project_delete",
         "read_file",
@@ -147,8 +169,8 @@ describe("T-110 로 더한 항목 (run 20261019_model-copy-labels)", () => {
     );
   });
 
-  it("C-F3 필드 설명은 77개 (T-261 cron_create.name · T-307 cron_list.id · T-308 cron_update.id · T-818 project_create.name·purpose·project_delete.name · T-1152 tool_output 4개 · T-1151 cron_update.sameAsCreate · T-1183 skill_status.name · T-046 브라우저 도구 8개 · T-1471 browser_open.window · T-1771 move_file.from·to · T-1859 browser_click.leavesTrace · T-1868 browser_screenshot.keep · T-1863 send_file.path·last_screenshot·caption · T-1979 browser_screenshot.screens · T-1987 browser_screenshot.images)", () => {
-    expect(Object.values(MODEL_COPY.fields).reduce((n, byField) => n + Object.keys(byField).length, 0)).toBe(77);
+  it("C-F3 필드 설명은 78개 (T-261 cron_create.name · T-307 cron_list.id · T-308 cron_update.id · T-818 project_create.name·purpose·project_delete.name · T-1152 tool_output 4개 · T-1151 cron_update.sameAsCreate · T-1183 skill_status.name · T-046 브라우저 도구 8개 · T-1471 browser_open.window · T-1771 move_file.from·to · T-1859 browser_click.leavesTrace · T-1868 browser_screenshot.keep · T-1863 send_file.path·last_screenshot·caption · T-1979 browser_screenshot.screens · T-1987 browser_screenshot.images · T-2231 picture_view.id)", () => {
+    expect(Object.values(MODEL_COPY.fields).reduce((n, byField) => n + Object.keys(byField).length, 0)).toBe(78);
   });
 
   it("C-R1 지시 섞인 오류·모델 쪽 안내 키가 있고, 채우면 자리표시가 남지 않는다", () => {

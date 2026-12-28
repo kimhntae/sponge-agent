@@ -6,7 +6,8 @@
  * never draw (T-1573).
  */
 
-import { approvalName } from "../../../../core/security/approval-display.js";
+import { approvalLine, approvalName } from "../../../../core/security/approval-display.js";
+import { fillTemplate } from "../../../../core/text/template.js";
 
 export const DESCRIPTION_MAX = 80;
 
@@ -19,6 +20,34 @@ export function oneLineDescription(description: string | undefined): string {
   if (!description) return "";
   const flat = approvalName(description, Number.MAX_SAFE_INTEGER);
   return flat.length > DESCRIPTION_MAX ? `${flat.slice(0, DESCRIPTION_MAX)}…` : flat;
+}
+
+/**
+ * The words a built-in skill's row shows: the catalog's sentence for that name, otherwise the first line of the
+ * skill's own description. An own-property check, as a skill may be named like an `Object` member.
+ */
+export function builtinDescription(
+  name: string,
+  catalog: Readonly<Record<string, string>>,
+  fallback: string | undefined,
+): string {
+  if (Object.hasOwn(catalog, name)) return catalog[name] ?? "";
+  return oneLineDescription(fallback?.trim().split("\n")[0]);
+}
+
+/** What a bundled skill lacks. A skill that lacks either is not used even when on. */
+export type MissingRequirements = { readonly bins: readonly string[]; readonly envs: readonly string[] };
+
+/** The line under the list for a skill that lacks something: every missing program, then every variable. */
+export function missingDetail(
+  name: string,
+  missing: MissingRequirements,
+  copy: { readonly setupDetail: string; readonly missingPrograms: string; readonly missingVars: string },
+): string {
+  const part = (template: string, names: readonly string[]) =>
+    names.length > 0 ? [fillTemplate(template, { names: names.map((n) => approvalLine(n)).join(", ") })] : [];
+  const what = [...part(copy.missingPrograms, missing.bins), ...part(copy.missingVars, missing.envs)].join(", ");
+  return fillTemplate(copy.setupDetail, { name: approvalLine(name), missing: what });
 }
 
 /** The `[telegram]` mark of a row; the CLI's own conversations carry none. Not copy: it is the channel's id. */

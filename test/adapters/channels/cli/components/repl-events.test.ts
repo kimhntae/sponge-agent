@@ -38,6 +38,7 @@ const MAP_KEYS = {
   sessionCleared: true,
   modelsReceived: true,
   skillsReceived: true,
+  skillSwitched: true,
   sessionsReceived: true,
   projectPrompt: true,
   sessionRestored: true,

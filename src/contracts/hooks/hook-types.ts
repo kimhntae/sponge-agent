@@ -79,6 +79,10 @@ export interface ToolResultHookContext {
    * What the tool-result funnel's injection scan found in this result, before it wrapped or replaced it. A hook
    * reads this instead of scanning `toolResult` again: a wrapped result is JSON text, where a phrase split by a
    * line break no longer reads as one (T-2041). Absent when the scan is off or the emitter did not scan.
+   *
+   * A call whose pictures went to the model as text gets a **second event** when the scan found something in that
+   * text (T-2048): `injection` is then that text's verdict, `toolResult` is still the recorded result (the text is for
+   * the model only), and `paths` is absent.
    */
   readonly injection?: ScanResult;
   attempt: number;

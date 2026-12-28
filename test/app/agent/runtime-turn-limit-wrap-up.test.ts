@@ -32,6 +32,7 @@ describe("runtime — 턴 상한의 마무리 글 (T-1978)", () => {
               : { text: turn === 0 ? "Looking. " : "", toolCalls: [{ id: `c${String(turn)}`, name: "bash", input: {} }] },
           ),
         submitToolResults: () => undefined,
+        replaceTurn: () => undefined,
         withdrawToolResults: () => undefined,
       });
     const sessionKey = "project:main:wrap-up";

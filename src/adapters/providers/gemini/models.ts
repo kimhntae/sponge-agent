@@ -4,6 +4,7 @@
  * Live model listing for the gemini family.
  */
 import type { ModelProfileEntry } from "../../../contracts/gateway/payloads.js";
+import { STATIC_MODELS } from "../../../contracts/providers/static-models.js";
 import { parseGoogleListModels } from "../../../contracts/providers/google-models.js";
 import { compareModelVersions, type ModelVersion } from "../../../core/models/model-version.js";
 import { failureOfError, httpFailure, type ListModelsInput } from "../_common/list-models.js";
@@ -21,27 +22,30 @@ function parseGeminiGeneration(id: string): ModelVersion | undefined {
 }
 
 /**
- * Keeps only the latest two generations to reduce noise in the `/model` list. Unversioned
- * `-latest` aliases are excluded: they are floating references that cannot be reproduced,
- * so they are not worth keeping as profiles. No specific version string is hardcoded, so
- * when Google releases a new generation, the list follows the latest two automatically
- * without a code change.
+ * Keeps the latest two generations, plus any listed model the built-in list also names, to reduce noise in the
+ * `/model` list. Generation numbers move apart from tiers (the newest lite model is older than the newest
+ * top one), so the number alone can drop a whole tier and the fallback model; the built-in list is the one
+ * place that names those. A built-in model the server does not list is never added. Unversioned `-latest`
+ * aliases are excluded: they are floating references that cannot be reproduced, so they are not worth keeping
+ * as profiles. No version string is hardcoded here, so a new generation is followed without a code change.
+ * Server order is kept.
  */
-function keepModernGoogleGenerations(entries: ModelProfileEntry[]): ModelProfileEntry[] {
-  const withGeneration = entries
-    .map((entry) => ({ entry, generation: parseGeminiGeneration(entry.model) }))
-    .filter((x): x is { entry: ModelProfileEntry; generation: ModelVersion } => x.generation !== undefined);
-  const newestFirst = withGeneration.map((x) => x.generation).sort((a, b) => compareModelVersions(b, a));
+function keepModernAndBuiltInModels(entries: ModelProfileEntry[]): ModelProfileEntry[] {
+  const newestFirst = entries
+    .flatMap((entry) => parseGeminiGeneration(entry.model) ?? [])
+    .sort((a, b) => compareModelVersions(b, a));
   const distinct = newestFirst.filter((g, i) => i === 0 || compareModelVersions(g, newestFirst[i - 1]!) !== 0);
-  const keep = distinct.slice(0, 2);
-  return withGeneration
-    .filter((x) => keep.some((g) => compareModelVersions(g, x.generation) === 0))
-    .map((x) => x.entry);
+  const latest = distinct.slice(0, 2);
+  const builtIn = new Set(STATIC_MODELS.google.map((m) => m.model));
+  return entries.filter((entry) => {
+    const generation = parseGeminiGeneration(entry.model);
+    return builtIn.has(entry.model) || (generation !== undefined && latest.some((g) => compareModelVersions(g, generation) === 0));
+  });
 }
 
 /**
- * Google's official Node SDK (`@google/generative-ai`) has no listModels, so this calls the
- * public REST endpoint (`ListModels`) directly. It takes `inputTokenLimit` from the response
+ * Calls the public REST endpoint (`ListModels`) directly: the answer goes through sponge's own check
+ * (`contracts/providers/google-models.ts`) and time limit, as the other providers' listings do. It takes `inputTokenLimit` from the response
  * as-is and uses it as contextWindow, which is more accurate than Anthropic or OpenAI.
  */
 export async function listGeminiModels(input: ListModelsInput): Promise<ModelProfileEntry[]> {
@@ -85,8 +89,8 @@ export async function listGeminiModels(input: ListModelsInput): Promise<ModelPro
       onFailure?.({ reason: "empty" });
       return fallback;
     }
-    const modern = keepModernGoogleGenerations(entries);
-    return modern.length > 0 ? modern : entries;
+    const kept = keepModernAndBuiltInModels(entries);
+    return kept.length > 0 ? kept : entries;
   } catch (err) {
     onFailure?.(failureOfError(err));
     return fallback;

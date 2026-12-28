@@ -10,6 +10,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import stringWidth from "string-width";
 import React from "react";
 import { render } from "ink";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,14 +22,18 @@ import type { SetupEnvironment, SetupGatewayOutcome } from "../../../../src/core
 import { readSavedSetup } from "../../../../src/contracts/config/saved-setup.js";
 import { prefillFromConfig } from "../../../../src/core/setup/wizard-prefill.js";
 import { loadWizardConfig } from "../../../../src/platform/config/wizard-config-store.js";
+import { createDisabledSkillsSource, saveSkillEnabled } from "../../../../src/platform/config/skill-switches.js";
 import { telegramSetupDescriptor } from "../../../../src/adapters/channels/telegram/setup-descriptor.js";
 import { cleanupDir, makeTempDir } from "../../../helpers/temp-dir.js";
+import type { BuiltinSkillItem } from "../../../../src/contracts/skills/builtin-admin.js";
 import { IDLE_CLAIM_PAUSE } from "../../../helpers/setup-gateway-port.js";
+import { lastScreen } from "../../../helpers/ink-screen.js";
 
 const noop = () => {};
 const env: SetupEnvironment = { installed: false, gatewayRunning: false, service: { available: true } };
 const ENTER = "\r";
 const UP = "\u001B[A";
+const DOWN = "\u001B[B";
 const ko = setupText("ko");
 
 /** TC-DAEMON-54 사전조건의 카나리 설정 그대로. */
@@ -49,11 +54,10 @@ function fakeTerminal() {
   stdout.columns = 120;
   stdout.rows = 60;
   stdout.isTTY = true;
-  let last = "";
+  const last = lastScreen(stdout);
   let all = "";
   stdout.on("data", (chunk: Buffer) => {
-    last = chunk.toString().replace(ANSI, "");
-    all += last;
+    all += chunk.toString().replace(ANSI, "");
   });
   const stdin = new PassThrough() as PassThrough & {
     isTTY: boolean;
@@ -68,7 +72,7 @@ function fakeTerminal() {
   return {
     stdout,
     stdin,
-    frame: () => last,
+    frame: () => last().replace(ANSI, ""),
     /** Every frame drawn so far, ANSI stripped. */
     all: () => all,
     press: (keys: string) => stdin.write(keys),
@@ -105,7 +109,7 @@ function count(haystack: string, needle: string): number {
 }
 
 /** Starts the wizard the way `runSetupWizard` does: from the saved file, through the boundary parser, into core. */
-async function startWizard(configPath: string) {
+async function startWizard(configPath: string, listBuiltinSkills?: () => Promise<readonly BuiltinSkillItem[]>) {
   const prefill = prefillFromConfig(readSavedSetup(await loadWizardConfig(configPath)), telegramSetupDescriptor);
   const terminal = fakeTerminal();
   const createClaimBot = vi.fn((_token: string) => claimBot);
@@ -127,6 +131,7 @@ async function startWizard(configPath: string) {
       channelSetup: telegramSetupDescriptor,
       createClaimBot,
       randomBytes: (size: number) => new Uint8Array(size),
+      ...(listBuiltinSkills ? { listBuiltinSkills } : {}),
     }),
     { stdout: terminal.stdout as never, stdin: terminal.stdin as never, debug: true, exitOnCtrlC: false, patchConsole: false },
   );
@@ -162,6 +167,7 @@ async function walk(wizard: Wizard, apiKeyInput = ""): Promise<Record<string, st
   wizard.terminal.press(ENTER);
   await step(wizard, ko.model.title, ENTER, frames, "model");
   await step(wizard, ko.tools.title, ENTER, frames, "tools");
+  await step(wizard, ko.skills.title, ENTER, frames, "skills");
   await step(wizard, ko.channel.title, ENTER, frames, "channel");
   // The step right after the channel step: with an owner already saved it is the run-mode step, not the claim.
   await vi.waitFor(() => expect(wizard.terminal.frame()).toContain(ko.runMode.title));
@@ -253,6 +259,7 @@ describe("TC-DAEMON-54 다시 돌린 setup — 저장된 설정에서 시작하�
       wizard.terminal.press(ENTER);
       await step(wizard, ko.model.title, ENTER, frames, "model");
       await step(wizard, ko.tools.title, ENTER, frames, "tools");
+  await step(wizard, ko.skills.title, ENTER, frames, "skills");
       await step(wizard, ko.channel.title, ENTER, frames, "channel");
       await step(wizard, ko.runMode.title, ENTER, frames, "runMode");
       await step(wizard, ko.review.hint, ENTER, frames, "review");
@@ -276,5 +283,158 @@ describe("TC-DAEMON-54 다시 돌린 setup — 저장된 설정에서 시작하�
     await vi.waitFor(() => expect(terminal.all()).toContain("second frame"));
     expect(count(terminal.all(), "canary")).toBe(1);
     expect(terminal.frame()).toBe("second frame");
+  });
+});
+
+describe("T-2235 setup 의 스킬 선택 — 실제 설정 파일", () => {
+  /** A three-skill list whose on/off state comes from the config file, as the real one does. */
+  const listFrom = (configPath: string) => async (): Promise<readonly BuiltinSkillItem[]> => {
+    const off = await createDisabledSkillsSource({ configPath })();
+    return ["github", "weather", "web-access"].map((name) => ({ name, enabled: !off.has(name), missingBins: [], missingEnvs: [] }));
+  };
+
+  async function toSkills(wizard: Wizard): Promise<Record<string, string>> {
+    const frames: Record<string, string> = {};
+    await step(wizard, "(●) 한국어", ENTER, frames, "language");
+    await step(wizard, ko.welcomeHint, ENTER, frames, "welcome");
+    await step(wizard, ko.provider.title, ENTER, frames, "provider");
+    await step(wizard, ko.keptSecret, ENTER, frames, "apiKey");
+    await step(wizard, ko.model.title, ENTER, frames, "model");
+    await step(wizard, ko.tools.title, ENTER, frames, "tools");
+    await vi.waitFor(() => expect(wizard.terminal.frame()).toContain(ko.skills.title));
+    return frames;
+  }
+
+  async function finish(wizard: Wizard): Promise<Record<string, string>> {
+    const frames: Record<string, string> = {};
+    await step(wizard, ko.skills.title, ENTER, frames, "skills");
+    await step(wizard, ko.channel.title, ENTER, frames, "channel");
+    await step(wizard, ko.runMode.title, ENTER, frames, "runMode");
+    await step(wizard, ko.review.hint, ENTER, frames, "review");
+    await vi.waitFor(() => expect(wizard.apply).toHaveBeenCalledTimes(1));
+    return frames;
+  }
+
+  async function switchWeather(wizard: Wizard): Promise<void> {
+    await vi.waitFor(() => expect(wizard.terminal.frame()).toContain("[x] weather"));
+    wizard.terminal.press(DOWN);
+    await vi.waitFor(() => expect(wizard.terminal.frame()).toMatch(/> \[x\] weather/));
+    wizard.terminal.press(" ");
+    await vi.waitFor(() => expect(wizard.terminal.frame()).toMatch(/> \[ \] weather/));
+  }
+
+  const disabledIn = (configPath: string) => (readConfig(configPath) as { skills?: { disabled?: string[] } }).skills?.disabled;
+
+  it("T-2235 F1·F5 끈 스킬이 확인 화면과 설정 파일에 같이 남는다 — Space 한 번은 한 번만 바꾸고 스텝에 머문다", async () => {
+    const configPath = writeConfig(CANARY_CONFIG);
+    const wizard = await startWizard(configPath, listFrom(configPath));
+    try {
+      await toSkills(wizard);
+      await switchWeather(wizard);
+      expect(wizard.terminal.frame()).toContain(ko.skills.title);
+      expect(wizard.terminal.frame()).toContain(ko.footerHint);
+      const frames = await finish(wizard);
+      expect(frames["review"]).toMatch(/끈 스킬:\s*weather/);
+      expect(disabledIn(configPath)).toEqual(["weather"]);
+    } finally {
+      wizard.app.unmount();
+    }
+  });
+
+  it("T-2235 F2 CLI 에서 끈 스킬은 [ ] 로 시작하고, Enter 만 치면 파일이 그대로다", async () => {
+    const config = { ...CANARY_CONFIG, skills: { disabled: ["weather"] } };
+    const configPath = writeConfig(config);
+    const wizard = await startWizard(configPath, listFrom(configPath));
+    try {
+      await toSkills(wizard);
+      await vi.waitFor(() => expect(wizard.terminal.frame()).toContain("[ ] weather"));
+      await finish(wizard);
+      expect(readConfig(configPath)).toEqual(config);
+    } finally {
+      wizard.app.unmount();
+    }
+  });
+
+  it("T-2235 F3·F4 위자드가 떠 있는 동안 밖에서 끈 값도, 먼저 꺼 둔 값도 남는다", async () => {
+    const configPath = writeConfig({ ...CANARY_CONFIG, skills: { disabled: ["web-access"] } });
+    const wizard = await startWizard(configPath, listFrom(configPath));
+    try {
+      await toSkills(wizard);
+      await switchWeather(wizard);
+      await saveSkillEnabled(configPath, "github", false);
+      await finish(wizard);
+      expect(new Set(disabledIn(configPath))).toEqual(new Set(["web-access", "github", "weather"]));
+    } finally {
+      wizard.app.unmount();
+    }
+  });
+
+  it("T-2235 F6 미충족 줄의 Space 는 저장까지 새지 않고, 이미 끈 값도 남는다", async () => {
+    const config = { ...CANARY_CONFIG, skills: { disabled: ["weather"] } };
+    const configPath = writeConfig(config);
+    const unmet = async (): Promise<readonly BuiltinSkillItem[]> => [
+      { name: "github", enabled: true, missingBins: ["gh"], missingEnvs: [] },
+      { name: "weather", enabled: false, missingBins: [], missingEnvs: ["X_KEY"] },
+    ];
+    const wizard = await startWizard(configPath, unmet);
+    try {
+      await toSkills(wizard);
+      await vi.waitFor(() => expect(wizard.terminal.frame()).toContain("> [-] github"));
+      wizard.terminal.press(" ");
+      wizard.terminal.press(DOWN);
+      await vi.waitFor(() => expect(wizard.terminal.frame()).toContain("> [-] weather"));
+      wizard.terminal.press(" ");
+      // That Space draws nothing, so give ink its own read before the next key.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await finish(wizard);
+      expect(readConfig(configPath)).toEqual(config);
+    } finally {
+      wizard.app.unmount();
+    }
+  });
+
+  it("T-2235 E1·E2 목록을 못 읽으면 화면에 알리고, 끈 목록을 건드리지 않고 끝까지 간다", async () => {
+    const config = { ...CANARY_CONFIG, skills: { disabled: ["weather"] } };
+    const configPath = writeConfig(config);
+    const wizard = await startWizard(configPath, async () => {
+      throw new Error("unreadable");
+    });
+    try {
+      await toSkills(wizard);
+      await vi.waitFor(() => expect(wizard.terminal.frame()).toContain("내장 스킬 목록을 읽지 못했습니다"));
+      wizard.terminal.press(DOWN);
+      wizard.terminal.press(" ");
+      wizard.terminal.press(UP);
+      await finish(wizard);
+      expect(readConfig(configPath)).toEqual(config);
+    } finally {
+      wizard.app.unmount();
+    }
+  });
+
+  it("T-2382 80칸 위자드에서 환경 변수 셋이 두 줄에 다 보이고, 넓히면 한 줄에 다 들어간다", async () => {
+    const names = ["GOOGLE_CALENDAR_CLIENT_ID", "GOOGLE_CALENDAR_CLIENT_SECRET", "GOOGLE_CALENDAR_REFRESH_TOKEN"];
+    const configPath = writeConfig(CANARY_CONFIG);
+    const wizard = await startWizard(configPath, async () => [{ name: "calendar", enabled: true, missingBins: [], missingEnvs: names }]);
+    const detail = () => {
+      const lines = wizard.terminal.frame().split("\n");
+      const at = lines.findIndex((l) => l.includes("calendar — "));
+      return [lines[at] ?? "", lines[at + 1] ?? ""] as const;
+    };
+    try {
+      wizard.terminal.stdout.columns = 80;
+      wizard.terminal.stdout.emit("resize");
+      await toSkills(wizard);
+      await vi.waitFor(() => expect(detail()[1]).toContain(names[2]));
+      for (const name of names) expect(detail().join("\n")).toContain(name);
+      expect(detail()[0]).not.toContain("…");
+      for (const line of wizard.terminal.frame().split("\n")) expect(stringWidth(line)).toBeLessThanOrEqual(80);
+      wizard.terminal.stdout.columns = 200;
+      wizard.terminal.stdout.emit("resize");
+      await vi.waitFor(() => expect(detail()[0]).toContain("지금은 쓰이지 않습니다."));
+      expect(detail()[1].trim()).toBe("");
+    } finally {
+      wizard.app.unmount();
+    }
   });
 });

@@ -8,7 +8,7 @@ import type { PolicyContext, PolicyVerdict, ToolPolicy } from "../../../contract
 import type { ShellCommandReadings } from "../../../contracts/security/shell-reading.js";
 import { readShellCommandReadings } from "../../../core/security/shell-command-readings.js";
 import { commandWordTexts } from "../../../core/security/shell-mutation.js";
-import { ELEVATING_WRAPPERS, writesOperands } from "../../../core/security/shell-command-reading.js";
+import { ELEVATING_WRAPPERS, readWrittenOperands } from "../../../core/security/shell-command-reading.js";
 
 // A blocklist is inherently bypassable (variables, encoding), so treat it only as one layer of defense in
 // depth and keep the workspace approval gate as the first line.
@@ -135,12 +135,10 @@ function bareNameReadings(shell: ShellCommandReadings): string[] {
  * `tee` operands; redirect operands are opened by the shell, not by the command, and the redirect check reads them.
  */
 function operandWritesDisk(shell: ShellCommandReadings): boolean {
-  return shell.arguments.some(
-    ({ position }) =>
-      writesOperands(position.name) &&
-      position.operands.some(
-        (word) => word.redirectOperand !== true && !word.text.startsWith("-") && DISK_DEVICE.test(word.text),
-      ),
+  return shell.arguments.some(({ position }) =>
+    readWrittenOperands(position).some(
+      ({ word, dashWord, redirectOperand }) => !redirectOperand && !dashWord && DISK_DEVICE.test(word.text),
+    ),
   );
 }
 

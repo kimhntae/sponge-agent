@@ -26,6 +26,7 @@ import type { Readable } from "node:stream";
 import { errorMessage } from "../../contracts/errors.js";
 import type { StructuredLogger } from "../observability/structured-logger.js";
 import { makeKernelPipe, type KernelPipe } from "./kernel-pipe.js";
+import { pipelessError } from "./pipeless-child.js";
 
 export type LocalShellResult =
   | {
@@ -80,6 +81,12 @@ export function runLocalShell(command: string, options: RunLocalShellOptions): P
     return Promise.resolve({ kind: "failed", message: errorMessage(error) });
   }
   closeWriteEnds();
+  const notStarted = pipelessError(child);
+  if (notStarted !== null) {
+    pipes?.stdout.reader.destroy();
+    pipes?.stderr.reader.destroy();
+    return notStarted.then((error) => ({ kind: "failed", message: errorMessage(error) }));
+  }
 
   const out = pipes?.stdout.reader ?? child.stdout;
   const err = pipes?.stderr.reader ?? child.stderr;

@@ -44,7 +44,7 @@ import { hasSizeArgument } from "../../../core/tools/size-argument.js";
 import { MODEL_COPY } from "../../../contracts/model-copy/catalog.js";
 import { fillTemplate } from "../../../core/text/template.js";
 import { invalidInputText } from "../../tools/define-tool.js";
-import { PictureToolResult, type ModelPicture, type ToolPicture } from "../../../contracts/tools/tool-picture.js";
+import { PictureToolResult, type ModelPicture, type PictureOrigin, type ToolPicture } from "../../../contracts/tools/tool-picture.js";
 
 /**
  * What one tool call came to — the one place a result becomes what the model reads.
@@ -60,6 +60,7 @@ import { PictureToolResult, type ModelPicture, type ToolPicture } from "../../..
  * - `picturesAsText`: present exactly when `pictures` is not empty — the pictures as text, for a model that cannot take
  *   pictures (T-1870). The run loop calls it only then; what the tool reads goes through the same name filling,
  *   masking, injection scan and cut as `text`, and like the pictures it reaches the model only, never the transcript.
+ *   What the scan found in it goes to the `on_tool_result` hooks as a second event of the call (T-2048).
  */
 export type ToolOutcome = {
   value: unknown;
@@ -114,11 +115,18 @@ function reportResult(
 
 /**
  * Each picture with the notice that goes before it on every provider (T-1481). A page's text is wrapped only when the
- * injection scan finds a signature; a picture cannot be scanned, so its notice is always there and says so.
+ * injection scan finds a signature; a picture cannot be scanned, so its notice is always there and says so. A picture
+ * the user sent themselves gets its own words (T-2231): calling it an outside page would be false.
  */
-function picturesForModel(pictures: readonly ToolPicture[], toolName: string, naming: ToolNaming): ModelPicture[] {
+function picturesForModel(
+  pictures: readonly ToolPicture[],
+  shownBy: PictureOrigin,
+  toolName: string,
+  naming: ToolNaming,
+): ModelPicture[] {
   if (pictures.length === 0) return [];
-  const notice = renderToolNames(fillTemplate(MODEL_COPY.results.toolPicture.notice, { tool: `{{tool:${toolName}}}` }), naming);
+  const copy = MODEL_COPY.results.toolPicture;
+  const notice = renderToolNames(fillTemplate(shownBy === "user" ? copy.userNotice : copy.notice, { tool: `{{tool:${toolName}}}` }), naming);
   return pictures.map((picture) => ({ mimeType: picture.mimeType, data: picture.data, notice }));
 }
 
@@ -127,12 +135,15 @@ function picturesForModel(pictures: readonly ToolPicture[], toolName: string, na
  * that says why text came instead. The reading is page text like any tool result, so it gets the same treatment as
  * `text` — names filled, credentials masked, the injection scan, the size cut. With no reading, or one that failed, the
  * model is still told a picture was there and could not be shown, so it does not act as if the tool showed nothing.
+ *
+ * `onDetected` gets the scan's verdict when it found a signature, before the text is handed back (T-2048).
  */
 function picturesAsTextFor(
   textInstead: (() => Promise<string>) | undefined,
   toolName: string,
   naming: ToolNaming,
   deps: Pick<ExecutorDeps, "injectionScan" | "logger">,
+  onDetected: (injection: ScanResult) => Promise<void>,
 ): () => Promise<string> {
   const tool = `{{tool:${toolName}}}`;
   const noText = (): string => renderToolNames(fillTemplate(MODEL_COPY.results.toolPicture.noText, { tool }), naming);
@@ -145,7 +156,8 @@ function picturesAsTextFor(
       deps.logger?.warn("tool.picture.text_failed", { tool: toolName, message: errorMessage(error) });
       return noText();
     }
-    const { result: sanitized } = sanitizeToolResult(renderToolNamesDeep(reading, naming), toolName, deps);
+    const { result: sanitized, injection } = sanitizeToolResult(renderToolNamesDeep(reading, naming), toolName, deps);
+    if (injection?.detected) await onDetected(injection);
     const header = renderToolNames(fillTemplate(MODEL_COPY.results.toolPicture.textInstead, { tool }), naming);
     return `${header}\n${truncateToolResult(resultText(sanitized), toolName, deps.logger)}`;
   };
@@ -195,7 +207,7 @@ function sanitizeToolResult(
   // It runs even when `injectionScan.enabled === false`: credentials are a separate control, not a
   // sub-feature of the injection scan. Disabling injection scanning must not leak tokens.
   //
-  // A cheap check on the first 10k characters decides; only a hit replaces the whole text.
+  // A cheap check of the whole text decides; only a hit pays for the replacement.
   let sanitized: unknown = result;
   let text = scanText;
   if (scanForCredentials(scanText) !== undefined) {
@@ -319,9 +331,9 @@ function registryHooks(
 }
 
 /** Owner sessions only: output that third parties can see must not carry the home path. */
-function boundaryHintFor(attemptInput: AttemptInput): string {
+function boundaryHintFor(attemptInput: AttemptInput, rule?: PolicyDenyDetail["rule"]): string {
   return attemptInput.sessionTrust?.reach === "owner-only" && attemptInput.workingDir
-    ? boundaryDenyHint(attemptInput.workingDir)
+    ? boundaryDenyHint(attemptInput.workingDir, rule)
     : "";
 }
 
@@ -488,7 +500,7 @@ export async function executeToolCall(
     const { denial, recorded } = emitDeniedCall(
       attemptInput,
       toolCall,
-      formatPolicyDenial(decision, boundaryHintFor(attemptInput)),
+      formatPolicyDenial(decision, boundaryHintFor(attemptInput, decision.rule)),
       decision.rule === undefined ? { layer: decision.layer } : { layer: decision.layer, rule: decision.rule },
       naming,
     );
@@ -550,6 +562,7 @@ export async function executeToolCall(
   let result: unknown;
   let isError = false;
   let pictures: readonly ToolPicture[] = [];
+  let shownBy: PictureOrigin = "outside";
   let textInstead: (() => Promise<string>) | undefined;
   // Set by a tool that attaches line marks (`attachesLineMarks`); `undefined` until it reports.
   let unmarked: { readonly result: unknown } | undefined;
@@ -572,6 +585,7 @@ export async function executeToolCall(
     // Pictures leave here: everything below — names, masking, scans, hook, transcript — sees the text only.
     if (result instanceof PictureToolResult) {
       pictures = result.pictures;
+      shownBy = result.shownBy;
       textInstead = result.textInstead;
       result = result.text;
     }
@@ -592,20 +606,21 @@ export async function executeToolCall(
   const screened = sanitizeToolResult(result, toolCall.name, deps, isError ? undefined : unmarked?.result);
   result = screened.result;
 
-  if (hookRegistry) {
-    await hookRegistry.emit("on_tool_result", {
+  const emitToolResult = async (injection: ScanResult | undefined, paths: readonly PathAccess[] | undefined): Promise<void> => {
+    await hookRegistry?.emit("on_tool_result", {
       runId: attemptInput.runId,
       sessionKey: attemptInput.sessionKey,
       sessionId: attemptInput.sessionId,
       toolName: toolCall.name,
       toolInput: toolCall.input,
       toolResult: result,
-      ...(screened.injection ? { injection: screened.injection } : {}),
+      ...(injection ? { injection } : {}),
       attempt: attemptInput.attempt,
       model,
-      ...(declaredPaths ? { paths: declaredPaths } : {}),
+      ...(paths ? { paths } : {}),
     });
-  }
+  };
+  await emitToolResult(screened.injection, declaredPaths);
   const recorded = reportResult(attemptInput, toolCall, result, isError, naming);
 
   const outcome = toolOutcome(
@@ -613,11 +628,14 @@ export async function executeToolCall(
     isError,
     toolCall.name,
     logger,
-    picturesForModel(pictures, toolCall.name, naming),
+    picturesForModel(pictures, shownBy, toolCall.name, naming),
     recorded,
     // A registry was there, so the input check above found the definition.
     checked !== undefined && hasSizeArgument(checked.definition.inputSchema),
   );
   if (outcome.pictures.length === 0) return outcome;
-  return { ...outcome, picturesAsText: picturesAsTextFor(textInstead, toolCall.name, naming, deps) };
+  // The verdict only: the text stays with the model, and `toolResult` is the recorded one. No paths — the write watch
+  // used up its pre-write copy on the first event and would take a declared file for a new one.
+  const reportReading = (injection: ScanResult): Promise<void> => emitToolResult(injection, undefined);
+  return { ...outcome, picturesAsText: picturesAsTextFor(textInstead, toolCall.name, naming, deps, reportReading) };
 }

@@ -190,17 +190,19 @@ export type PathGrantView = {
   readonly bypass: BypassView | null;
   /**
    * The temporary zone's roots as realpaths (spec PM-23: `/tmp` and `$TMPDIR`), listing **only the roots
-   * the resolver actually put on the write list**; empty when none. It changes only the logged rule
-   * (`temp-zone` instead of `grant`), never the tier: the same paths are already free through the
-   * write list.
+   * the resolver actually put on the write list**; empty when none. In the tier it changes only the logged rule
+   * (`temp-zone` instead of `grant`): the same paths are already free through the write list. The delete guard
+   * does decide by it: the names protected directly under a work root are not protected under these roots
+   * (`core/security/delete-guard.ts`, T-2362).
    * **Required field** — the tier function must not guess the zone from a constant: an injected root,
    * the macOS realpath, and an environment where the zone stays closed would all be misread.
    */
   readonly tempZones: readonly string[];
   /**
-   * The member of `tempZones` that came from `$TMPDIR` (T-077), or unset when the zone is `/tmp` alone or the
-   * `$TMPDIR` root was not opened. The bash gate expands a leading `$TMPDIR` / `${TMPDIR}` in a command to it, so
-   * `rm -rf "$TMPDIR"` reaches the zone-folder approval. Optional: unset only means no expansion — the gate then
+   * What `$TMPDIR` is in this session's shell: the agents' own folder inside a zone (T-2345), or without one the member
+   * of `tempZones` that came from `$TMPDIR` (T-077). Unset when there is neither, or the root was not opened. The bash
+   * gate expands a leading `$TMPDIR` / `${TMPDIR}` in a command to it, so it judges the file the shell will use, and
+   * a removal of the zone root itself reaches the zone-folder approval. Optional: unset only means no expansion — the gate then
    * sees no path, as before, and the kernel still refuses removing the root (`SandboxSpec.denyUnlinkPaths`).
    */
   readonly tmpdirZone?: string;
@@ -210,6 +212,18 @@ export type PathGrantView = {
    * empty means the platform has none — the resolver, the one assembly site, always sets it.
    */
   readonly unnamedRoots?: readonly string[];
+  /**
+   * The refused paths (`SandboxSpec.denyWritePaths` and `denyReadPaths`) on a volume that ignores letter case, so the
+   * tier refuses them under any spelling (`core/security/folded-path.ts`, T-2344). Unset or empty means names are
+   * compared as written — the resolver, the one assembly site, always sets it.
+   */
+  readonly foldedPaths?: readonly FoldedPath[];
+  /**
+   * The recorded grants this session applies, as comparable forms (`approvedPathKey`, T-2347): another spelling of an
+   * approved file is the same approval. Only grants whose every spelling the file system confirmed to open that file,
+   * so an approval never opens another one. Unset means grants are compared as written, which only asks more.
+   */
+  readonly foldedGrants?: { readonly write: readonly string[]; readonly read: readonly string[] };
   /**
    * Realpaths this session is refused for a reason of their own (spec PM-25): personal memory and the user
    * profile it may not read, and the instruction files it may not change. The resolver puts the same paths
@@ -230,6 +244,9 @@ export type PathGrantView = {
   };
 };
 
+/** A path and its comparable form (`foldPathName` in `core/security/folded-path.ts`). */
+export type FoldedPath = { readonly path: string; readonly key: string };
+
 /**
  * The decision input for a session with bypass on. Writes and deletes on persistence paths still
  * prompt under bypass (decision G).
@@ -242,4 +259,16 @@ export type BypassView = {
    * that file's constants directly.
    */
   readonly persistenceRoots: readonly string[];
+  /** How persistence paths are recognized under another spelling (T-2347). Unset means names are compared as written. */
+  readonly folded?: FoldedPersistence;
+};
+
+export type FoldedPersistence = {
+  /** Comparable forms (`foldPathName`) of the `persistenceRoots` on a volume that ignores letter case. */
+  readonly roots: readonly string[];
+  /**
+   * Whether the location-independent segments are compared in that form too. Their volume is not known in advance, so
+   * this is on wherever a volume can ignore letter case: on one that does not, another name is asked about for nothing.
+   */
+  readonly segments: boolean;
 };

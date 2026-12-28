@@ -101,6 +101,7 @@ describe("T-1639 샌드박스 준비 제한은 깨어 있는 시간", () => {
     return {
       backend: "linux-bwrap",
       tools: { bwrap: "/usr/bin/bwrap", slirp4netns: "/usr/bin/slirp4netns" },
+      launchFilesDir: tmpdir(),
       spec: makeSandboxSpec({ writePaths: [root] }),
     };
   }

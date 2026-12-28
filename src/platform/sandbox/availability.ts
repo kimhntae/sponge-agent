@@ -26,6 +26,7 @@ import { isSeccompArchSupported } from "../../core/security/seccomp-unix.js";
 import { BWRAP_DEV_ARGS } from "../../core/security/bwrap-plan.js";
 import type { SandboxAvailability } from "../../contracts/security/sandbox.js";
 import { errorMessage } from "../../contracts/errors.js";
+import { osCommandEnv } from "../config/os-command-env.js";
 
 /** Used when the caller passes no search path. */
 const DEFAULT_SEARCH_DIRS = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"];
@@ -148,7 +149,7 @@ function isExecutableFile(filePath: string): boolean {
   }
 }
 
-/** The same namespace set a real shell gets, running `true`. */
+/** The same namespace set a real shell gets, running `true` — which bwrap looks up on `PATH`. */
 export function probeBwrap(bwrapPath: string): ProbeResult {
   const result = spawnSync(
     bwrapPath,
@@ -166,7 +167,14 @@ export function probeBwrap(bwrapPath: string): ProbeResult {
       "--",
       "true",
     ],
-    { timeout: BWRAP_PROBE_TIMEOUT_MS, killSignal: "SIGKILL", stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" },
+    {
+      cwd: "/",
+      env: osCommandEnv(["PATH"]),
+      timeout: BWRAP_PROBE_TIMEOUT_MS,
+      killSignal: "SIGKILL",
+      stdio: ["ignore", "ignore", "pipe"],
+      encoding: "utf8",
+    },
   );
   if (result.error) return { ok: false, reason: result.error.message };
   if (result.signal) return { ok: false, reason: `killed by ${result.signal} (timeout ${BWRAP_PROBE_TIMEOUT_MS}ms)` };

@@ -10,6 +10,7 @@ import {
   parseProjectCommand,
   parseSkillsCommand,
   splitSlashCommand,
+  textAfterName,
 } from "../../../src/core/commands/owner-command-parse.js";
 
 describe("splitSlashCommand", () => {
@@ -85,7 +86,25 @@ describe("parseProjectCommand", () => {
   });
 });
 
+describe("textAfterName — `new <이름>` 뒤의 글 (T-2321)", () => {
+  it("N1 양끝만 자르고, 글이 없으면 빈 문자열이다", () => {
+    expect(textAfterName("new crawl   웹  크롤링   ")).toBe("웹  크롤링");
+    expect(textAfterName("new crawl 첫 줄\n둘째 줄")).toBe("첫 줄\n둘째 줄");
+    expect(textAfterName("new crawl")).toBe("");
+    expect(textAfterName("new crawl  \t ")).toBe("");
+  });
+});
+
 describe("parseSkillsCommand (T-067)", () => {
+  it("T-2244 P1 on·off 는 원하는 상태와 이름 하나로 읽는다", () => {
+    expect(parseSkillsCommand("on weather")).toEqual({ ok: true, value: { kind: "switch", name: "weather", enabled: true } });
+    expect(parseSkillsCommand("off web-access")).toEqual({ ok: true, value: { kind: "switch", name: "web-access", enabled: false } });
+  });
+
+  it.each(["on", "off", "on a b", "off a --user", "on --user a", "toggle a"])("T-2244 P2 %j 는 사용법", (args) => {
+    expect(parseSkillsCommand(args)).toEqual({ ok: false });
+  });
+
   it("SKC-09 빈 인자·list 는 목록, show·approve 는 이름 하나를 받는다", () => {
     expect(parseSkillsCommand("")).toEqual({ ok: true, value: { kind: "list" } });
     expect(parseSkillsCommand("list")).toEqual({ ok: true, value: { kind: "list" } });

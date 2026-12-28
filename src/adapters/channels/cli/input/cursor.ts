@@ -6,6 +6,12 @@
  * instance — the receiver is never mutated. Pure logic only (no IO, no console),
  * so it lives inside the cli channel and is unit-testable in isolation.
  *
+ * `pos` is always between two characters as the reader sees them (grapheme clusters), never inside one: an
+ * emoji, a letter with its combining marks, a flag or a joined family is moved over and deleted as a whole
+ * (T-2380). Half a surrogate pair left in the text garbles the live area. The constructor holds this, because
+ * moving is not the only way to a position: inserted text can join what follows it, and a deletion can join
+ * its two sides.
+ *
  * Word boundaries use whitespace (`\s`) as the delimiter, matching readline
  * semantics for Ctrl+W / word-wise motion.
  *
@@ -16,6 +22,18 @@
 
 const WHITESPACE = /\s/;
 const TERMINAL_LINE_BREAK = /\r\n?/g;
+const GRAPHEMES = new Intl.Segmenter();
+
+/** Where the character holding code unit `index` begins; an index at or past the end of `text` is kept. */
+function graphemeStart(text: string, index: number): number {
+  return GRAPHEMES.segment(text).containing(index)?.index ?? index;
+}
+
+/** `index` itself when it is between two characters, otherwise where the character it falls in ends. */
+function graphemeBoundary(text: string, index: number): number {
+  const found = GRAPHEMES.segment(text).containing(index);
+  return found === undefined || found.index === index ? index : found.index + found.segment.length;
+}
 
 export class Cursor {
   readonly text: string;
@@ -23,7 +41,7 @@ export class Cursor {
 
   constructor(text: string, pos: number) {
     this.text = text;
-    this.pos = Math.max(0, Math.min(pos, text.length));
+    this.pos = graphemeBoundary(text, Math.max(0, Math.min(pos, text.length)));
   }
 
   /** Empty buffer with the cursor at the start. */
@@ -72,10 +90,12 @@ export class Cursor {
   // --- movement ---
 
   left(): Cursor {
-    return new Cursor(this.text, this.pos - 1);
+    if (this.pos === 0) return this;
+    return new Cursor(this.text, graphemeStart(this.text, this.pos - 1));
   }
 
   right(): Cursor {
+    // One code unit on, which the constructor carries to the end of that character.
     return new Cursor(this.text, this.pos + 1);
   }
 
@@ -92,7 +112,9 @@ export class Cursor {
     let i = this.pos;
     while (i > 0 && WHITESPACE.test(this.text.charAt(i - 1))) i--;
     while (i > 0 && !WHITESPACE.test(this.text.charAt(i - 1))) i--;
-    return new Cursor(this.text, i);
+    // A space with a combining mark is one character. Back to its start: the constructor would carry the
+    // position forward again, and the key would do nothing.
+    return new Cursor(this.text, graphemeStart(this.text, i));
   }
 
   /** Move to the end of the next word (skip whitespace, then word). */
@@ -115,7 +137,8 @@ export class Cursor {
   /** Backspace: delete the character before the cursor. */
   deleteLeft(): Cursor {
     if (this.pos === 0) return this;
-    return new Cursor(this.text.slice(0, this.pos - 1) + this.after, this.pos - 1);
+    const start = graphemeStart(this.text, this.pos - 1);
+    return new Cursor(this.text.slice(0, start) + this.after, start);
   }
 
   /** Ctrl+K: delete from the cursor to the end of the line. */

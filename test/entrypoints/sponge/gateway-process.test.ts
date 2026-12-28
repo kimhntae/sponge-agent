@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, beforeEach, describe, it, expect } from "vitest";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -238,6 +238,21 @@ describe("readBootLogTail — 부트 로그의 마지막 줄들 (D4·D11-10)", (
   });
 });
 
+describe("세션 Gateway 의 로더 고정 (T-2283)", () => {
+  it.each([
+    ["없다", {}],
+    ["틀렸다", { TSX_DISABLE_CACHE: "", TSX_TSCONFIG_PATH: "/elsewhere/tsconfig.json" }],
+  ])("PM-35 TL-03 부모 환경에 고정값이 %s — 띄우는 자리가 직접 넣고, 래퍼 없이 로더로 띄운다", (_name, inherited) => {
+    const h = fakeIo({}, { PATH: "/p", ...inherited });
+    spawnDetachedGateway(path.join(freshDir(), "b.log"), h.io);
+    const { args, options } = h.spawns[0]!;
+    expect(args).toEqual(["--import", expect.stringMatching(/^file:.*\/tsx\//), expect.stringContaining("entrypoints/gateway/index.")]);
+    expect(args.join(" ")).not.toMatch(/dist\/cli\.mjs|tsx\/cli/);
+    expect(options.env["TSX_DISABLE_CACHE"]).toBe("1");
+    expect(options.env["TSX_TSCONFIG_PATH"]).toBe(path.resolve(import.meta.dirname, "../../../tsconfig.json"));
+  });
+});
+
 describe("세션 Gateway 에 띄운 프로세스 pid 를 넘긴다 (T-2083)", () => {
   it("T-2083 C6 셋째 인자를 주면 서비스 표지는 빼고 작업 폴더는 두며 launcher pid 를 넣는다", () => {
     const env = sessionGatewayEnv({ PATH: "/p", SPONGE_GATEWAY_SERVICE: "1" }, "/work", 777);
@@ -256,5 +271,24 @@ describe("세션 Gateway 에 띄운 프로세스 pid 를 넘긴다 (T-2083)", ()
     const plain = fakeIo();
     spawnDetachedGateway(path.join(freshDir(), "b.log"), plain.io);
     expect(plain.spawns[0]!.options.env["SPONGE_GATEWAY_LAUNCHER_PID"]).toBe(String(process.pid));
+  });
+});
+
+describe("데이터 폴더를 처음 만드는 자리 — 부팅 로그 (T-2337)", () => {
+  const mode = (p: string) => (fs.statSync(p).mode & 0o777).toString(8);
+  let umask: number;
+  beforeEach(() => {
+    umask = process.umask();
+  });
+  afterEach(() => {
+    process.umask(umask);
+  });
+
+  it.each([0o022, 0o002])("SA-14·SA-15 umask %o — 만든 폴더는 700, 있던 폴더는 그대로", (mask) => {
+    process.umask(mask);
+    const dir = freshDir();
+    fs.chmodSync(dir, 0o755);
+    spawnDetachedGateway(path.join(dir, "data", "logs", "gateway-boot.log"), fakeIo().io);
+    expect([dir, path.join(dir, "data"), path.join(dir, "data", "logs")].map(mode)).toEqual(["755", "700", "700"]);
   });
 });

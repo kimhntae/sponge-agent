@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { InMemoryStructuredLogger } from "../../../src/platform/observability/structured-logger.js";
 import { loadWizardConfig, mergeWizardConfig, saveWizardConfig, hasEnvProvider, needsSetup, claudeCodeEnabledByEnv, readConfigEntryIssues } from "../../../src/platform/config/wizard-config-store.js";
 import { providerKeyEnvNames } from "../../../src/contracts/providers/descriptor.js";
@@ -624,3 +624,56 @@ function deepFreeze<T>(value: T): T {
   }
   return value;
 }
+
+describe("T-2235 setup 의 스킬 스위치 저장", () => {
+  const written: WizardConfig = { version: 1, providers: {}, defaultModel: "m", channels: { cli: { enabled: true } } };
+
+  async function saved(existing: unknown, switches?: Record<string, boolean>): Promise<Record<string, unknown>> {
+    const p = tmpPath();
+    await writeFile(p, JSON.stringify(existing));
+    try {
+      await saveWizardConfig(p, written, switches);
+      return JSON.parse(await readFile(p, "utf8")) as Record<string, unknown>;
+    } finally {
+      await rm(p, { force: true });
+    }
+  }
+
+  it("T-2235 C1 끈 스킬이 위자드 값과 같은 저장에 들어간다", async () => {
+    const out = await saved({}, { weather: false });
+    expect(out["skills"]).toEqual({ disabled: ["weather"] });
+    expect(out["defaultModel"]).toBe("m");
+  });
+
+  it("T-2235 C2 켠 이름만 빠지고 모르는 이름·형제 키·최상위 키는 남는다", async () => {
+    const out = await saved(
+      { skills: { disabled: ["weather", "모르는이름"], other: 1 }, unknownTop: { a: true } },
+      { weather: true },
+    );
+    expect(out["skills"]).toEqual({ disabled: ["모르는이름"], other: 1 });
+    expect(out["unknownTop"]).toEqual({ a: true });
+  });
+
+  it("T-2235 C3 바꾼 것이 없으면 끈 목록이 그대로이고, 없던 skills 키가 생기지 않는다", async () => {
+    for (const switches of [undefined, {}]) {
+      expect((await saved({ skills: { disabled: ["github"] } }, switches))["skills"]).toEqual({ disabled: ["github"] });
+      expect(await saved({}, switches)).not.toHaveProperty("skills");
+    }
+  });
+
+  it("T-2235 C4 여러 이름이 한 번에 반영된다", async () => {
+    const out = await saved({ skills: { disabled: ["b"] } }, { a: false, b: true, c: false });
+    expect(new Set((out["skills"] as { disabled: string[] }).disabled)).toEqual(new Set(["a", "c"]));
+  });
+
+  it("T-2235 C5 설정이 깨져 저장이 거부되면 스위치만 따로 쓰이지 않는다", async () => {
+    const p = tmpPath();
+    await writeFile(p, "{ broken");
+    try {
+      await expect(saveWizardConfig(p, written, { weather: false })).rejects.toThrow();
+      expect(await readFile(p, "utf8")).toBe("{ broken");
+    } finally {
+      await rm(p, { force: true });
+    }
+  });
+});

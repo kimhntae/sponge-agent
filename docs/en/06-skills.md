@@ -30,6 +30,47 @@ Three locations are searched; when names collide, the later one wins:
 
 Bundled skills are readable in any conversation without an approval prompt, and the agent cannot modify or delete them (not even through approval or bypass). To change one, override it with a user skill or a project skill.
 
+### Turning bundled skills on and off
+
+Bundled skills are the skills that ship with sponge. The `/skills` picker calls them "Built-in skills", while `sponge setup`, command replies and lists say "bundled"; they are the same.
+
+Turn off a bundled skill you do not use from the CLI, from Telegram (the owner's 1:1 conversation) or in the bundled skills step of `sponge setup`. Wherever you do it, it applies from the next turn, without a restart, to every project and channel.
+
+```
+/skills off weather
+/skills on weather
+```
+
+In Telegram you send the same two commands ([05-telegram.md](05-telegram.md)). In the CLI you can also do it in the `/skills` picker: press **Space** on a row in the "Built-in skills" section.
+
+```
+── Built-in skills ──   [x] on · [ ] off · [-] needs setup
+  [-] calendar                  View and create Google Calendar events
+  [x] github                    Work with GitHub issues, PRs and CI runs
+> [-] notion                    Search and read your Notion pages
+  [x] weather                   Current weather and short forecasts for a place
+  notion — missing env var NOTION_API_KEY (not used for now)
+```
+
+| Mark | Meaning |
+|---|---|
+| `[x]` | On |
+| `[ ]` | Off |
+| `[-]` | Needs setup — a program or environment variable is missing, so it is not used for now. Space leaves it alone |
+
+Move the cursor to a `[-]` row to see what is missing, on up to two lines under the list (longer text ends in `…` on the second line; a very short screen gets one line). On a narrow screen the legend moves under the key hint, and on a short screen it may be left out. The bundled skills step of `sponge setup` looks the same.
+
+A row whose skill is replaced by a shared or project skill of the same name says so. Enter fills `/name ` into the input box, as for other skills.
+
+- A skill that is off is left out of the skill list in the system prompt, and an agent that asks for it is told that the owner turned it off. Scheduled runs behave the same way
+- Calling a skill that is off as `/name` in the CLI or in Telegram does not run the model — it shows right away that the skill is off and the command that turns it on. The Telegram reply can also appear in a group, so it names where the command works (the owner's 1:1 conversation or the CLI)
+- The environment variables the skill asks for in `requires.env` are also taken out of the agent's shell, unless another skill that is on asks for the same variable. A shell that is already running is started again once, at the next command, which resets its working folder and shell variables. After you turn the skill back on, the variables are there from the next new shell
+- Only bundled skills can be turned on and off. A user or project skill of the same name stays in use
+- Turning off `web-access` shows a warning — the order for using search, page reading and the browser, and when to stop at a blocked site, is written in this skill. The web tools themselves stay on
+- `/skills list` in the CLI and `/skills` in Telegram show the bundled skills that are off, and those not used because a requirement is missing, with the reason (missing programs or environment variables)
+
+The names are saved in `skills.disabled` in the config file ([01-installation.md](01-installation.md)).
+
 ---
 
 ## SKILL.md format
@@ -198,10 +239,10 @@ A draft that is not approved is cleaned up 7 days after it was last modified —
 
 | Command | Action |
 |---|---|
-| `/skills` | Skill picker — ↑↓ to select. Enter: for an active skill, fills the input with `/name `; for a draft (`✎ draft`), shows its full text and the approve command. A skill that is off because it has no approval record is marked `⚠ approval needed`. Esc to close |
-| `/skills list` | Active skills + drafts awaiting approval (text). The shared and bundled skills the model also uses are listed too, marked `(shared · read-only)` or `(bundled · read-only)`, but cannot be approved or deleted (the picker shows the project tier only) |
+| `/skills` | Skill picker — ↑↓ to select. Enter: for an active skill, fills the input with `/name `; for a draft (`✎ draft`), shows its full text and the approve command. A skill that is off because it has no approval record is marked `⚠ needs approval`. In the "Built-in skills" section below them, Space turns a skill on or off ([Turning bundled skills on and off](#turning-bundled-skills-on-and-off)). Esc to close |
+| `/skills list` | Active skills + drafts awaiting approval (text). The shared and bundled skills the model also uses are listed too, marked `(shared · read-only)` or `(bundled · read-only)`, but cannot be approved or deleted (the picker shows project skills and bundled skills, not shared ones) |
 | `/skills show <name>` | Full text of a skill — the draft if one exists, otherwise the active skill, otherwise a shared or bundled skill the list shows, marked read-only (the output indicates which) |
-| `/skills new <name>` | Request a conversation-based draft |
+| `/skills new <name> [purpose]` | Request a conversation-based draft. Text after the name is passed along as what the skill is for |
 | `/skills approve <name>` | Activate the draft — for an existing skill only `SKILL.md` changes (the previous `SKILL.md` goes to `.trash/`) and its scripts and reference files stay. The approval line is followed by the same list as `/skills list` |
 | `/skills approve <name> --user` | Activate it and copy its SKILL.md to `~/.sponge/shared/skills/<name>/` (only SKILL.md is copied; if the name already exists there, only the copy fails) |
 | `/skills delete <name>` | Remove an active skill (moved to `.trash/` — recoverable) |
@@ -252,6 +293,7 @@ conversation works the same way: the agent looks at the metadata (name, descript
 1. Scan the bundled `skills/` + `~/.sponge/shared/skills/` + the project `skills/` directories (later ones win)
 2. `metadata.sponge.requires.bins` → check that each is executable on PATH
 3. `metadata.sponge.requires.env` → check that `process.env[key]` is non-empty
-4. Load only the skills that pass the conditions
+4. Leave out the [bundled skills that are turned off](#turning-bundled-skills-on-and-off), and load only the skills that pass the conditions
 5. The system prompt receives only each skill's name and description + an instruction to "read the instructions with `skill_view` before use" (the body is not inlined; the skill's folder location is in the `skill_view` result)
+   - When this list is over 8,000 characters, a `skills.list.over_budget` warning is written to the Gateway log (once each time the size changes). The list is still sent in full; to shrink it, shorten skill descriptions
 6. The per-run assembly (ProjectContextService) injects them, including the current project's skill tier

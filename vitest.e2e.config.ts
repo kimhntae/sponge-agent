@@ -12,6 +12,10 @@ export default defineConfig({
     // (2026-12-02, 12코어 macOS·AC 전원, 번갈아 각 3회, 시작 1분 부하 3.2~3.6). 그 전에는 가장 긴 파일 하나가 전체 시간을 정해
     // 2·4·6 이 같았다(2026-11-26). CI 기계에서는 재지 않아 2 그대로다. `SPONGE_VITEST_WORKERS` 가 있으면 그 값.
     maxWorkers: vitestWorkers(process.env.SPONGE_VITEST_WORKERS, process.env.CI ? 2 : 4),
+    // vmForks 는 끝난 파일의 vm 컨텍스트를 놓지 않아 워커 힙이 파일마다 약 44MB 씩 쌓인다(2026-12-28 실측). 파일이 끝났을 때 힙이 이 값 이상이면
+    // 워커를 새로 띄운다. 기본값(총 메모리 ÷ 워커 수)은 Node 힙 한도(CI 약 2GB)보다 커서 교체 전에 OOM 이 났다. 1GB 는 그 한도의 절반이고
+    // CI 워커 2 를 곱해도 약 2GB 라 러너 메모리(힙 한도로 미루어 약 8GB) 안에 든다.
+    vmMemoryLimit: "1GB",
     testTimeout: 120_000,
     // Processes the tests spawn (`bin/sponge.js` runs `node --import tsx`) must not read or write the shared tsx transform cache:
     // tsx lists the whole cache directory at start-up and scans it for every module, so a cache grown by many worktrees slows every spawn.

@@ -171,7 +171,7 @@ Requests an agent run. It sends an `accepted` response as soon as the request is
 | `timeoutMs` | — | Timeout (milliseconds) |
 | `maxAttempts` | — | Maximum number of model fallback attempts |
 
-Fields not in this table (`runId`, `projectId`, `models`, and so on) are ignored (not refused). To choose models, use `models` on `chat.send`.
+Fields not in this table (`runId`, `projectId`, `models`, and so on) are ignored (not refused). To choose models, use `models` on `chat.send`. An address in a message sent with `agent` does not count as one the user typed: once web text was read in the conversation, opening it asks for approval.
 
 ```json
 // request
@@ -296,6 +296,12 @@ If the project of the session key was deleted and is no longer registered, the s
 { "ok": false, "reason": "project-deleted", "projectId": "…", "text": "…" }
 ```
 
+If `message` calls a bundled skill the owner turned off as `/name`, `chat.send` does not run and answers as follows. No model is used, and `text` is the sentence to show, with the command that turns the skill on:
+
+```json
+{ "ok": false, "reason": "skill-turned-off", "name": "…", "text": "…" }
+```
+
 An `agent` event goes once to each of: the connection that submitted the run, the connections that opened the run's session key, and the connections whose session key points at the run's conversation (`sessionId`) right now — so a run no connection submitted (such as your own Telegram 1:1) still reaches the connections showing the same conversation. Late events of a run that already ended are not sent.
 
 The payload of each `agent` event has `runId`, `sessionId`, `sessionKey`, `at` (timestamp), `stream` (event kind), and `data`. The fields in the table are inside `data`:
@@ -350,17 +356,18 @@ When `sessions.reset` or `sessions.resume` succeeds, the session's **other windo
 
 ### `skill.new`
 
-Used by the CLI's `/skills new <name>`. This method is registered only when the Gateway is assembled to be able to write the skill-draft sentence — call it only when `skill.new` is in `features.methods` of `hello-ok`; otherwise it answers `unknown method`. It puts the user turn "draft the skill `<name>` from this conversation" into the session and runs it.
+Used by the CLI's `/skills new <name> [purpose]`. This method is registered only when the Gateway is assembled to be able to write the skill-draft sentence — call it only when `skill.new` is in `features.methods` of `hello-ok`; otherwise it answers `unknown method`. It puts the user turn "draft the skill `<name>` from this conversation" into the session and runs it.
 The Gateway writes the sentence: it names a tool, and only the Gateway knows the name the session's model calls that tool by.
 
 | Field | Required | Description |
 |-------|:--------:|-------------|
 | `sessionKey` | ✅ | The session key |
 | `name` | ✅ | The skill name to draft (an empty or whitespace-only string is rejected) |
+| `purpose` | — | What the user wrote about the skill (string). Only the ends are trimmed; it goes after the instruction, unchanged, at the very end of the turn. Absent or whitespace-only: the draft is asked for by name alone. A Gateway of an earlier release that does not know this field ignores it without an error |
 
 ```json
 { "type": "req", "id": "7", "method": "skill.new",
-  "params": { "sessionKey": "project:daily:cli:main", "name": "deploy-check" } }
+  "params": { "sessionKey": "project:daily:cli:main", "name": "deploy-check", "purpose": "a skill that runs health checks before a deploy" } }
 ```
 
 The response and events are those of [`chat.send`](#chatsend) (accepted → final, `agent` events, `project-deleted` for a deleted project). The run uses the default model and is not blocked with `default-model-mismatch`.
@@ -948,7 +955,8 @@ Except for `list` and `trash`, `name` (or `entry` for `restore`) is also require
 //             "entries": [{ "name": "github", "tier": "active", "description": "..." },
 //                         { "name": "deploy-check", "tier": "pending", "description": "..." }],
 //             "needsReapproval": [], "approvalRecordNewer": false,
-//             "catalog": [{ "name": "github", "description": "...", "source": "project" }, { "name": "web-access", "description": "...", "source": "bundled" }] }
+//             "catalog": [{ "name": "github", "description": "...", "source": "project" }, { "name": "web-access", "description": "...", "source": "bundled" }],
+//             "builtin": [{ "name": "weather", "description": "...", "enabled": true, "missingBins": [], "missingEnvs": [] }] }
 // catalog is every skill the session's model sees — project, shared (shared/skills), and bundled, one per name
 // (the project tier wins) and only those that pass gating. source is the tier it was read from (project, user = shared/skills, bundled).
 // The CLI's /help skill list and / autocompletion use it, and /skills list and Telegram /skills append the user and bundled ones as read-only lines.
@@ -957,6 +965,9 @@ Except for `list` and `trash`, `name` (or `entry` for `restore`) is also require
 // Approving (skill.approve) removes them.
 // approvalRecordNewer is true when a newer sponge wrote the approval record: then every active skill is off and in
 // needsReapproval, and approve, delete and restore are refused — the lists say why instead of offering /skills approve.
+// builtin is every bundled skill, whatever its state. enabled is false when the owner turned it off, missingBins and
+// missingEnvs name the missing programs and environment variables (never their values), and shadowedBy ("project", "user")
+// is the tier whose skill of the same name is used instead.
 // entries is for the CLI skill picker. Entries whose frontmatter cannot be read are kept without a description —
 // because the user must be able to view even a broken draft with show. The active/pending arrays are kept for the text list.
 // Every list call lazily sweeps expired (TTL 7 days) .pending drafts — no separate cleanup command is needed.
@@ -996,6 +1007,19 @@ must pass the injection scan, which is the same check the skill loader uses. The
 there is no reason to skip the check.
 The `skill_create` and `skill_update` tools the model uses can write only to `.pending/`,
 and because the loader does not scan dot-prefixed directories, a draft without approval cannot enter the catalog.
+
+#### `skill.setEnabled`
+
+Turns one bundled skill on or off. It is saved in `skills.disabled` in the config file and applies to every project from the next turn, without a restart.
+
+```json
+{ "type": "req", "id": "28", "method": "skill.setEnabled",
+  "params": { "sessionKey": "...", "name": "weather", "enabled": false } }
+// response: { "name": "weather", "description": "...", "enabled": false, "missingBins": [], "missingEnvs": [], "changed": true }
+// The same shape as a builtin item of skill.list, plus changed — false when it was already in that state.
+// enabled must be a boolean, and a name that is not a bundled skill is rejected. If the config file is corrupt or was
+// written by a newer sponge, nothing is saved and an error is returned.
+```
 
 **No tool corresponding to delete or restore is given to the model** — both are exclusive to this RPC (the human's
 `/skills delete` and `/skills restore`).

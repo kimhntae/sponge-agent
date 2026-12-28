@@ -111,6 +111,22 @@ export async function gatewayProcesses(): Promise<number[]> {
   return pids((await run("/usr/bin/pgrep", ["-f", "entrypoints/gateway"])).stdout);
 }
 
+/**
+ * 도는 서비스의 두 프로세스: launchd 가 띄운 주 프로세스(`bin/sponge.js gateway run`)와 그 자식 Gateway(T-2304). launchd 의 `pid` 는
+ * 앞의 것이고, 포트·pid 파일·`status` 의 pid 는 뒤의 것이다. 둘 다 있지 않으면 undefined.
+ */
+export async function serviceProcesses(): Promise<{ readonly main: number; readonly gateway: number } | undefined> {
+  const view = await service();
+  if (view?.state !== "running" || view.pid === undefined) return undefined;
+  const children = pids((await run("/usr/bin/pgrep", ["-P", String(view.pid), "-f", "entrypoints/gateway"])).stdout);
+  return children.length === 1 ? { main: view.pid, gateway: children[0]! } : undefined;
+}
+
+/** 도는 서비스의 Gateway pid. 주 프로세스가 막 떠서 아직 Gateway 를 낳지 않았으면 기다린다. */
+export async function serviceGateway(): Promise<number> {
+  return (await until("서비스의 주 프로세스가 Gateway 를 띄웠다", 10_000, serviceProcesses)).gateway;
+}
+
 export async function parentOf(pid: number): Promise<number> {
   return Number((await run("/bin/ps", ["-o", "ppid=", "-p", String(pid)])).stdout.trim());
 }

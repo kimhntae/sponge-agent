@@ -15,7 +15,7 @@ import type { UsageScreenModel } from "../usage-screen.js";
 import type { SkillCatalogEntry } from "../slash-handler.js";
 import type { ConversationIndicators, ProjectPrompt } from "./repl-reducer.js";
 import type { ConversationChange } from "../ws-repl-client.js";
-import type { SkillPickerEntry } from "./SkillPicker.js";
+import type { BuiltinPickerEntry, SkillPickerEntry } from "./SkillPicker.js";
 import type { SessionPickerEntry } from "./SessionPicker.js";
 import type { ChatEntry } from "./ChatLog.js";
 
@@ -46,6 +46,8 @@ export type ReplEvents = {
   sessionCleared: [why?: ConversationChange, indicators?: ConversationIndicators];
   modelsReceived: [models: ModelProfileEntry[], openPicker: boolean];
   skillsReceived: [skills: SkillPickerEntry[]];
+  /** A built-in skill was switched; an open skill picker redraws that row. */
+  skillSwitched: [skill: BuiltinPickerEntry];
   sessionsReceived: [sessions: SessionPickerEntry[]];
   projectPrompt: [prompt: ProjectPrompt];
   /** The screen moves to a conversation with these lines (T-1228); absent `why` is this window's `/resume`. */

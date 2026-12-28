@@ -34,7 +34,7 @@
  *   errors in bash and never run; they count too, which can only refuse more.
  * - The word after `<>` (also `N<>`): bash opens it for reading and writing and creates it (T-797) —
  *   `echo x <>f` makes `f`. Unlike `>&` there is no descriptor form, so `<>2` names the file `2`.
- * - The operands of a piece whose first word writes its operands (`tee` — `writesOperands` in the vocabulary), flags excluded.
+ * - The operands of a piece whose first word writes its operands (`tee` — `readWrittenOperands`), flags excluded.
  * - The value of a writing option the vocabulary marks as naming the file written (`curl -o f`, `--output=f`,
  *   `wget -O f` — `readFlagWrittenFiles`, T-1696, T-1697), and the file operands a writing flag edits in place
  *   (`sed -i s/a/b/ f`, the script told apart — `readOperandWrittenFiles`, T-1698), with the command read behind
@@ -68,15 +68,22 @@
  *   of parentheses used. A backtick ends at the next backtick, as in the shell. The piece records whether such
  *   a part moves the shell (`hiddenMove`).
  * - This is a small lexer, not a shell parser: anything it does not understand ends up as an ordinary word.
+ *   `mayMisreadShellText` tells whether a command holds one of the places where that can hide what runs (T-2284).
  */
 import type {
   ShellArgumentWord,
+  ShellCommandReading,
   ShellCommandWord,
   ShellPiece,
   ShellWord,
 } from "../../contracts/security/shell-reading.js";
 import { isHarmlessAbsolutePath, resolveLiteralPath } from "./literal-path.js";
-import { readCommandPosition, readFlagWrittenFiles, readOperandWrittenFiles, writesOperands } from "./shell-command-reading.js";
+import {
+  readCommandPosition,
+  readFlagWrittenFiles,
+  readOperandWrittenFiles,
+  readWrittenOperands,
+} from "./shell-command-reading.js";
 
 // The result shapes live in contracts so the policy context can carry a reading (T-1585).
 export type { ShellArgumentWord, ShellCommandWord, ShellWord };
@@ -230,13 +237,14 @@ function readWritePieces(command: string): WritePiece[] {
         words.push(word);
       }
     }
+    const reading = readCommandPosition(words);
     const first = words[0];
-    if (first?.literal && writesOperands(first.text)) {
-      for (const operand of words.slice(1)) {
-        if (!operand.text.startsWith("-")) writeTargets.push(operand);
-      }
+    // Only a first word that is the bare name: `/usr/bin/tee` and `env tee` are left to the checks that read the
+    // command position themselves, since every reader of these targets would change with them (T-1826 D2).
+    if (first?.literal && first.text === reading.name) {
+      for (const { word, dashWord } of readWrittenOperands(reading)) if (!dashWord) writeTargets.push(word);
     }
-    writeTargets.push(...optionValueTargets(words));
+    writeTargets.push(...optionValueTargets(reading));
     pieces.push({ words, writeTargets, nestedWriteTargets, hiddenMove, source, piped, unread });
   }
   return pieces;
@@ -253,8 +261,7 @@ function readWritePieces(command: string): WritePiece[] {
  * `-` (standard output) names no file. The file operands a writing flag edits in place (`sed -i s/a/b/ f` —
  * `readOperandWrittenFiles`, T-1698) follow the values; each is its own word.
  */
-function optionValueTargets(words: readonly ShellWord[]): ShellWord[] {
-  const reading = readCommandPosition(words);
+function optionValueTargets(reading: ShellCommandReading<ShellWord>): ShellWord[] {
   return [...readFlagWrittenFiles(reading), ...readOperandWrittenFiles(reading)].flatMap((file): ShellWord[] => {
     if (file.text === "-" || file.text === "") return [];
     if (file.text === file.word.text) return [file.word];
@@ -387,6 +394,35 @@ function readArgumentsAgain(command: string, programText: boolean): ShellArgumen
   return readings;
 }
 
+/** Inside a `${` read up to the first `}`: what the shell may end elsewhere, or runs. */
+const EXPANSION_READ_SHORT = /['"`]|\\$|\$[({]|[<>]\(/;
+/** What runs in a heredoc body whose delimiter is not quoted, `${…}` included. */
+const RUNS_IN_BODY = /\$\(|`/;
+
+/**
+ * Whether the argument reading may have taken text the shell runs for a part of a word or a heredoc body (T-2284).
+ * The words stay as they are; a reader that lets something pass because of what a command is asks this first.
+ * True for:
+ * - a `#` that starts a word: the shell stops there, this reading goes on, so `# it's` opens a quote and `# <<X` a
+ *   heredoc that are not there;
+ * - a quote that never closes, and `$'…'` closed right after a backslash (`$'a\'b'` goes on in the shell);
+ * - `$[` outside quotes: `$[1<<2]` is old arithmetic, not a heredoc. `((a<<2))` too;
+ * - a `${…}` that this reading ends at the first `}` though the shell may go on, or whose inside runs something (T-2286):
+ *   one with a quote, a substitution, another `${` or `\}` in it (`EXPANSION_READ_SHORT`). Inside double quotes, where
+ *   substitutions are read, only one with a quote in it;
+ * - a backtick substitution with a backslash the shell drops before it reads the inside (`` `echo \\'` `` runs `echo \'`),
+ *   or with a quote that takes in the closing backtick;
+ * - a `$(…)` that holds a `case` (its `)` is taken for the end) or a parenthesis in a heredoc body;
+ * - a heredoc delimiter that is not one plain or wholly quoted word (`<<\EOF`, `<<E"OF"`): the end of the body is not
+ *   found, so the commands after it look like the body.
+ *
+ * A heredoc body is text, so there these count only when what was read takes in something that runs: the text after the
+ * body, or a substitution in it. Too often true is fine (`$'a\\'` is read correctly).
+ */
+export function mayMisreadShellText(command: string): boolean {
+  return tokenize(command, "arguments").misread;
+}
+
 function commandPieces(lexed: Lexed, reading: "commands" | "arguments"): ShellArgumentWord[][] {
   return commandReadings(lexed, reading).map((piece) => piece.words);
 }
@@ -455,6 +491,8 @@ type Lexed = {
   readonly end: number;
   /** A nested read met its closing character before the end of the command. */
   readonly closed: boolean;
+  /** Command and argument readings: see `mayMisreadShellText`. Substitutions read inside count. */
+  readonly misread: boolean;
 };
 
 /**
@@ -467,7 +505,7 @@ type Lexed = {
 function tokenize(command: string, reading: Reading = "writes", start = 0, stop?: ")" | "`"): Lexed {
   const commands = reading !== "writes";
   const tokens: Token[] = [];
-  const pendingHeredocs: { delimiter: string; stripTabs: boolean; owner: number }[] = [];
+  const pendingHeredocs: { delimiter: string; stripTabs: boolean; quoted: boolean; owner: number }[] = [];
   const heredocBodies = new Map<number, string>();
   const nested = new Map<number, ShellArgumentWord[][]>();
   const nestedWrites = new Map<number, ShellWord[]>();
@@ -487,7 +525,20 @@ function tokenize(command: string, reading: Reading = "writes", start = 0, stop?
   let i = start;
   /** Command and argument readings: index just past the last heredoc body seen so far (-1 when none). */
   let bodyEnd = -1;
+  /** Whether the shell runs the substitutions in that body: its delimiter is not quoted. */
+  let bodyRuns = false;
+  let misread = false;
 
+  /** Notes a quote that opens at `open` and was read up to `end` (`mayMisreadShellText`). */
+  const noteQuote = (open: number, end: number, complete: boolean): void => {
+    if (open >= bodyEnd) misread ||= !complete;
+    else misread ||= end > bodyEnd || RUNS_IN_BODY.test(command.slice(open, end));
+  };
+  /** Notes an expansion or a substitution read from `open` up to `end`; `unsure` when the shell may read it otherwise. */
+  const noteExpansion = (open: number, end: number, unsure: boolean): void => {
+    if (open >= bodyEnd) misread ||= unsure;
+    else misread ||= end > bodyEnd || (bodyRuns && unsure);
+  };
   const endWord = (): void => {
     if (started) {
       tokens.push({
@@ -522,6 +573,10 @@ function tokenize(command: string, reading: Reading = "writes", start = 0, stop?
     const innerReading = reading === "writes" ? "commands" : reading;
     const lexed = tokenize(command, innerReading, from, closer);
     const pieces = commandPieces(lexed, innerReading);
+    misread ||= lexed.misread;
+    const holdsCase = lexed.tokens.some((token) => token.kind === "word" && token.text === "case");
+    const unsure = closer === "`" ? backtickReadsOtherwise(command, from, lexed.end) : !lexed.closed || holdsCase;
+    noteExpansion(from, lexed.end, unsure);
     nested.set(separators, [...(nested.get(separators) ?? []), ...pieces]);
     inner = [...inner, ...pieces];
     i = lexed.end;
@@ -602,17 +657,23 @@ function tokenize(command: string, reading: Reading = "writes", start = 0, stop?
    */
   const markHeredocBodies = (): void => {
     let end = i;
+    const outerEnd = bodyEnd;
+    if (pendingHeredocs.length > 0) bodyRuns = pendingHeredocs.some(({ quoted }) => !quoted);
     while (pendingHeredocs.length > 0) {
       const { delimiter, stripTabs } = pendingHeredocs.shift()!;
       end = heredocBodyEnd(command, end, delimiter, stripTabs);
       bodyEnd = end;
     }
+    // A `<<` in a body opens nothing: what it took past the end of that body are commands.
+    if (i <= outerEnd && end > outerEnd) misread = true;
   };
 
   while (i < command.length && !closed) {
     const c = command[i]!;
     const next = command[i + 1];
+    if (c === "#" && !started && i >= bodyEnd) misread = true;
     if (commands && c === stop && (stop === "`" || groupDepth === 0)) {
+      if (i < bodyEnd) misread = true;
       closed = true;
       i += 1;
     } else if (c === " " || c === "\t") {
@@ -640,10 +701,16 @@ function tokenize(command: string, reading: Reading = "writes", start = 0, stop?
       }
     } else if (c === "'") {
       const end = command.indexOf("'", i + 1);
+      const escapedEnd = command[i - 1] === "$" && command[end - 1] === "\\";
+      noteQuote(i, end === -1 ? command.length : end + 1, end !== -1 && !escapedEnd);
       text += command.slice(i + 1, end === -1 ? command.length : end);
       started = true;
       i = end === -1 ? command.length : end + 1;
     } else if (c === '"') {
+      const open = i;
+      /** `${` open at this place, and whether a quote stood in one: there it quotes, or ends nothing. */
+      let expansions = 0;
+      let quoteInside = false;
       started = true;
       i += 1;
       while (i < command.length && command[i] !== '"') {
@@ -668,6 +735,9 @@ function tokenize(command: string, reading: Reading = "writes", start = 0, stop?
           continue;
         }
         if (d === "$" && takeHomePrefix()) continue;
+        if (d === "$" && command[i + 1] === "{") expansions += 1;
+        else if (d === "}" && expansions > 0) expansions -= 1;
+        else if (d === "'" && expansions > 0) quoteInside = true;
         if (d === "$" || d === "`") {
           literal = false;
           if (d === "$" && command[i + 1] === "(") {
@@ -684,7 +754,9 @@ function tokenize(command: string, reading: Reading = "writes", start = 0, stop?
         text += d;
         i += 1;
       }
+      const complete = !closed && i < command.length && expansions === 0 && !quoteInside;
       if (!closed) i += 1;
+      noteQuote(open, Math.min(i, command.length), complete);
     } else if (c === "`" && commands) {
       readSubstitution(i + 1, "`");
     } else if (c === "`") {
@@ -703,18 +775,22 @@ function tokenize(command: string, reading: Reading = "writes", start = 0, stop?
       // Parameter expansion is one word — its braces do not end the piece.
       const close = command.indexOf("}", i + 2);
       const end = close === -1 ? command.length : close + 1;
+      const inside = command.slice(i + 2, close === -1 ? command.length : close);
+      noteExpansion(i, end, i < bodyEnd ? RUNS_IN_BODY.test(inside) : close === -1 || EXPANSION_READ_SHORT.test(inside));
       text += command.slice(i, end);
       literal = false;
       started = true;
       i = end;
     } else if (c === "$") {
       if (takeHomePrefix()) continue;
+      if (next === "[") misread = true;
       literal = false;
       started = true;
       text += c;
       i += 1;
     } else if (commands && (c === "(" || c === "{" || c === "}")) {
       if (c === "(") groupDepth += 1;
+      if (c === "(" && stop === ")" && i < bodyEnd) misread = true;
       separate(1, false);
     } else if (commands && c === ")") {
       if (groupDepth > 0) groupDepth -= 1;
@@ -783,11 +859,13 @@ function tokenize(command: string, reading: Reading = "writes", start = 0, stop?
         // noted (without moving past it) so the body lines can be marked.
         tokens.push({ kind: "other-redirect" });
         i += 2;
-        const { delimiter, stripTabs } = readHeredocDelimiter(command, i);
-        if (delimiter !== undefined) pendingHeredocs.push({ delimiter, stripTabs, owner: separators });
+        const { delimiter, stripTabs, quoted, whole } = readHeredocDelimiter(command, i);
+        // Two parentheses deep it is a shift: `((a<<2))`.
+        if (i >= bodyEnd && (!whole || groupDepth >= 2)) misread = true;
+        if (delimiter !== undefined) pendingHeredocs.push({ delimiter, stripTabs, quoted, owner: separators });
       } else if (next === "<") {
-        const { delimiter, stripTabs, next: after } = readHeredocDelimiter(command, i + 2);
-        if (delimiter !== undefined) pendingHeredocs.push({ delimiter, stripTabs, owner: separators });
+        const { delimiter, stripTabs, quoted, next: after } = readHeredocDelimiter(command, i + 2);
+        if (delimiter !== undefined) pendingHeredocs.push({ delimiter, stripTabs, quoted, owner: separators });
         i = after;
       } else if (next === ">") {
         // `<>` opens its operand for reading and writing, creating it (T-797).
@@ -805,23 +883,37 @@ function tokenize(command: string, reading: Reading = "writes", start = 0, stop?
     }
   }
   endWord();
-  return { tokens, heredocBodies, nested, nestedWrites, nestedUnread, subshells, end: i, closed };
+  return { tokens, heredocBodies, nested, nestedWrites, nestedUnread, subshells, end: i, closed, misread };
 }
 
 /**
  * The heredoc delimiter after `<<` (`from` is just past it): `-` for tab stripping, blanks, then the word,
- * optionally quoted. `next` is the index past what was read (past the `-` and blanks when no word follows).
+ * optionally quoted. `next` is the index past what was read (past the `-` and blanks when no word follows). `whole`
+ * tells that the delimiter the shell takes is the one read: no quote or backslash inside the word, nothing after it.
  */
 function readHeredocDelimiter(
   command: string,
   from: number,
-): { readonly delimiter?: string; readonly stripTabs: boolean; readonly next: number } {
+): { readonly delimiter?: string; readonly stripTabs: boolean; readonly quoted: boolean; readonly whole: boolean; readonly next: number } {
   let i = from;
   const stripTabs = command[i] === "-";
   if (stripTabs) i += 1;
   while (command[i] === " " || command[i] === "\t") i += 1;
   const match = HEREDOC_DELIMITER.exec(command.slice(i));
-  return match ? { delimiter: match[2]!, stripTabs, next: i + match[0].length } : { stripTabs, next: i };
+  if (!match) return { stripTabs, quoted: false, whole: false, next: i };
+  const next = i + match[0].length;
+  const whole = !/[\\`]/.test(match[2]!) && !/[^\s;&|<>)]/.test(command[next] ?? "");
+  return { delimiter: match[2]!, stripTabs, quoted: match[1] !== "", whole, next };
+}
+
+/**
+ * Whether the shell reads the backtick substitution whose inside starts at `from` otherwise than up to `end`: it ends at
+ * the first backtick without a backslash, quotes or not, and drops one layer of backslashes before it reads the inside.
+ */
+function backtickReadsOtherwise(command: string, from: number, end: number): boolean {
+  let i = from;
+  while (i < command.length && command[i] !== "`") i += command[i] === "\\" ? 2 : 1;
+  return i + 1 !== end || /\\[\\`$"]/.test(command.slice(from, i));
 }
 
 /** Index just past the heredoc body that starts at `from`: past its delimiter line, or the end of the command. */

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { needsSetup } from '../../platform/config/wizard-config-store.js';
 import { getDefaultConfigPath } from '../../platform/config/default-paths.js';
 import { setupBlockedByConfig } from '../../platform/config/config-file.js';
-import { resolveTsxCli } from './commands/gateway-process.js';
+import { tsLaunch } from '../../platform/process/ts-launch.js';
 import { resolveLocale } from '../../core/locale/resolve-locale.js';
 import { loadLocale } from '../../platform/locale/os-locale.js';
 import { spongeText } from './sponge-text.js';
@@ -18,48 +18,51 @@ import { FIRST_PROJECT_BLOCKED, FIRST_PROJECT_CANCELLED } from './commands/first
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const [,, command = 'help'] = process.argv;
+const [,, command = 'help', ...rest] = process.argv;
+
+// The commands `sponge` runs. One added here is covered by `--help` with no more work.
+const COMMANDS: ReadonlyMap<string, () => Promise<void>> = new Map([
+  ['chat', runChat],
+  ['setup', runSetup],
+  ['security', runSecurity],
+  ['project', runProject],
+  ['gateway', runGateway],
+  ['doctor', runDoctor],
+  ['--version', runVersion],
+  ['-v', runVersion],
+]);
+const HELP_WORDS: readonly string[] = ['help', '--help', '-h'];
+
+// Asking how a command works must not run it (T-2317): `--help` or `-h` anywhere after a known command shows its usage.
+// Only the exact word counts, so a quoted description that merely contains it is still a description.
+const helpAsked = COMMANDS.has(command) && rest.some((arg) => arg === '--help' || arg === '-h');
 
 // The display language is settled once here, before any output — the help text included. It never throws:
 // a missing or broken config falls back to the OS locale.
 // `--version` prints no copy, so it takes the neutral default without touching the config or the OS.
-const { locale } = isVersionFlag(command)
+const { locale } = isVersionFlag(command) && !helpAsked
   ? { locale: resolveLocale(undefined, undefined) }
   : await loadLocale(getDefaultConfigPath());
 const text = spongeText(locale);
 
-switch (command) {
-  case 'chat':
-    await runChat();
-    break;
-  case 'setup':
-    await runSetup();
-    break;
-  case 'security':
-    await runSecurity();
-    break;
-  case 'project':
-    await runProject();
-    break;
-  case 'gateway':
-    await runGateway();
-    break;
-  case 'doctor':
-    await runDoctor();
-    break;
-  case '--version':
-  case '-v':
-    await runVersion();
-    break;
-  case 'help':
-  case '--help':
-  case '-h':
-    printHelp();
-    break;
-  default:
-    process.stderr.write(text.entry.unknownCommand(command));
-    printHelp(process.stderr);
-    process.exitCode = 1;
+const run = COMMANDS.get(command);
+if (helpAsked) {
+  printUsage(command);
+} else if (run !== undefined) {
+  await run();
+} else if (HELP_WORDS.includes(command)) {
+  printHelp();
+} else {
+  process.stderr.write(text.entry.unknownCommand(command));
+  printHelp(process.stderr);
+  process.exitCode = 1;
+}
+
+/** The commands with a usage of their own show it; every other one is described by the general help. */
+function printUsage(name: string): void {
+  if (name === 'gateway') process.stdout.write(text.gateway.usage);
+  else if (name === 'project') process.stdout.write(text.project.usage);
+  else printHelp();
 }
 
 async function runVersion(): Promise<void> {
@@ -124,6 +127,7 @@ async function runSetup(): Promise<void> {
   );
   const { runSetupCommand } = await import('./commands/setup.js');
   const { createSetupGatewayPort } = await import('./commands/setup-gateway.js');
+  const { createSetupSkillList } = await import('./commands/setup-skills.js');
   const { createRealGatewayDeps } = await import('./commands/gateway.js');
   const { checkProviderKey, getLiveModelCandidates } = await import('../../app/bootstrap/model-selection.js');
   // The wizard's one channel slot is Telegram: its config section and its owner-claim bot come from the channel.
@@ -136,6 +140,7 @@ async function runSetup(): Promise<void> {
         ...options,
         fetchLiveModels: getLiveModelCandidates,
         checkProviderKey,
+        listBuiltinSkills: createSetupSkillList(getDefaultConfigPath()),
         channelSetup: telegramSetupDescriptor,
         createClaimBot: createTelegramClaimBot,
         randomBytes,
@@ -160,6 +165,13 @@ async function runChat(): Promise<void> {
     }
     process.stderr.write(text.entry.setupNeeded);
     await runSetup();
+    // A wizard that saved nothing (no terminal, cancelled, failed) has already said why: no first project, no Gateway.
+    // Asked of the config again, not of the exit code — a saved config whose run mode failed to apply also ends
+    // non-zero, and chat goes on with that one.
+    if (await needsSetup(getDefaultConfigPath())) {
+      process.exitCode = 1;
+      return;
+    }
     process.stderr.write('\n');
   }
 
@@ -187,6 +199,7 @@ async function runChat(): Promise<void> {
 
   const { runChatFlow } = await import('./commands/chat.js');
   const { createRealGatewayDeps } = await import('./commands/gateway.js');
+  const { runChatCli } = await import('./commands/chat-cli.js');
 
   process.on('SIGINT', () => process.exit(0));
   process.on('SIGTERM', () => process.exit(0));
@@ -195,13 +208,16 @@ async function runChat(): Promise<void> {
     gateway: createRealGatewayDeps(locale),
     earlierNotices: firstProjectNotices,
     runCli: (notices) =>
-      new Promise<number>((resolve) => {
-        const cli = spawn(process.execPath, [resolveTsxCli(), path.join(__dirname, '../cli/index.ts')], {
-          stdio: 'inherit',
-          env: withConnectNotices(childEnv, notices),
-        });
-        cli.on('exit', (code) => resolve(code ?? 0));
-      }),
+      runChatCli(
+        () => {
+          const launch = tsLaunch(path.join(__dirname, '../cli/index.ts'), withConnectNotices(childEnv, notices));
+          return spawn(process.execPath, launch.args, {
+            stdio: 'inherit',
+            env: launch.env,
+          });
+        },
+        { notices, stderr: (line) => process.stderr.write(line), text: text.chat.cliStartFailed },
+      ),
     stderr: (text) => process.stderr.write(text),
   });
 }

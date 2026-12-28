@@ -1,5 +1,6 @@
 import type { StructuredLogger } from "../observability/structured-logger.js";
 import { describeCorruptReason, readConfigFile, updateConfig } from "./config-file.js";
+import { withSkillEnabled } from "./skill-switches.js";
 import { type WizardConfig, isCompleteSetup } from "../../contracts/config/wizard-config.js";
 import { MCP_BRIDGE_PROVIDER_ID, PROVIDER_DESCRIPTORS, isProviderId } from "../../contracts/providers/descriptor.js";
 import { asRecord } from "../../contracts/parse.js";
@@ -108,10 +109,21 @@ function mergeSearchSection(old: unknown, written: WizardSearchSection): Record<
   return merged;
 }
 
-export async function saveWizardConfig(configPath: string, config: WizardConfig): Promise<void> {
+export async function saveWizardConfig(
+  configPath: string,
+  config: WizardConfig,
+  /** Bundled skills switched in the wizard. Names not listed keep what the file says. */
+  skillSwitches: Readonly<Record<string, boolean>> = {},
+): Promise<void> {
   // Merging onto a corrupt config would drop existing keys, so the write is rejected (`ConfigCorruptError`); a
   // config a newer build wrote is not written either (`ConfigNewerError`).
-  await updateConfig(configPath, (existing) => mergeWizardConfig(existing, config));
+  // One write, so the settings and the skill switches are saved together or not at all.
+  await updateConfig(configPath, (existing) =>
+    Object.entries(skillSwitches).reduce(
+      (merged, [name, enabled]) => withSkillEnabled(merged, name, enabled),
+      mergeWizardConfig(existing, config),
+    ),
+  );
 }
 
 /**

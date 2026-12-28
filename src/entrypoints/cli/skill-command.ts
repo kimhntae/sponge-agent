@@ -5,11 +5,16 @@
  * Decisions live here; `refreshSkillCatalog` in `index.ts` only performs the RPC round trip and the output.
  */
 import type { SkillCatalogEntry } from "../../adapters/channels/cli/slash-handler.js";
-import type { SkillPickerEntry } from "../../adapters/channels/cli/components/SkillPicker.js";
+import type { BuiltinPickerEntry, LayerSkillEntry, SkillPickerEntry } from "../../adapters/channels/cli/components/SkillPicker.js";
 import type { CommandText } from "./command-text.js";
 import { asRecord, isRecord } from "../../contracts/parse.js";
 import { approvalDocument, approvalLine } from "../../core/security/approval-display.js";
+import type { BuiltinSkillItem } from "../../contracts/skills/builtin-admin.js";
+import { builtinStateLine } from "../../core/skills/builtin-skill-report.js";
 import type { ReadOnlySkill } from "../../core/skills/read-only-skills.js";
+
+/** The answer to `/skills on|off`, worded as Telegram words it. */
+export { formatSkillSwitched } from "../../core/skills/builtin-skill-report.js";
 
 type SkillsText = CommandText["skills"];
 
@@ -20,17 +25,17 @@ type SkillsText = CommandText["skills"];
  * the text list does; without a readable field every item shows unflagged. While the reply says a newer build wrote
  * the approval record (`approvalRecordNewer`, T-1616), those items carry that mark instead of "needs approval".
  */
-export function parseSkillEntries(payload: Record<string, unknown>): SkillPickerEntry[] {
+export function parseSkillEntries(payload: Record<string, unknown>): LayerSkillEntry[] {
   const raw = payload["entries"];
   if (!Array.isArray(raw)) return [];
   const blocked = namesOf(payload["needsReapproval"]);
   const recordNewer = readApprovalRecordNewer(payload);
-  const entries: SkillPickerEntry[] = [];
+  const entries: LayerSkillEntry[] = [];
   for (const item of raw as unknown[]) {
     if (!isRecord(item)) continue;
     const { name, tier, description } = item;
     if (typeof name !== "string" || (tier !== "active" && tier !== "pending")) continue;
-    const entry: SkillPickerEntry = typeof description === "string" ? { name, tier, description } : { name, tier };
+    const entry: LayerSkillEntry = typeof description === "string" ? { name, tier, description } : { name, tier };
     if (tier === "active" && blocked.has(name)) {
       if (recordNewer) entry.offByNewerRecord = true;
       else entry.needsApproval = true;
@@ -110,6 +115,8 @@ export function chooseSkillListView(entries: readonly SkillPickerEntry[], canSho
  * the model also uses (`readOnlySkills`); they follow the project ones with their tier and no `✓`, since
  * `/skills` cannot approve or delete them. `approvalRecordNewer` (a newer build wrote the approval record, T-1616)
  * adds the line saying why every project skill is off and words the off lines without the approve command.
+ * `builtin` adds the bundled skills that are not in use — turned off, or lacking a requirement — with the reason; the
+ * ones in use are already among `readOnly`.
  * A name is a folder the model may have made, so each is written on one line with nothing hidden (T-2043).
  */
 export function formatSkillList(
@@ -119,6 +126,7 @@ export function formatSkillList(
   needsApproval: readonly string[] = [],
   readOnly: readonly ReadOnlySkill[] = [],
   approvalRecordNewer = false,
+  builtin: readonly BuiltinSkillItem[] = [],
 ): string {
   const blocked = new Set(needsApproval);
   const lines: string[] = [];
@@ -128,11 +136,27 @@ export function formatSkillList(
   if (approvalRecordNewer) lines.push(text.listRecordNewer);
   lines.push(...active.map((n) => (blocked.has(n) ? offLine(approvalLine(n)) : `  ✓ ${approvalLine(n)}`)));
   lines.push(...readOnly.map((s) => (s.source === "user" ? text.listShared(approvalLine(s.name)) : text.listBundled(approvalLine(s.name)))));
+  lines.push(...builtin.flatMap((skill) => builtinStateLine(skill, text)));
   if (pending.length) {
     lines.push("", approvalRecordNewer ? text.listPendingNewer(pending.length) : text.listPending(pending.length));
     lines.push(...pending.map((n) => `  • ${approvalLine(n)}`));
   }
   return lines.join("\n");
+}
+
+/** A bundled skill as a picker row; the picker words what it lacks. */
+export function builtinPickerEntry(skill: BuiltinSkillItem): BuiltinPickerEntry {
+  const unmet = skill.missingBins.length + skill.missingEnvs.length > 0
+    ? { bins: skill.missingBins, envs: skill.missingEnvs }
+    : undefined;
+  return {
+    tier: "builtin",
+    name: skill.name,
+    enabled: skill.enabled,
+    ...(skill.description !== undefined ? { description: skill.description } : {}),
+    ...(unmet !== undefined ? { unmet } : {}),
+    ...(skill.shadowedBy !== undefined ? { shadowedBy: skill.shadowedBy } : {}),
+  };
 }
 
 /**

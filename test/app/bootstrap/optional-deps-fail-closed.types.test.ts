@@ -25,6 +25,8 @@ import type { CronToolDeps } from "../../../src/adapters/tools/cron/cron-tool-de
 import type { ToolEnvironment } from "../../../src/app/bootstrap/tools.js";
 import type { createSessionAwareExecutor } from "../../../src/app/bootstrap/session-executor.js";
 import type { CronSchedulerDeps } from "../../../src/app/cron/scheduler.js";
+import type { KernelSandbox } from "../../../src/contracts/security/sandbox.js";
+import type { assembleMcpAndRouter } from "../../../src/entrypoints/gateway/assembly/mcp-router.js";
 
 type Never = never;
 const stub = (): Never => undefined as never;
@@ -60,14 +62,36 @@ function _ty1e_mcpDepsWithoutPolicy(): McpSecurityDeps {
 
 /** TY-1f 양성 — claudecode 는 정책을 직접 받지 않는다. 도구 호출은 MCP 깔때기(`executeToolCall`)가 정책을 적용한다. */
 function _ty1f_claudecodeWithoutPolicy(): ClaudeCodeExecutorOptions {
-  return { locale: "ko", mcp: { port: 1, issueToken: () => "t", revokeToken: () => undefined } };
+  return { locale: "ko", childFilesDir: "/x", mcp: { port: 1, issueToken: () => "t", revokeToken: () => undefined } };
 }
 
 /** TY-1g 음성 — claudecode 의 mcp 는 필수다. 빠지면 네이티브 도구 차단 없이 뜨는 길이 생긴다(T-1245). */
 function _ty1g_claudecodeWithoutMcp(): ClaudeCodeExecutorOptions {
   // @ts-expect-error TY-1g mcp 가 없으면 컴파일되지 않는다
-  return { locale: "ko" };
+  return { locale: "ko", childFilesDir: "/x" };
 }
+
+/** TY-1h 음성 — claude 가 읽을 파일의 자리는 필수다. 빠지면 에이전트가 쓰는 자리로 돌아갈 길이 생긴다(PM-35, T-2366). */
+function _ty1h_claudecodeWithoutChildFilesDir(): ClaudeCodeExecutorOptions {
+  // @ts-expect-error TY-1h childFilesDir 가 없으면 컴파일되지 않는다
+  return { locale: "ko", mcp: { port: 1, issueToken: () => "t", revokeToken: () => undefined } };
+}
+void _ty1h_claudecodeWithoutChildFilesDir;
+
+/** TY-1i 음성 — 리눅스 셸 격리가 읽을 파일의 자리도 필수다. 빠지면 임시 구역으로 돌아갈 길이 생긴다(PM-35, T-2367). */
+function _ty1i_linuxKernelWithoutLaunchFilesDir(): KernelSandbox {
+  // @ts-expect-error TY-1i launchFilesDir 가 없으면 컴파일되지 않는다
+  return { backend: "linux-bwrap", tools: { bwrap: "/b", slirp4netns: "/s" }, spec: stub() };
+}
+void _ty1i_linuxKernelWithoutLaunchFilesDir;
+
+/** TY-1j 음성 — 그 자리를 준비하는 조립은 어떤 격리를 쓰는지 받아야 한다. */
+type RouterDeps = Parameters<typeof assembleMcpAndRouter>[0];
+function _ty1j_routerWithoutAvailability(deps: Omit<RouterDeps, "sandboxAvailability">): RouterDeps {
+  // @ts-expect-error TY-1j sandboxAvailability 가 없으면 컴파일되지 않는다
+  return deps;
+}
+void _ty1j_routerWithoutAvailability;
 
 // ── ② skills — TY-2a~c(skill_run 실행 위임·가드)는 T-1179 에서 도구와 함께 삭제 ─────────────
 

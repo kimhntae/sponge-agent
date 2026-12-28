@@ -3,6 +3,23 @@
  * Helpers used by persistent-registry.ts.
  */
 
+/** Put after a stop's text when the processes of the shell were signalled but not seen gone (spec PM-34). */
+export const STOP_UNCONFIRMED_MARK =
+  "[a process started in this shell could not be confirmed ended and may still be running]";
+
+/**
+ * A command was cut short (`stopped` says why: the abort or the time limit), but what the shell had started was not
+ * seen gone within the wait. A type of its own, so the tool can say so without reading an error message.
+ */
+export class StopUnconfirmedError extends Error {
+  readonly stopped: Error;
+  constructor(stopped: Error) {
+    super(`${stopped.message} ${STOP_UNCONFIRMED_MARK}`, { cause: stopped });
+    this.name = "StopUnconfirmedError";
+    this.stopped = stopped;
+  }
+}
+
 export function formatOutput(
   stdout: string,
   stderr: string,

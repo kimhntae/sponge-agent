@@ -179,7 +179,16 @@ export type SandboxSpec = {
  */
 export type KernelSandbox =
   | { readonly backend: "macos-seatbelt"; readonly spec: SandboxSpec }
-  | { readonly backend: "linux-bwrap"; readonly tools: LinuxSandboxTools; readonly spec: SandboxSpec };
+  | {
+      readonly backend: "linux-bwrap";
+      readonly tools: LinuxSandboxTools;
+      /**
+       * An existing folder for the files the sandbox is started with (`DataLayout.sandboxFilesDir`). Required, with no
+       * fallback: in a place some session may write, a running shell could change the next one's filter (spec PM-35).
+       */
+      readonly launchFilesDir: string;
+      readonly spec: SandboxSpec;
+    };
 
 /**
  * Absolute paths of the Linux helpers, found once by detection (`platform/sandbox/availability.ts`) and carried

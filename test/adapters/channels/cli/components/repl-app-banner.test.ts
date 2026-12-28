@@ -15,6 +15,7 @@ import { SlashCommandHandler } from "../../../../../src/adapters/channels/cli/sl
 import { SMALL_SCREENS, pixelRows, smallCharacter } from "../../../../../src/adapters/channels/cli/character-art.js";
 import { BANNER_FRAMES } from "../../../../../src/adapters/channels/cli/character-motion.js";
 import type { ChatConnectNotice } from "../../../../../src/contracts/channels/chat-connect-notices.js";
+import { lastScreen } from "../../../../helpers/ink-screen.js";
 
 const WAIT_MS = 1500;
 const CWD = "/zz-cwd-marker";
@@ -33,10 +34,9 @@ function mount(
 ) {
   const stdout = Object.assign(new PassThrough(), { columns: 80, rows: 40, isTTY: true, ...terminal });
   let written = "";
-  let lastWrite = "";
+  const lastWrite = lastScreen(stdout);
   stdout.on("data", (chunk: Buffer) => {
     written += chunk.toString();
-    lastWrite = chunk.toString();
   });
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: noop, ref: noop, unref: noop });
   const emitter = new EventEmitter<ReplEvents>();
@@ -64,7 +64,7 @@ function mount(
     written: () => written,
     lastFrame: () => written.slice(written.lastIndexOf(BANNER)),
     /** Ink(debug)가 마지막으로 쓴 화면 전체 — 인쇄된 줄과 살아 있는 영역. */
-    lastWrite: () => lastWrite,
+    lastWrite,
   };
 }
 

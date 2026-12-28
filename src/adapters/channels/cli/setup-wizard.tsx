@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, type RefObject } from "react";
-import { Box, Text, render, useInput } from "ink";
+import { Box, Text, render, useInput, useWindowSize } from "ink";
 import { useTerminalStdout } from "./components/use-terminal-stdout.js";
 import { canShowCharacter } from "./character-art.js";
 import { WELCOME_FRAMES } from "./character-motion.js";
@@ -9,6 +9,7 @@ import { ProviderStep, PROVIDER_LIST } from "./components/setup/ProviderStep.js"
 import { ApiKeyStep } from "./components/setup/ApiKeyStep.js";
 import { ModelStep } from "./components/setup/ModelStep.js";
 import { ToolsStep } from "./components/setup/ToolsStep.js";
+import { SkillsStep, isSkillOn, type SkillListing } from "./components/setup/SkillsStep.js";
 import { ChannelStep } from "./components/setup/ChannelStep.js";
 import { TelegramClaimStep, type ClaimRound, type ClaimView } from "./components/setup/TelegramClaimStep.js";
 import { TelegramOwnerConfirm } from "./components/setup/TelegramOwnerConfirm.js";
@@ -20,6 +21,7 @@ import { setupText, type SetupText } from "./components/setup/setup-text.js";
 import { createConfirm } from "./setup-confirm.js";
 import { readPendingUpdateCount, startTelegramOwnerClaim, type TelegramClaimBot } from "./telegram-claim.js";
 import { createClaimGatewayHold, type ClaimGatewayHold } from "./claim-gateway-hold.js";
+import type { BuiltinSkillItem } from "../../../contracts/skills/builtin-admin.js";
 import type { ChannelSetupDescriptor, SavedChannelOwner } from "../../../contracts/channels/setup.js";
 import { CLAIM_CODE_BYTES, claimCodeFrom, type OwnerCandidate } from "../../../core/setup/owner-claim.js";
 import { SETUP_CHARACTER_MIN_COLUMNS, WizardLogo } from "./components/setup/WizardLogo.js";
@@ -78,6 +80,9 @@ function pickedAsCredentials(selected: ReadonlySet<ProviderId>): ProviderCredent
 }
 
 
+/** Lists the bundled skills with their state, read from the config file and this shell. */
+export type ListBuiltinSkills = () => Promise<readonly BuiltinSkillItem[]>;
+
 export type WizardAppProps = {
   onDone: (outcome: SetupGatewayOutcome) => void;
   onAbort: () => void;
@@ -95,6 +100,8 @@ export type WizardAppProps = {
   fetchLiveModels?: FetchLiveModels;
   /** Checks a key before its step is left (injected, as above). Absent: the step is left without asking. */
   checkProviderKey?: CheckProviderKey;
+  /** The bundled skills for the skills step (injected, as above). Absent: the step lists none. */
+  listBuiltinSkills?: ListBuiltinSkills;
   /** How the offered channel's config section is read and written (injected — the screen knows no channel module). */
   channelSetup: ChannelSetupDescriptor;
   /**
@@ -113,8 +120,11 @@ export type WizardAppProps = {
   claimHold?: ClaimGatewayHold;
 };
 
+/** Cells of padding left and right of every step. */
+const STEP_PADDING = 2;
+
 /** The wizard itself. Exported so a test can drive it through a fake terminal; `runSetupWizard` is the entry. */
-export function WizardApp({ onDone, onAbort, configPath, environment, gateway, prefill, defaultLanguage, fetchLiveModels, checkProviderKey, channelSetup, savedOwner, createClaimBot, randomBytes, claimHold }: WizardAppProps) {
+export function WizardApp({ onDone, onAbort, configPath, environment, gateway, prefill, defaultLanguage, fetchLiveModels, checkProviderKey, listBuiltinSkills, channelSetup, savedOwner, createClaimBot, randomBytes, claimHold }: WizardAppProps) {
   const [state, setState] = useState<WizardState>(() => createInitialState(channelSetup.displayName, environment, prefill, defaultLanguage));
   const [outcome, setOutcome] = useState<SetupGatewayOutcome | null>(null);
   const [providerCursor, setProviderCursor] = useState(0);
@@ -133,6 +143,8 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
   const hold = useRef<ClaimGatewayHold>(claimHold ?? createClaimGatewayHold(gateway)).current;
   const stdout = useTerminalStdout();
   const cols = Math.max(40, stdout?.columns ?? 80);
+  // Follows a resize: the skills step folds text to the width inside the steps' side padding.
+  const stepColumns = useWindowSize().columns - 2 * STEP_PADDING;
   // The logo character on the welcome and result screens (T-2096); other terminals keep the screens without it.
   const showCharacter = canShowCharacter(stdout) && cols >= SETUP_CHARACTER_MIN_COLUMNS;
   // The screens follow the language picked on the first step, from the next screen on.
@@ -163,6 +175,25 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.step]);
+
+  // Listed once: what the file said then is what the checkboxes start from.
+  const [skillListing, setSkillListing] = useState<SkillListing>({ kind: "loading" });
+  useEffect(() => {
+    let cancelled = false;
+    void (listBuiltinSkills?.() ?? Promise.resolve([])).then(
+      (skills) => {
+        if (!cancelled) setSkillListing({ kind: "ready", skills });
+      },
+      // Setup goes on: the screen says the list could not be read, and nothing about the skills is written.
+      () => {
+        if (!cancelled) setSkillListing({ kind: "failed" });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const [attemptedSteps, setAttemptedSteps] = useState(new Set<WizardState["step"]>());
   const confirming = useRef(false);
@@ -198,9 +229,11 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
   };
 
   // Global Ctrl+C handling. Handled here because exitOnCtrlC is false.
-  // Ignored while applying, so the service registration or restart is never cut off halfway.
+  // Ignored once confirmed: the save cannot be taken back, so "cancelled" would be false, and the service registration
+  // or restart is never cut off halfway. Read from the ref: a Ctrl+C that arrives with the Enter comes before the next
+  // draw. A refused save clears it, and Ctrl+C cancels again.
   useInput((input, key) => {
-    if (key.ctrl && input.toLowerCase() === "c" && state.step !== "applying") onAbort();
+    if (key.ctrl && input.toLowerCase() === "c" && !confirming.current) onAbort();
     // Esc on the save-failed screen returns to the confirmation screen to retry.
     if (key.escape && saveError !== null) setSaveError(null);
   });
@@ -262,7 +295,8 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
     );
   }
 
-  const saveConfig = () => saveWizardConfig(configPath, buildWizardConfig(state, channelSetup));
+  const saveConfig = () =>
+    saveWizardConfig(configPath, buildWizardConfig(state, channelSetup), state.skillSwitches);
 
   // Save, then apply. createConfirm enforces the order and "exactly once" (repeated Enter presses).
   const handleConfirm = async () => {
@@ -317,7 +351,7 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
         tagline={text.tagline}
         selectedProviders={state.selectedProviders}
       />
-      <Box flexDirection="column" paddingX={2} paddingY={1}>
+      <Box flexDirection="column" paddingX={STEP_PADDING} paddingY={1}>
         {state.step === "provider" && (
           <ProviderStep
             selected={state.selectedProviders}
@@ -402,6 +436,17 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
             attempted={attempted}
           />
         )}
+        {state.step === "skills" && (
+          <SkillsStep
+            listing={skillListing}
+            switches={state.skillSwitches}
+            onToggle={(name, saved) => dispatch({ type: "toggle_skill", name, saved })}
+            onNext={handleNext}
+            onPrev={() => dispatch({ type: "prev" })}
+            text={text.skills}
+            columns={stepColumns}
+          />
+        )}
         {state.step === "channel" && (
           <ChannelStep
             telegramEnabled={state.channel.enabled}
@@ -452,6 +497,11 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
           <ReviewStep
             state={state}
             configPath={configPath}
+            skillsOff={
+              skillListing.kind === "ready"
+                ? skillListing.skills.filter((s) => !isSkillOn(s, state.skillSwitches)).map((s) => s.name)
+                : []
+            }
             text={text}
             onConfirm={handleConfirm}
             onPrev={() => dispatch({ type: "prev" })}
@@ -637,7 +687,7 @@ function WelcomeScreen({
 }
 
 /** The steps whose screen toggles on Space; the others do not mention it in the footer. */
-const LISTENS_FOR_SPACE: ReadonlySet<WizardStep> = new Set<WizardStep>(["provider", "tools", "channel"]);
+const LISTENS_FOR_SPACE: ReadonlySet<WizardStep> = new Set<WizardStep>(["provider", "tools", "skills", "channel"]);
 
 function FooterHint({ cols, hint }: { cols: number; hint: SetupText["footerHint"] }) {
   const divider = "─".repeat(Math.max(0, cols - 1));
@@ -656,6 +706,7 @@ export interface SetupWizardOptions {
   readonly configPath?: string;
   readonly fetchLiveModels?: FetchLiveModels;
   readonly checkProviderKey?: CheckProviderKey;
+  readonly listBuiltinSkills: ListBuiltinSkills;
   readonly channelSetup: ChannelSetupDescriptor;
   readonly createClaimBot: (token: string) => TelegramClaimBot;
   readonly randomBytes: (size: number) => Uint8Array;
@@ -696,6 +747,7 @@ export async function runSetupWizard(options: SetupWizardOptions): Promise<{ out
         defaultLanguage={defaultLanguage}
         {...(options.fetchLiveModels ? { fetchLiveModels: options.fetchLiveModels } : {})}
         {...(options.checkProviderKey ? { checkProviderKey: options.checkProviderKey } : {})}
+        listBuiltinSkills={options.listBuiltinSkills}
         channelSetup={options.channelSetup}
         {...(savedOwner ? { savedOwner } : {})}
         createClaimBot={options.createClaimBot}

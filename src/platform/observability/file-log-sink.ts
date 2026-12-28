@@ -54,12 +54,17 @@ export class FileLogSink implements LogSink {
     this.minLevel = LEVEL_ORDER[options.minLevel ?? DEFAULT_MIN_LEVEL];
     this.onFirstWriteError = options.onFirstWriteError;
     this.writeFailures = options.writeFailures;
-    fs.mkdirSync(path.dirname(this.path), { recursive: true });
+    // This may be what first makes the data folder, which is owner-only.
+    fs.mkdirSync(path.dirname(this.path), { recursive: true, mode: 0o700 });
     this.currentSize = fs.existsSync(this.path) ? fs.statSync(this.path).size : 0;
   }
 
+  accepts(level: LogLevel): boolean {
+    return LEVEL_ORDER[level] >= this.minLevel;
+  }
+
   write(entry: LogEntry): void {
-    if (LEVEL_ORDER[entry.level] < this.minLevel) return;
+    if (!this.accepts(entry.level)) return;
     const line = `${JSON.stringify(entry)}\n`;
     try {
       const bytes = Buffer.byteLength(line, "utf8");

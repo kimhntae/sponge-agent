@@ -16,8 +16,13 @@
  * saved about half the time over eight turns (`warm-cli-processes.ts`). The process is used again only where a resume
  * would be (`planCliSession`) and with the same launch arguments; every turn's own `init` is checked. Spawning and the
  * stdout lines belong to `cli-process.ts`; reading one turn is `_runTurn`, the same for a kept process and one used once.
- * A run whose tools sent the CLI a picture removes that CLI session when it ends instead (`cli-session-files.ts`):
- * the CLI keeps the picture in its own files, outside sponge's data folder.
+ * A run that sent the CLI a picture — the user's own or a tool's — removes that CLI session when it ends instead
+ * (`cli-session-files.ts`): the CLI keeps the picture in its own files, outside sponge's data folder.
+ *
+ * The user's pictures (T-2232) go as image blocks of a stream-json user line. A process used once takes plain text
+ * otherwise; for a turn with pictures it gets `--input-format stream-json` and one line. They pass the two layers that stop
+ * the CLI from reading `@path` (`buildSettingsArgs`): measured 2026-12-24 on claude 2.1.358 with both on, 18 of 18 seen.
+ * A picture the CLI cannot decode is dropped by it without a word, so this executor cannot report it.
  *
  * Every other CLI session a conversation started is removed when that sponge session ends or the Gateway stops
  * (`session-ends.ts`, T-1878): the CLI keeps the whole conversation, tool results included, outside sponge's data
@@ -39,9 +44,6 @@ import { MODEL_COPY } from "../../../contracts/model-copy/catalog.js";
 import { claudecodeText } from "./claudecode-text.js";
 import { fillTemplate } from "../../../core/text/template.js";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { writeFile, unlink } from "node:fs/promises";
-import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { AttemptExecutor, AttemptInput, AttemptOutput } from "../../../contracts/execution.js";
 import { parseToolCallInput } from "../../../contracts/execution.js";
@@ -49,22 +51,24 @@ import { asRecord, isRecord, parseJsonRecord } from "../../../contracts/parse.js
 import { pickContextWindowFromUsage } from "../../../core/models/context-window.js";
 import type { CredentialScanner } from "../../../contracts/security/monitor.js";
 import { buildAttemptOnChunk } from "../_common/chunk-wrapper.js";
+import { pictureStandIn } from "../_common/picture-stand-in.js";
 import { stripProviderModelPrefix } from "../../../contracts/providers/descriptor.js";
 import type { KernelSandbox } from "../../../contracts/security/sandbox.js";
 import { claudeSandboxSettings } from "./sandbox-claude-settings.js";
 import { normalizeSandboxSpec } from "../../../platform/sandbox/normalize.js";
 import { isNotFound } from "../../../platform/fs/errors.js";
 import type { EmptyFolderWatch } from "../../../platform/fs/empty-folder-watch.js";
-import { errorCode, errorMessage } from "../../../contracts/errors.js";
+import { errorCode } from "../../../contracts/errors.js";
 import { ProviderAuthError } from "../../../contracts/providers/auth-failure.js";
 import { ProviderConnectionError } from "../../../contracts/providers/connection-failure.js";
-import { claudeCliEnv } from "../../../platform/config/claude-cli-env.js";
+import { CLAUDE_DENY_EVERY_READ, claudeCliEnv } from "../../../platform/config/claude-cli-env.js";
 import {
   MCP_SERVER_ALLOW_TOKEN,
   MCP_SERVER_NAME,
   isolatesToSpongeTools,
   stripMcpPrefix,
 } from "../../../core/mcp/tool-name.js";
+import { removeTempFile, writeChildFile } from "./child-files.js";
 import { claudeCliErrorText, type ClaudeInit } from "../../../contracts/providers/claude-stream.js";
 import {
   createClaudeStreamGate,
@@ -79,9 +83,15 @@ import {
   type CliSessionPlan,
   type CliSessionState,
 } from "./cli-session.js";
-import { discardCliSessionFiles } from "./cli-session-files.js";
+import {
+  discardCliSessionFiles,
+  discardCliSessionsSync,
+  discardCliTempFiles,
+  type CliSessionDiscardOutcome,
+} from "./cli-session-files.js";
 import type { ClaudeCodeSessionEnds } from "./session-ends.js";
 import type { StoreSessionKey } from "../../../core/routing/session-key.js";
+import type { TurnPicture } from "../../../contracts/sessions/turn-picture.js";
 import { sessionKindOf } from "../../../core/routing/session-key-view.js";
 import { CliProcess } from "./cli-process.js";
 import { WarmCliProcesses, type WarmCliEntry, type WarmDiscardReason } from "./warm-cli-processes.js";
@@ -90,10 +100,17 @@ import { WarmCliProcesses, type WarmCliEntry, type WarmDiscardReason } from "./w
 type DiscardReason = "picture" | "session-end" | "shutdown";
 
 /**
- * What one `claude` process left for the end of the run: whether a sponge tool sent it a picture, and when the
- * process is gone. `exited` starts resolved and is replaced once the process is spawned.
+ * What one `claude` process left for the end of the run: whether a picture was sent to it (the user's or a tool's).
  */
-type SpawnTrace = { pictureSent: boolean; exited: Promise<void> };
+type SpawnTrace = { pictureSent: boolean };
+
+/** One CLI session whose files are being removed. */
+type CliSessionRemoval = {
+  readonly cliSessionId: string;
+  readonly sessionKey: string;
+  /** The wait for the CLI is over and its files are being removed now. */
+  removing: boolean;
+};
 
 /** What `_runTurn` needs to read one turn: the run's callbacks and identity, and how the process is held. */
 type TurnRead = {
@@ -106,9 +123,11 @@ type TurnRead = {
   readonly model: string;
   /** The requested model id (`cc-sonnet`), under which usage and the context window are recorded. */
   readonly usageModel: string;
-  readonly workingDir: string | undefined;
+  readonly workingDir: string;
   readonly isolation: ToolIsolationMode;
   readonly trace: SpawnTrace;
+  /** `stdin` carries the user's pictures, so writing it marks the trace (T-2232). */
+  readonly sendsPictures: boolean;
   /** The process was just spawned with `--resume`: a failure before `init` is retried as a new session. */
   readonly resuming: boolean;
   /** The process is kept after the turn (T-1918): stdin stays open and the listener is cleared when the turn ends. */
@@ -123,6 +142,7 @@ type WarmRun = {
   readonly model: string;
   readonly systemPrompt: string | undefined;
   readonly settingsArgs: readonly string[];
+  readonly workingDir: string;
 };
 
 /**
@@ -133,9 +153,14 @@ type WarmRun = {
 const CLI_EXIT_WAIT_MS = 5_000;
 /**
  * The same wait while the Gateway stops. The shutdown has already aborted the runs, and its resource step has a bound
- * of its own (`claudecode-sessions` in `entrypoints/gateway/start.ts`), so the wait is shorter.
+ * of its own (`claudecode-sessions` in `entrypoints/gateway/assembly/gateway-core.ts`), so the wait is shorter.
  */
 const CLI_EXIT_WAIT_ON_SHUTDOWN_MS = 1_000;
+/**
+ * How long a CLI sent SIGKILL is then waited for to be gone, at a session end and while the Gateway stops. In the stop,
+ * this and the wait above stay under its bound.
+ */
+const CLI_KILLED_WAIT_MS = 500;
 
 /**
  * What the `init` event verifies. The definition of "normal" differs per run.
@@ -246,6 +271,11 @@ export type ClaudeCodeExecutorOptions = {
    */
   mcp: ClaudeCodeMcpOptions;
   /**
+   * The folder the MCP config and a long system prompt are written to for `claude` to read (`DataLayout.cliFilesDir`, made
+   * by the assembly). Required, with no fallback: it must be a place no session can write (`child-files.ts`, spec PM-35).
+   */
+  childFilesDir: string;
+  /**
    * Token usage aggregation, read by `/usage` (`usage.get`).
    * It is wired the same as the other four executors (it used to be missing for claudecode only,
    * so both screens were always empty, 2026-09-29 F-2).
@@ -263,6 +293,11 @@ export type ClaudeCodeExecutorOptions = {
    * `claudecode.session.discard_failed` with `projects-dir-unknown` instead.
    */
   cliProjectsDir?: string;
+  /**
+   * The CLI's folder of temporary files (`platform/config` `resolveClaudeCodeTempDir`). Wherever a CLI session is
+   * removed, its folder here goes too: the CLI leaves the user's pictures in it (T-2232). When not passed, it is left alone.
+   */
+  cliTempDir?: string;
   /**
    * The hub through which the assembly ends sponge sessions and stops the Gateway (`session-ends.ts`, T-1878). The
    * executor registers itself on it; without it nothing calls `endSession`/`endAll` from outside (tests, tools).
@@ -295,7 +330,7 @@ export type ClaudeCodeMcpOptions = {
 /**
  * Builds the arguments that decide which settings a `claude` run obeys: **no settings file at all**
  * (`--setting-sources ""`), and one `--settings` value from sponge — the kernel boundary (when there is
- * one) plus an empty `language`.
+ * one), a deny rule for every read, and an empty `language`.
  *
  * **Why every settings file is switched off.** `claude` reads the user's own Claude Code settings and the
  * settings files in its working folder. Both made sponge depend on files it neither reads nor writes:
@@ -327,6 +362,13 @@ export type ClaudeCodeMcpOptions = {
  * **Why one value.** Whether `claude` merges two `--settings` flags or lets the last one win is not
  * something this code may guess at: if it is the latter, the sandbox block would vanish silently.
  *
+ * **Why every read is denied, with or without a kernel value** (T-2236). The CLI expands `@path` in the prompt by reading
+ * the file itself, outside sponge's tools and approvals; a `Read(path)` deny rule is what it checks first. The kernel's own
+ * rules do not cover that: a seal that holds a reopening is never emitted as a permission rule
+ * (`sandbox-claude-settings.ts`), and a one-shot call has no kernel value at all. Nothing is lost, since the native `Read`
+ * is off anyway and sponge's tools and the pictures they return do not pass this rule (measured 2026-12-24, claude 2.1.357).
+ * The second layer is the switch in `claude-cli-env.ts`; TC-CC-27 checks each one alone.
+ *
  * The rest of this comment is about the kernel boundary.
  *
  * Does **not** wrap `claude` in sandbox-exec. Claude Code ships its own OS kernel sandbox,
@@ -334,8 +376,9 @@ export type ClaudeCodeMcpOptions = {
  * It steers through settings instead. The cwd is not decided here: `AttemptInput.workingDir`
  * (the project directory) decides it regardless of kernel presence (2026-09-24 project-fs-boundary D-A1).
  * However, when a session-less one-shot call (`toolsDisabled`) arrives without `workingDir`,
- * `_run` gives it the fixed empty folder the assembly made (`oneshotWorkFolder`) so the gateway's own cwd
- * (or the home folder) never becomes the work scope.
+ * `_run` gives it the fixed empty folder the assembly made (`oneshotWorkFolder`). A call left with no folder
+ * is refused before anything is spawned (T-2314), so neither the gateway's own cwd nor the home folder ever
+ * becomes the work scope.
  *
  * ⚠️ **Takes `KernelSandbox`, not `SandboxSpec`** (2026-09-18). After the two-axis split, path
  * boundaries are computed on every platform, but this provider **delegates to another runtime's
@@ -368,8 +411,9 @@ export function buildSettingsArgs(kernel: KernelSandbox | undefined): string[] {
   const sandbox =
     kernel !== undefined && claudeSandboxSkipReason(kernel) === undefined
       ? claudeSandboxSettings(normalizeSandboxSpec(kernel.spec), true)
-      : {};
-  return ["--setting-sources", "", "--settings", JSON.stringify({ ...sandbox, language: "" })];
+      : undefined;
+  const permissions = { deny: [...(sandbox?.permissions.deny ?? []), CLAUDE_DENY_EVERY_READ] };
+  return ["--setting-sources", "", "--settings", JSON.stringify({ ...sandbox, permissions, language: "" })];
 }
 
 /**
@@ -435,12 +479,27 @@ export class ClaudeCodeAttemptExecutor {
    */
   private readonly cliSessions = new Map<string, CliSessionState>();
   /**
-   * Every CLI session id a conversation run passed (`--session-id` or `--resume`), per store key, with the trace of
-   * the last process that ran under it (whose exit an end waits for). Removed when the session ends or the Gateway stops (T-1878). An id leaves
+   * Every CLI session id a conversation run passed (`--session-id` or `--resume`), per store key.
+   * Removed when the session ends or the Gateway stops (T-1878). An id leaves
    * this list when its files were already removed for a picture, or when the CLI said it has no such session.
    */
-  private readonly startedSessions = new Map<string, Map<string, SpawnTrace>>();
+  private readonly startedSessions = new Map<string, Set<string>>();
+  /**
+   * The CLI sessions being removed, from the moment they leave `startedSessions` until their files are gone (T-2278), so
+   * a stop that comes meanwhile still sees them. Whoever takes an entry out logs what became of it: the session end or
+   * the picture's run once its removal is done, or the stop, which empties the list.
+   */
+  private readonly removals = new Set<CliSessionRemoval>();
+  /**
+   * The running `claude` processes that keep a CLI session, each with its session id. A session can have two for a
+   * moment: one let go and still ending, and the one resumed in its place. Both may write the record.
+   */
+  private readonly liveClis = new Map<CliProcess, string>();
+  /** The Gateway is stopping: no CLI starts any more, and every removal is the stop's. */
+  private stopping = false;
+  private readonly childFilesDir: string;
   private readonly cliProjectsDir: string | undefined;
+  private readonly cliTempDir: string | undefined;
   /** The one-shot folder and its watch (T-1884); undefined without the folder. */
   private readonly oneshotWorkFolder: EmptyFolderWatch | undefined;
   /** The processes kept between a conversation's turns (T-1918); undefined when `warmIdleMs` was not passed. */
@@ -455,7 +514,9 @@ export class ClaudeCodeAttemptExecutor {
     this.mcp = options.mcp;
     this.usageAggregator = options.usageAggregator;
     this.onContextWindow = options.onContextWindow;
+    this.childFilesDir = options.childFilesDir;
     this.cliProjectsDir = options.cliProjectsDir;
+    this.cliTempDir = options.cliTempDir;
     this.oneshotWorkFolder = options.oneshotWorkFolder;
     this.warm =
       options.warmIdleMs !== undefined
@@ -464,6 +525,7 @@ export class ClaudeCodeAttemptExecutor {
     options.sessionEnds?.register({
       endSession: (sessionKey) => this.endSession(sessionKey),
       endAll: () => this.endAll(),
+      endAllNow: () => this.endAllNow(),
     });
   }
 
@@ -473,40 +535,127 @@ export class ClaudeCodeAttemptExecutor {
    * session. Never rejects; each outcome is logged.
    */
   async endSession(sessionKey: StoreSessionKey): Promise<void> {
-    const started = this.startedSessions.get(sessionKey);
-    this.startedSessions.delete(sessionKey);
+    const removals = this.takeStarted(sessionKey);
     this.cliSessions.delete(sessionKey);
     // The kept process is killed first, so the files are removed only once it has exited (the wait below).
     await this.warm?.discard(sessionKey, "session-end");
-    if (!started) return;
-    for (const [cliSessionId, trace] of started) {
-      await this.discardSession(cliSessionId, trace.exited, sessionKey, "session-end", CLI_EXIT_WAIT_MS);
-    }
+    for (const removal of removals) await this.discardSession(removal, "session-end");
   }
 
-  /** Removes every tracked CLI session: the Gateway is stopping (`session-ends.ts`). Never rejects. */
+  /**
+   * Removes every CLI session still tracked or being removed: the Gateway is stopping (`session-ends.ts`). Waits for all
+   * the CLIs together and kills the ones still running, then removes everything in one pass (`discardCliSessionsSync`,
+   * T-2276). A record removed under a running CLI came back in 2 of 7 tries (measured 2026-12-25, claude 2.1.358, T-2278).
+   */
   async endAll(): Promise<void> {
-    const all = [...this.startedSessions];
-    this.startedSessions.clear();
-    this.cliSessions.clear();
+    this.beginStop();
     await this.warm?.discardAll("shutdown");
-    await Promise.all(
-      all.map(async ([sessionKey, started]) => {
-        for (const [cliSessionId, trace] of started) {
-          await this.discardSession(cliSessionId, trace.exited, sessionKey, "shutdown", CLI_EXIT_WAIT_ON_SHUTDOWN_MS);
-        }
-      }),
-    );
+    await waitAtMost(this.exitsOfRemovals(), CLI_EXIT_WAIT_ON_SHUTDOWN_MS);
+    this.killRemaining();
+    await waitAtMost(this.exitsOfRemovals(), CLI_KILLED_WAIT_MS);
+    this.endAllNow();
   }
 
-  /** Notes that a process runs under the id for the key; the latest process's exit is what an end waits for. */
-  private trackStarted(sessionKey: string, cliSessionId: string, trace: SpawnTrace): void {
+  /**
+   * Removes what `endAll` has not removed yet, without waiting for anything: a CLI still running is killed first. Only ids
+   * sponge itself passed are looked for. Each outcome is logged as at a session end, and `claudecode.session.shutdown_left`
+   * says how many sessions may be left: not removed, or removed under a CLI that could not be killed. Nothing looks for
+   * them again once this process is gone.
+   */
+  endAllNow(): void {
+    this.beginStop();
+    const unkillable = this.killRemaining();
+    // By id: two runs can be removing one session (a session end during a run that was sent a picture).
+    const sessions = new Map<string, { readonly sessionKey: string; removing: boolean }>();
+    for (const { cliSessionId, sessionKey, removing } of this.removals) {
+      const same = sessions.get(cliSessionId);
+      sessions.set(cliSessionId, { sessionKey, removing: removing || same?.removing === true });
+    }
+    this.removals.clear();
+    if (sessions.size === 0) return;
+    let left = 0;
+    const outcomes = discardCliSessionsSync({ projectsDir: this.cliProjectsDir, tempDir: this.cliTempDir }, [...sessions.keys()]);
+    for (const { cliSessionId, record, temp } of outcomes) {
+      const session = sessions.get(cliSessionId);
+      if (!session) continue;
+      const { sessionKey } = session;
+      if (temp && !temp.ok) this.logDiscardFailed(sessionKey, "shutdown", "temp-remove-failed", temp.error ?? temp.reason);
+      if (record) {
+        // The removal this stop overtook may have removed the files already: finding none is then no failure.
+        const overtook = session.removing && !record.ok && record.reason === "not-found";
+        this.logDiscardOutcome(overtook ? { ok: true, removed: 0 } : record, sessionKey, "shutdown", temp?.ok ? temp.removed : 0);
+      } else {
+        this.logDiscardFailed(sessionKey, "shutdown", "projects-dir-unknown");
+      }
+      // A record that was not found is warned about above, but nothing is known to be left of it.
+      const recordLeft = !record || (!record.ok && record.reason !== "not-found");
+      if (recordLeft || (temp && !temp.ok) || unkillable.has(cliSessionId)) left += 1;
+    }
+    if (left > 0) this.logger?.warn("claudecode.session.shutdown_left", { left, total: sessions.size });
+  }
+
+  /** From here on no CLI starts, and every session still tracked is the stop's to remove. */
+  private beginStop(): void {
+    this.stopping = true;
+    for (const sessionKey of [...this.startedSessions.keys()]) this.takeStarted(sessionKey);
+    this.cliSessions.clear();
+  }
+
+  /**
+   * Sends SIGKILL to each running CLI of the sessions being removed, and returns the ids of those it could not be sent
+   * to. Each CLI is one child this executor spawned; nothing else is signalled.
+   */
+  private killRemaining(): ReadonlySet<string> {
+    const { killed, unkillable } = this.killClis(new Set([...this.removals].map((r) => r.cliSessionId)));
+    if (killed > 0) this.logger?.warn("claudecode.session.shutdown_killed", { killed });
+    return unkillable;
+  }
+
+  /** Sends SIGKILL to each running CLI of these session ids: how many it reached, and the ids it could not be sent to. */
+  private killClis(ids: ReadonlySet<string>): { readonly killed: number; readonly unkillable: ReadonlySet<string> } {
+    const unkillable = new Set<string>();
+    let killed = 0;
+    for (const [proc, cliSessionId] of this.liveClis) {
+      if (!ids.has(cliSessionId)) continue;
+      const outcome = proc.forceKill();
+      if (outcome === "killed") killed += 1;
+      else if (outcome === "failed") unkillable.add(cliSessionId);
+    }
+    return { killed, unkillable };
+  }
+
+  /** Resolves once every CLI running now under the session id is gone. */
+  private async exitsOf(cliSessionId: string): Promise<void> {
+    await Promise.all([...this.liveClis].filter(([, id]) => id === cliSessionId).map(([proc]) => proc.exited));
+  }
+
+  private async exitsOfRemovals(): Promise<void> {
+    await Promise.all([...this.removals].map((r) => this.exitsOf(r.cliSessionId)));
+  }
+
+  /** Moves the key's tracked sessions to `removals`, in one step: a stop sees each of them in one place or the other. */
+  private takeStarted(sessionKey: string): readonly CliSessionRemoval[] {
+    const started = [...(this.startedSessions.get(sessionKey) ?? [])];
+    this.startedSessions.delete(sessionKey);
+    return started.map((cliSessionId) => this.beginRemoval(cliSessionId, sessionKey));
+  }
+
+  private beginRemoval(cliSessionId: string, sessionKey: string): CliSessionRemoval {
+    const removal: CliSessionRemoval = { cliSessionId, sessionKey, removing: false };
+    this.removals.add(removal);
+    return removal;
+  }
+
+  /** Notes that a process runs under the id for the key, so the session's end or the stop removes its files. */
+  private trackStarted(sessionKey: string, cliSessionId: string): void {
+    // The stop has the id already (tracked with the spawn), and nothing looks here after it.
+    if (this.stopping) return;
     let started = this.startedSessions.get(sessionKey);
     if (!started) {
-      started = new Map();
+      started = new Set();
       this.startedSessions.set(sessionKey, started);
     }
-    started.set(cliSessionId, trace);
+    started.add(cliSessionId);
   }
 
   private untrackStarted(sessionKey: string, cliSessionId: string): void {
@@ -534,6 +683,19 @@ export class ClaudeCodeAttemptExecutor {
   ): Promise<AttemptOutput> {
     const { abortSignal } = input;
 
+    // The folder the CLI starts in, settled before anything is deleted, reported or made. Never the gateway's own:
+    // that would mix its repository and CLAUDE.md into the call (2026-10-12 F-1, T-2314). A session-less one-shot
+    // call (`toolsDisabled`) skips the session assembly that fills `workingDir` and takes the fixed empty one (T-1884).
+    const oneshotFolder = input.toolsDisabled === true && !input.workingDir ? this.oneshotWorkFolder : undefined;
+    const workingDir = input.workingDir || oneshotFolder?.dir;
+    if (!workingDir) {
+      throw new Error(
+        input.toolsDisabled === true
+          ? "claudecode one-shot call has no working folder: the executor was built without oneshotWorkFolder"
+          : "claudecode call has no working folder: workingDir is missing",
+      );
+    }
+
     // Variable parts (memory, daily log, todo, session context) go at the head of the prompt, not into the
     // system prompt. `--system-prompt` is one block, so a change at its end (the daily log is updated every
     // run) misses the stable cache. In the user message, stable + tool schema hit the cache and only the
@@ -560,7 +722,7 @@ export class ClaudeCodeAttemptExecutor {
     const conversation = input.toolsDisabled !== true;
     const sessionInput: CliSessionInput = {
       sessionId: input.sessionId,
-      workingDir: input.workingDir,
+      workingDir,
       history: input.history,
     };
     let plan: CliSessionPlan | undefined;
@@ -586,7 +748,9 @@ export class ClaudeCodeAttemptExecutor {
     // The value itself, not the temp file path: that file is deleted when the process ends (the run, or a kept process's life). What is reported is
     // what goes to stdin first — on a resume, this turn only. Reported once per attempt: the flat resend
     // after a failed resume is visible through `claudecode.session.resume_failed` instead.
-    input.onPromptSent?.({ kind: "prompt", systemPrompt: effectiveSystemPrompt, prompt: promptFor(plan) });
+    const pictures = input.pictures ?? [];
+    const reportedPrompt = [...pictures.map((p) => pictureStandIn(p.mimeType, p.data)), promptFor(plan)].join("\n");
+    input.onPromptSent?.({ kind: "prompt", systemPrompt: effectiveSystemPrompt, prompt: reportedPrompt });
     const skipReason = claudeSandboxSkipReason(input.kernel);
     if (skipReason !== undefined && !this.sandboxSkipLogged) {
       this.sandboxSkipLogged = true;
@@ -598,37 +762,26 @@ export class ClaudeCodeAttemptExecutor {
     // one-shot calls have no next turn to keep it for.
     if (plan && this.warm && isConversationSeat(input.sessionKey)) {
       return this._runWarm(input, onChunk, this.warm, {
-        plan, promptFor, sessionInput, model, systemPrompt: effectiveSystemPrompt, settingsArgs,
+        plan, promptFor, sessionInput, model, systemPrompt: effectiveSystemPrompt, settingsArgs, workingDir,
       });
     }
 
     const { systemArgs, cleanup } = await this._buildSystemPromptArgs(effectiveSystemPrompt);
     const mcp = await this._buildMcpArgs(input.sessionKey, input.toolsDisabled === true);
-    // A session-less one-shot call (`toolsDisabled`) skips the session assembly that fills `workingDir`.
-    // Spawning as-is would make the gateway's folder the cwd, mixing that repo's git status and CLAUDE.md
-    // into the summary (2026-10-12 F-1). Follow the caller's folder if given, else the fixed empty one (T-1884).
-    const needsOneshotDir = input.toolsDisabled === true && !input.workingDir;
-    const oneshotFolder = needsOneshotDir ? this.oneshotWorkFolder : undefined;
     // One entry per spawn that ran under a known CLI session id (a one-shot call has none and keeps no session).
     const spawned: { readonly cliSessionId: string; readonly trace: SpawnTrace }[] = [];
     try {
-      if (needsOneshotDir && oneshotFolder === undefined) {
-        throw new Error("claudecode one-shot call has no working folder: the executor was built without oneshotWorkFolder");
-      }
-      const workingDir = input.workingDir ?? oneshotFolder?.dir;
       const runWith = (p: CliSessionPlan | undefined): Promise<AttemptOutput> => {
-        // An abort that came before the start: no process is spawned for it.
-        if (abortSignal.aborted) return Promise.reject(new DOMException("Run aborted", "AbortError"));
-        const trace: SpawnTrace = { pictureSent: false, exited: Promise.resolve() };
+        if (!this.mayStart(abortSignal)) return Promise.reject(new DOMException("Run aborted", "AbortError"));
+        const trace: SpawnTrace = { pictureSent: false };
+        const proc = this._startCli(model, [...systemArgs, ...settingsArgs, ...mcp.args, ...cliSessionArgs(p)], workingDir, pictures.length > 0);
         if (p) {
           spawned.push({ cliSessionId: p.id, trace });
-          this.trackStarted(input.sessionKey, p.id, trace);
+          this.trackCli(proc, input.sessionKey, p.id);
         }
-        const proc = this._startCli(model, [...systemArgs, ...settingsArgs, ...mcp.args, ...cliSessionArgs(p)], workingDir, false);
-        trace.exited = proc.exited;
-        return this._runTurn(proc, promptFor(p), {
+        return this._runTurn(proc, pictures.length > 0 ? stdinUserLine(promptFor(p), pictures) : promptFor(p), {
           ...this.turnCallbacks(input, onChunk),
-          model, workingDir, isolation: mcp.isolation, trace,
+          model, workingDir, isolation: mcp.isolation, trace, sendsPictures: pictures.length > 0,
           resuming: p?.mode === "resume", keepProcess: false,
         });
       };
@@ -637,8 +790,10 @@ export class ClaudeCodeAttemptExecutor {
         output = await runWith(plan);
       } catch (e) {
         if (!(e instanceof ResumeFailedBeforeInit)) throw e;
-        // The CLI has no session under that id, so there is nothing to remove for it later.
+        // The CLI has no session under that id, so there is nothing to remove for it later — not even a picture sent
+        // with the turn: it stops before keeping one (measured 2026-12-24).
         if (plan) this.untrackStarted(input.sessionKey, plan.id);
+        spawned.pop();
         // The CLI no longer has the session (its files were removed, or another machine's home): a cache
         // optimization must not fail the conversation, so the turn runs once more as a flat new session.
         this.logger?.warn("claudecode.session.resume_failed", {
@@ -678,7 +833,8 @@ export class ClaudeCodeAttemptExecutor {
     w: WarmRun,
   ): Promise<AttemptOutput> {
     const key = input.sessionKey;
-    const configKey = warmConfigKey(w.model, w.systemPrompt, w.settingsArgs, input.workingDir);
+    const configKey = warmConfigKey(w.model, w.systemPrompt, w.settingsArgs, w.workingDir);
+    const pictures = input.pictures ?? [];
     let plan = w.plan;
     let current: WarmCliEntry | undefined;
     const taken = warm.take(key);
@@ -694,12 +850,12 @@ export class ClaudeCodeAttemptExecutor {
     const reused = current !== undefined;
     const spawned: { readonly cliSessionId: string; readonly trace: SpawnTrace }[] = [];
     const runOn = (entry: WarmCliEntry, p: CliSessionPlan, spawnedNow: boolean): Promise<AttemptOutput> => {
-      const trace: SpawnTrace = { pictureSent: false, exited: entry.process.exited };
+      const trace: SpawnTrace = { pictureSent: false };
       spawned.push({ cliSessionId: p.id, trace });
-      this.trackStarted(key, p.id, trace);
-      return this._runTurn(entry.process, stdinUserLine(w.promptFor(p)), {
+      this.trackStarted(key, p.id);
+      return this._runTurn(entry.process, stdinUserLine(w.promptFor(p), pictures), {
         ...this.turnCallbacks(input, onChunk),
-        model: w.model, workingDir: input.workingDir, isolation: "mcp", trace,
+        model: w.model, workingDir: w.workingDir, isolation: "mcp", trace, sendsPictures: pictures.length > 0,
         resuming: spawnedNow && p.mode === "resume", keepProcess: true,
       });
     };
@@ -712,6 +868,7 @@ export class ClaudeCodeAttemptExecutor {
       } catch (e) {
         if (!(e instanceof ResumeFailedBeforeInit)) throw e;
         this.untrackStarted(key, plan.id);
+        spawned.pop(); // Nothing was kept under that id, as in `_run`.
         this.logger?.warn("claudecode.session.resume_failed", { sessionKey: key, error: e.message.slice(0, 300) });
         if (current) await warm.letGo(key, current, "turn-cut");
         current = undefined;
@@ -740,20 +897,36 @@ export class ClaudeCodeAttemptExecutor {
     plan: CliSessionPlan,
     configKey: string,
   ): Promise<WarmCliEntry> {
-    // An abort that came before the start: no process is spawned for it.
-    if (input.abortSignal.aborted) throw new DOMException("Run aborted", "AbortError");
+    if (!this.mayStart(input.abortSignal)) throw new DOMException("Run aborted", "AbortError");
     const { systemArgs, cleanup } = await this._buildSystemPromptArgs(w.systemPrompt);
     const mcp = await this._buildMcpArgs(input.sessionKey, false);
-    const proc = this._startCli(w.model, [...systemArgs, ...w.settingsArgs, ...mcp.args, ...cliSessionArgs(plan)], input.workingDir, true);
-    return {
-      process: proc,
-      cliSessionId: plan.id,
-      configKey,
-      release: async () => {
-        await cleanup();
-        await mcp.cleanup();
-      },
+    const release = async (): Promise<void> => {
+      await cleanup();
+      await mcp.cleanup();
     };
+    // Asked again after the waits above, in the same step as the spawn (T-2278).
+    if (!this.mayStart(input.abortSignal)) {
+      await release();
+      throw new DOMException("Run aborted", "AbortError");
+    }
+    const proc = this._startCli(w.model, [...systemArgs, ...w.settingsArgs, ...mcp.args, ...cliSessionArgs(plan)], w.workingDir, true);
+    this.trackCli(proc, input.sessionKey, plan.id);
+    return { process: proc, cliSessionId: plan.id, configKey, release };
+  }
+
+  /**
+   * Whether a CLI may be spawned now: not for a run aborted before the start, nor once the Gateway is stopping — the stop
+   * has listed the sessions to remove, and a later one would stay for good. Asked with no `await` before the spawn.
+   */
+  private mayStart(abortSignal: AbortSignal): boolean {
+    return !abortSignal.aborted && !this.stopping;
+  }
+
+  /** Notes a process just spawned under a CLI session id, in the same step as the spawn, until it is gone. */
+  private trackCli(proc: CliProcess, sessionKey: string, cliSessionId: string): void {
+    this.trackStarted(sessionKey, cliSessionId);
+    this.liveClis.set(proc, cliSessionId);
+    void proc.exited.then(() => this.liveClis.delete(proc));
   }
 
   /** The callbacks and identity every turn reads with. */
@@ -779,50 +952,85 @@ export class ClaudeCodeAttemptExecutor {
     const pictured = spawned.filter((s) => s.trace.pictureSent);
     if (pictured.length === 0) return;
     this.cliSessions.set(sessionKey, { discarded: "picture" });
-    for (const s of pictured) {
-      // Already removed here, so the session's end does not try again.
+    // The stop has taken over every session, this run's included.
+    if (this.stopping) return;
+    // Removed here, so the session's end does not try again. All at once: a stop during the waits sees every one.
+    const removals = pictured.map((s) => {
       this.untrackStarted(sessionKey, s.cliSessionId);
-      await this.discardSession(s.cliSessionId, s.trace.exited, sessionKey, "picture", CLI_EXIT_WAIT_MS);
-    }
+      return this.beginRemoval(s.cliSessionId, sessionKey);
+    });
+    for (const removal of removals) await this.discardSession(removal, "picture");
   }
 
   /**
-   * Removes one CLI session once its process has exited (or `waitMs` passed), and logs what happened. The one path
-   * for a picture (T-1869), a session end and a shutdown (T-1878). Never throws: the run's answer or the end has
-   * already happened, and a cleanup failure must not replace it. The log carries no path — the session is traced by
-   * `sessionKey`; `cause` says why it was removed.
+   * Removes one CLI session — its record and its temporary files, each whatever became of the other — once its process
+   * is gone, and logs what happened. A CLI still running after `CLI_EXIT_WAIT_MS` is killed first and waited for up to
+   * `CLI_KILLED_WAIT_MS`: a record removed under it was written again (7 of 7 while it ran a tool, measured 2026-12-25,
+   * claude 2.1.358, T-2280). As in the stop, the files are removed even if that fails, and a CLI that could not be
+   * signalled is then warned about. The one path for a picture (T-1869) and a session end (T-1878); a shutdown removes
+   * all at once (`endAllNow`), the ones waiting here included: then this removes nothing and logs no outcome. Never
+   * throws: the run's answer or the end has already happened, and a cleanup failure must not replace it. The log carries
+   * no path — the session is traced by `sessionKey`; `cause` says why it was removed.
    */
-  private async discardSession(
-    cliSessionId: string,
-    exited: Promise<void>,
+  private async discardSession(removal: CliSessionRemoval, cause: DiscardReason): Promise<void> {
+    const { cliSessionId, sessionKey } = removal;
+    await waitAtMost(this.exitsOf(cliSessionId), CLI_EXIT_WAIT_MS);
+    if (this.stopping) return;
+    const { killed, unkillable } = this.killClis(new Set([cliSessionId]));
+    if (killed > 0) this.logger?.warn("claudecode.session.discard_killed", { sessionKey, cause, killed });
+    await waitAtMost(this.exitsOf(cliSessionId), CLI_KILLED_WAIT_MS);
+    if (this.stopping) return;
+    removal.removing = true;
+    const temp = await this.discardTempFiles(cliSessionId);
+    const record = await this.discardRecord(cliSessionId);
+    // The stop took it over meanwhile and has logged it.
+    if (!this.removals.delete(removal)) return;
+    if (!temp.ok) this.logDiscardFailed(sessionKey, cause, "temp-remove-failed", temp.error ?? temp.reason);
+    if (record) this.logDiscardOutcome(record, sessionKey, cause, temp.ok ? temp.removed : 0);
+    else this.logDiscardFailed(sessionKey, cause, "projects-dir-unknown");
+    if (unkillable.has(cliSessionId)) this.logger?.warn("claudecode.session.discard_left", { sessionKey, cause });
+  }
+
+  /** Removes the session's record; undefined when the projects folder is not known. Never throws. */
+  private async discardRecord(cliSessionId: string): Promise<CliSessionDiscardOutcome | undefined> {
+    if (this.cliProjectsDir === undefined) return undefined;
+    try {
+      return await discardCliSessionFiles(this.cliProjectsDir, cliSessionId);
+    } catch (err) {
+      return { ok: false, reason: "remove-failed", error: errorCode(err) ?? "unknown" };
+    }
+  }
+
+  /** Logs what became of a session's record; `tempRemoved` is how many of its temporary entries went. */
+  private logDiscardOutcome(
+    outcome: CliSessionDiscardOutcome,
     sessionKey: string,
     cause: DiscardReason,
-    waitMs: number,
-  ): Promise<void> {
-    if (this.cliProjectsDir === undefined) {
-      this.logger?.warn("claudecode.session.discard_failed", { sessionKey, cause, reason: "projects-dir-unknown" });
-      return;
+    tempRemoved: number,
+  ): void {
+    if (outcome.ok) {
+      this.logger?.info("claudecode.session.discarded", { sessionKey, reason: cause, removed: outcome.removed + tempRemoved });
+    } else {
+      this.logDiscardFailed(sessionKey, cause, outcome.reason, outcome.error);
     }
-    await waitAtMost(exited, waitMs);
+  }
+
+  private logDiscardFailed(sessionKey: string, cause: DiscardReason, reason: string, error?: string): void {
+    this.logger?.warn("claudecode.session.discard_failed", {
+      sessionKey,
+      cause,
+      reason,
+      ...(error !== undefined ? { error: error.slice(0, 300) } : {}),
+    });
+  }
+
+  /** Removes the session's temporary files, if their folder is known. Never throws. */
+  private async discardTempFiles(cliSessionId: string): Promise<CliSessionDiscardOutcome> {
+    if (this.cliTempDir === undefined) return { ok: true, removed: 0 };
     try {
-      const outcome = await discardCliSessionFiles(this.cliProjectsDir, cliSessionId);
-      if (outcome.ok) {
-        this.logger?.info("claudecode.session.discarded", { sessionKey, reason: cause, removed: outcome.removed });
-      } else {
-        this.logger?.warn("claudecode.session.discard_failed", {
-          sessionKey,
-          cause,
-          reason: outcome.reason,
-          ...(outcome.error !== undefined ? { error: outcome.error.slice(0, 300) } : {}),
-        });
-      }
+      return await discardCliTempFiles(this.cliTempDir, cliSessionId);
     } catch (err) {
-      this.logger?.warn("claudecode.session.discard_failed", {
-        sessionKey,
-        cause,
-        reason: "remove-failed",
-        error: (errorCode(err) ?? "unknown").slice(0, 300),
-      });
+      return { ok: false, reason: "remove-failed", error: errorCode(err) ?? "unknown" };
     }
   }
 
@@ -852,9 +1060,8 @@ export class ClaudeCodeAttemptExecutor {
     // registry, such as compaction summaries (`project:<id>:compaction`), issuing a token would make the server fail
     // to reverse-resolve the session, reject it with `no_session`, and that would itself abort the run.
     if (toolsDisabled) {
-      const configPath = join(tmpdir(), `sponge-mcp-${randomUUID()}.json`);
       // An empty config plus `--strict-mcp-config` also blocks user-global MCP settings from leaking in.
-      await writeFile(configPath, JSON.stringify({ mcpServers: {} }), "utf8");
+      const configPath = await this.writeMcpConfig({ mcpServers: {} });
       return {
         args: [
           "--mcp-config", configPath,
@@ -878,8 +1085,7 @@ export class ClaudeCodeAttemptExecutor {
         },
       },
     };
-    const configPath = join(tmpdir(), `sponge-mcp-${randomUUID()}.json`);
-    await writeFile(configPath, JSON.stringify(config), "utf8");
+    const configPath = await this.writeMcpConfig(config);
 
     const revoke = this.mcp.revokeToken;
     return {
@@ -903,6 +1109,11 @@ export class ClaudeCodeAttemptExecutor {
     };
   }
 
+  /** Writes the config `claude` starts its MCP servers from, where no session can change it (`child-files.ts`). */
+  private writeMcpConfig(config: { readonly mcpServers: Record<string, unknown> }): Promise<string> {
+    return writeChildFile(this.childFilesDir, `sponge-mcp-${randomUUID()}.json`, JSON.stringify(config));
+  }
+
   private async _buildSystemPromptArgs(
     systemPrompt: string | undefined,
   ): Promise<{ systemArgs: string[]; cleanup: () => Promise<void> }> {
@@ -912,8 +1123,7 @@ export class ClaudeCodeAttemptExecutor {
       return { systemArgs: ["--system-prompt", systemPrompt], cleanup: async () => {} };
     }
 
-    const tmpPath = join(tmpdir(), `sponge-sp-${randomUUID()}.txt`);
-    await writeFile(tmpPath, systemPrompt, "utf8");
+    const tmpPath = await writeChildFile(this.childFilesDir, `sponge-sp-${randomUUID()}.txt`, systemPrompt);
     return {
       systemArgs: ["--system-prompt-file", tmpPath],
       cleanup: async () => {
@@ -923,15 +1133,16 @@ export class ClaudeCodeAttemptExecutor {
   }
 
   /** Spawns a `claude` process with the run's arguments; the caller sets its listener right away. */
-  private _startCli(model: string, launchArgs: string[], workingDir: string | undefined, warm: boolean): CliProcess {
+  private _startCli(model: string, launchArgs: string[], workingDir: string, streamInput: boolean): CliProcess {
     return new CliProcess({
       args: [
         "-p",
         "--output-format", "stream-json",
         "--verbose",
         "--model", model,
-        // A kept process reads one stream-json user line per turn from stdin, which stays open between turns.
-        ...(warm ? ["--input-format", "stream-json"] : []),
+        // A kept process reads one stream-json user line per turn from stdin, which stays open between turns; a process
+        // used once reads such a line only when the turn has pictures, which plain text cannot carry.
+        ...(streamInput ? ["--input-format", "stream-json"] : []),
         ...launchArgs,
       ],
       // sponge's secrets stay out: the CLI signs in on its own and reaches sponge tools over MCP with
@@ -953,7 +1164,7 @@ export class ClaudeCodeAttemptExecutor {
   private _runTurn(proc: CliProcess, stdin: string, turn: TurnRead): Promise<AttemptOutput> {
     const {
       abortSignal, sessionKey, model, usageModel, isolation, trace, onChunk, onToolCall, onToolResult, workingDir,
-      resuming, keepProcess,
+      resuming, keepProcess, sendsPictures,
     } = turn;
     return new Promise<AttemptOutput>((resolve, reject) => {
       let settled = false;
@@ -1067,6 +1278,14 @@ export class ClaudeCodeAttemptExecutor {
               if (block["type"] === "text" && typeof block["text"] === "string") {
                 lastBlock = block["text"];
                 onText(lastBlock);
+              } else if (block["type"] === "thinking") {
+                // What the model wrote before a tool call can arrive as a thinking block instead of a text one, and
+                // the run then drops it (T-2012). Only its length is logged, to count how often that happens; the
+                // text is conversation. A blank block is the model's reasoning, which the CLI sends without its text.
+                const thinkingText = block["thinking"];
+                if (typeof thinkingText === "string" && thinkingText.trim() !== "") {
+                  this.logger?.info("claudecode.stream.thinking_text", { sessionKey, model, length: thinkingText.length });
+                }
               } else if (block["type"] === "tool_use") {
                 const id = typeof block["id"] === "string" ? block["id"] : randomUUID();
                 // The display/aggregation name drops the sponge MCP prefix. Isolation (checkToolIsolation)
@@ -1190,7 +1409,7 @@ export class ClaudeCodeAttemptExecutor {
           settle(() => {
             if (!isNotFound(err)) return reject(err);
             // A missing cwd also surfaces as ENOENT from spawn, so tell the two causes apart.
-            if (workingDir && !existsSync(workingDir)) {
+            if (!existsSync(workingDir)) {
               return reject(new Error(fillTemplate(this.text.workingDirMissing, { dir: workingDir })));
             }
             reject(new Error(this.text.cliNotFound));
@@ -1217,6 +1436,8 @@ export class ClaudeCodeAttemptExecutor {
         return;
       }
       abortSignal.addEventListener("abort", onAbort, { once: true });
+      // Before the write: the CLI keeps a copy of what it reads whatever becomes of the turn.
+      if (sendsPictures) trace.pictureSent = true;
       proc.write(stdin);
       if (!keepProcess) proc.endInput();
     });
@@ -1320,23 +1541,6 @@ export class ClaudeCodeAttemptExecutor {
 }
 
 /**
- * Deletes the temp files (MCP config, system prompt) after the run. Already gone (`ENOENT`) is normal.
- * Other failures are not swallowed but left as a warning, since the temp file may hold the token header,
- * so the leftover file must be known.
- */
-export async function removeTempFile(path: string, logger?: StructuredLogger): Promise<void> {
-  try {
-    await unlink(path);
-  } catch (err) {
-    if (isNotFound(err)) return;
-    logger?.warn("claudecode.tmpfile_cleanup_failed", {
-      path,
-      error: errorMessage(err),
-    });
-  }
-}
-
-/**
  * Raises the claude CLI's MCP tool call limit (default 60 seconds), `MCP_TOOL_TIMEOUT` in milliseconds.
  *
  * Past the limit, the CLI tells the model "timed out after 60s", but **the tool keeps running to completion**
@@ -1388,10 +1592,10 @@ function warmConfigKey(
   model: string,
   systemPrompt: string | undefined,
   settingsArgs: readonly string[],
-  workingDir: string | undefined,
+  workingDir: string,
 ): string {
   return createHash("sha256")
-    .update(JSON.stringify([model, systemPrompt ?? null, settingsArgs, workingDir ?? null]))
+    .update(JSON.stringify([model, systemPrompt ?? null, settingsArgs, workingDir]))
     .digest("hex");
 }
 
@@ -1404,7 +1608,17 @@ function warmMismatch(entry: WarmCliEntry, plan: CliSessionPlan, configKey: stri
   return undefined;
 }
 
-/** One turn for a kept process: a stream-json user line (the shape measured in T-1917). */
-function stdinUserLine(prompt: string): string {
-  return `${JSON.stringify({ type: "user", message: { role: "user", content: prompt } })}\n`;
+/**
+ * One turn as a stream-json user line (the shape measured in T-1917). With the user's pictures the content is blocks,
+ * pictures before the text as in the Anthropic API path (T-2232).
+ */
+function stdinUserLine(prompt: string, pictures: readonly TurnPicture[]): string {
+  const content =
+    pictures.length === 0
+      ? prompt
+      : [
+          ...pictures.map((p) => ({ type: "image", source: { type: "base64", media_type: p.mimeType, data: p.data } })),
+          { type: "text", text: prompt },
+        ];
+  return `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`;
 }

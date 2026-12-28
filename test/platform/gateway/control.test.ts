@@ -139,6 +139,23 @@ describe("gateway control", () => {
       expect(identifyGatewayProcess(process.pid)).toBe("other");
     });
 
+    // 서비스로 뜬 Gateway 는 언어 변수가 없다. macOS `ps` 는 그때 한글을 `M-…` 로 낸다(Linux 는 /proc 를 읽는다).
+    it.each([
+      ["언어 변수가 없어도", undefined],
+      ["LC_ALL=C 여도", "C"],
+    ])("T-2335 %s 명령줄의 한글 경로를 그대로 읽는다", { retry: 3 }, async (_label, lcAll) => {
+      vi.stubEnv("LANG", undefined);
+      vi.stubEnv("LC_ALL", lcAll);
+      vi.stubEnv("LC_CTYPE", undefined);
+      try {
+        const profile = "--user-data-dir=/tmp/sponge 데이터/프로필";
+        const proc = track(await spawnSleeper(["--", profile]));
+        expect(readProcessCommand(proc.pid!)).toContain(profile);
+      } finally {
+        vi.unstubAllEnvs(); // 워커 프로세스를 다른 파일과 함께 쓴다
+      }
+    });
+
     it("세션 기동·서비스 정의·pnpm gateway의 명령줄을 모두 Gateway로 본다", () => {
       const commands = [
         "/usr/bin/node --require /x/tsx/dist/preflight.cjs --import file:///x/tsx/dist/loader.mjs /x/src/entrypoints/gateway/index.ts",

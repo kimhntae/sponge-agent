@@ -52,6 +52,7 @@ export const KNOWN_TOOL_NAMES = [
   "project_distill",
   "system_jobs_history",
   "tool_output",
+  "picture_view",
   "user_profile_update",
   "project_list",
   "project_create",
@@ -94,7 +95,9 @@ export function createCanonicalToolRegistry(): ToolRegistry {
       // `system_jobs_history`도 같은 clamp(live-owner, T-174 D7) — 정규 조립에는 항상 있다(gateway가 이력 저장소를 주입).
       systemJobHistory: { read: () => [] },
       // `tool_output`은 모든 신뢰 등급에 열린다(T-1152) — 정규 조립에는 항상 있다(gateway가 기록 읽기를 주입).
-      conversationRecords: async () => [],
+      conversationRecords: async () => ({ entries: [], complete: true }),
+      // `picture_view` 는 소유자 직접 대화에만(T-2231) — 정규 조립에는 항상 있다(gateway 가 사진 보관소를 주입).
+      turnPictures: { read: async () => undefined },
       // `user_profile_update`도 같은 clamp(live-owner) — 정규 조립에는 항상 있다(gateway가 저장소를 주입).
       userProfile: { store: { read: () => undefined, write: () => ({ ok: true }) } },
       // 프로젝트 도구 셋도 같은 clamp(live-owner, T-818) — 정규 조립에는 항상 있다(gateway가 서비스 셀을 주입).

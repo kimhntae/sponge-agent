@@ -102,6 +102,7 @@ describe("되돌아온 키 (T-2119)", () => {
         logger,
         callModel: async (turn, wrapUp) => callModel(turn, wrapUp),
         submitToolResults: () => undefined,
+        replaceTurn: () => undefined,
         withdrawToolResults: () => undefined,
       });
 

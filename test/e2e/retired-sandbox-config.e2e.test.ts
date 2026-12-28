@@ -143,6 +143,8 @@ async function boot(opts: {
       gatewayPort: 39217, // 이 e2e는 네트워크 축을 다루지 않는다 — 임의의 자리표시 포트
       guideDir: null,
       bundledSkillsDir: null,
+      developerCacheFile: null,
+      tempCodeCacheNames: [],
     },
   });
   bundle.attachSession(normalizeStoreSessionKey(SESSION), { ownerVerified: true, cwd: projectRoot });

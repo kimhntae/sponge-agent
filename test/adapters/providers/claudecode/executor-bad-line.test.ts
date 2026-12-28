@@ -15,7 +15,7 @@ vi.mock("node:fs/promises", () => ({
 }));
 
 import { spawn } from "node:child_process";
-import { claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
 const mockSpawn = vi.mocked(spawn);
 
 type Child = EventEmitter & {
@@ -63,7 +63,7 @@ function makeInput(overrides: Partial<AttemptInput> = {}): AttemptInput {
     model: "cc-claude-sonnet-4-5",
     history: [], turn: "hello",
     sessionKey: normalizeStoreSessionKey("project:main:test"),
-    abortSignal: new AbortController().signal,
+    abortSignal: new AbortController().signal, workingDir: "/tmp",
     ...overrides,
   };
 }
@@ -74,7 +74,7 @@ const unparseable = (logger: InMemoryStructuredLogger) =>
 async function runWith(lines: string[], logger = new InMemoryStructuredLogger()) {
   mockSpawn.mockReturnValue(asSpawn(childEmitting(lines)));
   const chunks: string[] = [];
-  const out = await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger }).execute(
+  const out = await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger }).execute(
     makeInput({ onChunk: (t) => chunks.push(t) }),
   );
   return { out, chunks, logger };
@@ -108,7 +108,7 @@ describe("ClaudeCodeAttemptExecutor — 레코드가 아닌 stdout 줄 (T-712)",
 
   it("T712-E3 run 마다 다시 한 번 경고한다", async () => {
     const logger = new InMemoryStructuredLogger();
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger });
     mockSpawn.mockReturnValueOnce(asSpawn(childEmitting([claudeInitLine(), "plain", resultLine])));
     await executor.execute(makeInput());
     mockSpawn.mockReturnValueOnce(asSpawn(childEmitting([claudeInitLine(), "plain", resultLine])));

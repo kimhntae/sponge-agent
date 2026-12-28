@@ -201,7 +201,7 @@ describe("/browser — structure 와 같은 줄 (T-1471, R-12)", () => {
 });
 
 describe("/skills — 소유자 1:1 대화에서만 (T-067)", () => {
-  const SKILLS: OwnerCommandName[] = ["skills.list", "skills.show", "skills.approve"];
+  const SKILLS: OwnerCommandName[] = ["skills.list", "skills.show", "skills.approve", "skills.switch"];
   const target = { sessionKey: TG_DM_KEY, bindingKey: "telegram:dm:42" };
 
   for (const command of SKILLS) {
@@ -290,6 +290,7 @@ describe("T1532 대화 명령 — /stop·/resume·기본 모델 변경도 같은
       "skills.list",
       "skills.show",
       "skills.approve",
+      "skills.switch",
       "browser.login",
       "browser.clear",
       "browser.history",

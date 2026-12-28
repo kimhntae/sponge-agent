@@ -11,6 +11,7 @@ import { ApiKeyStep } from "../../../../../../src/adapters/channels/cli/componen
 import { ChannelStep } from "../../../../../../src/adapters/channels/cli/components/setup/ChannelStep.js";
 import { ToolsStep } from "../../../../../../src/adapters/channels/cli/components/setup/ToolsStep.js";
 import { setupText } from "../../../../../../src/adapters/channels/cli/components/setup/setup-text.js";
+import { lastScreen } from "../../../../../helpers/ink-screen.js";
 
 const noop = () => {};
 const ENTER = "\r";
@@ -23,10 +24,7 @@ function fakeTerminal() {
   stdout.columns = 100;
   stdout.rows = 40;
   stdout.isTTY = true;
-  let last = "";
-  stdout.on("data", (chunk: Buffer) => {
-    last = chunk.toString();
-  });
+  const last = lastScreen(stdout);
   const stdin = new PassThrough() as PassThrough & {
     isTTY: boolean;
     setRawMode: (on: boolean) => void;
@@ -37,7 +35,7 @@ function fakeTerminal() {
   stdin.setRawMode = noop;
   stdin.ref = noop;
   stdin.unref = noop;
-  return { stdout, stdin, frame: () => last, press: (keys: string) => stdin.write(keys) };
+  return { stdout, stdin, frame: last, press: (keys: string) => stdin.write(keys) };
 }
 
 type Step = { frame: () => string; press: (keys: string) => void; onValue: ReturnType<typeof vi.fn>; stop: () => void; open: () => Promise<void> };

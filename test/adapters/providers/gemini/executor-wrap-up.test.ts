@@ -3,6 +3,7 @@ import { GeminiAttemptExecutor } from "../../../../src/adapters/providers/gemini
 import { MODEL_COPY } from "../../../../src/contracts/model-copy/catalog.js";
 import type { ToolRegistry } from "../../../../src/contracts/tools/registry.js";
 import { PictureToolResult } from "../../../../src/contracts/tools/tool-picture.js";
+import { callParts, geminiChunk, geminiStream } from "../../../fixtures/mock-gemini-stream.js";
 import { allowAllPolicy } from "../../../helpers/allow-all-policy.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
 import { defineTool } from "../../../../src/adapters/tools/define-tool.js";
@@ -15,22 +16,16 @@ type Captured = { tools: unknown; toolConfig?: unknown; contents: Array<{ role: 
 
 const WRAP_UP = MODEL_COPY.messages.turnLimit.wrapUp;
 const mockStream = vi.fn();
-vi.mock("@google/generative-ai", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@google/generative-ai")>()),
-  GoogleGenerativeAI: vi.fn().mockImplementation(function () {
-    return { getGenerativeModel: () => ({ generateContentStream: mockStream }) };
+vi.mock("@google/genai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@google/genai")>()),
+  GoogleGenAI: vi.fn().mockImplementation(function () {
+    return { models: { generateContentStream: mockStream } };
   }),
 }));
 
 function answer(text: string) {
-  return {
-    stream: (async function* () {
-      yield text === ""
-        ? { text: () => "", functionCalls: () => [{ name: "echo", args: {} }], candidates: [{ finishReason: "STOP", content: { role: "model", parts: [] } }] }
-        : { text: () => text, functionCalls: () => undefined, candidates: [{ finishReason: "STOP" }] };
-    })(),
-    response: Promise.resolve({ usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } }),
-  };
+  const parts = text === "" ? callParts([{ name: "echo", args: {} }]) : [{ text }];
+  return geminiStream(geminiChunk(parts, "STOP", { promptTokenCount: 1, candidatesTokenCount: 1 }));
 }
 
 const done = () => answer("W");
@@ -46,9 +41,10 @@ async function runWith(toolTurns: number, after: Array<() => unknown>, picture: 
   };
   const requests: Captured[] = [];
   mockStream.mockReset();
-  mockStream.mockImplementation(async (params: Captured) => {
+  mockStream.mockImplementation(async ({ contents, config }: { contents: Captured["contents"]; config: Omit<Captured, "contents"> & { abortSignal: AbortSignal } }) => {
     const index = requests.length;
-    requests.push(structuredClone(params));
+    const { abortSignal: _signal, ...sent } = config;
+    requests.push(structuredClone({ contents, ...sent }));
     return index < toolTurns ? answer("") : after[index - toolTurns]!();
   });
   const output = await new GeminiAttemptExecutor({ apiKey: "k", model: "gemini-2.0-flash", toolPolicy: allowAllPolicy(), toolRegistry: registry }).execute({

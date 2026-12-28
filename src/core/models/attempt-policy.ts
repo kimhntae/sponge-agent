@@ -14,7 +14,7 @@ import type { AttemptCutOff } from "../../contracts/execution.js";
 
 export type AttemptDecision =
   /** Unrecoverable — finish with error */
-  | { action: "finish_error"; reason: "context_overflow" | "deterministic_failure" | "attempts_exhausted" }
+  | { action: "finish_error"; reason: "context_overflow" | "credential_in_answer" | "deterministic_failure" | "attempts_exhausted" }
   /** Retry with the next candidate model */
   | { action: "next_candidate" };
 
@@ -41,6 +41,11 @@ export function decideNextAttempt(params: {
   /** Providers of candidates not yet attempted */
   remainingProviders: readonly string[];
 }): AttemptDecision {
+  // The answer was stopped for holding text shaped like a key (T-2267). Whatever candidates remain, the same input may
+  // bring the same text again, so no other model is asked and the user is told why the run stopped.
+  if (params.failoverReason === "credential_in_answer") {
+    return { action: "finish_error", reason: "credential_in_answer" };
+  }
   // context_overflow with multiple fallback candidates: retrying another model won't shrink the context,
   // so skip the remaining candidates and finish immediately.
   if (params.failoverReason === "context_overflow" && params.candidateCount > 1) {

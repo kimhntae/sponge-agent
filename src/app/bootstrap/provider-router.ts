@@ -18,7 +18,11 @@ export function createProviderRouter(credentials: ProviderCredentials, deps: Pro
   for (const descriptor of PROVIDER_DESCRIPTORS) {
     const credential = credentialFor(descriptor, credentials);
     if (credential === undefined) continue;
-    routes.push({ provider: descriptor.id, executor: FAMILY_FACTORIES[descriptor.api].create(descriptor, credential, deps) });
+    routes.push({
+      provider: descriptor.id,
+      executor: FAMILY_FACTORIES[descriptor.api].create(descriptor, credential, deps),
+      ...(descriptor.takesTurnPictures ? { takesTurnPictures: true } : {}),
+    });
   }
   return new ProviderRouter(routes);
 }

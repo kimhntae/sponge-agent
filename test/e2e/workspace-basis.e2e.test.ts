@@ -108,6 +108,8 @@ async function bootDailySession(availability: Availability = UNAVAILABLE) {
       gatewayPort: 39217, // 이 e2e는 네트워크 축을 다루지 않는다 — 임의의 자리표시 포트
       guideDir: null,
       bundledSkillsDir: null,
+      developerCacheFile: null,
+      tempCodeCacheNames: [],
     },
   });
   // session.init RPC가 하는 일 — CLI를 켠 위치(= 이 저장소)가 세션 cwd로 들어온다.

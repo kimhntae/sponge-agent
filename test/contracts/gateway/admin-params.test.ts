@@ -4,6 +4,7 @@
  * 이 차이는 의도적으로 보존한 현재 동작이다. 한쪽으로 통일되면(예: `skill.*`이 거부하기 시작하거나
  * `grants.*`가 기본 키로 넘어가면) 여기서 실패한다.
  */
+import { parseSkillSetEnabledParams } from "../../../src/contracts/gateway/admin-params.js";
 import { describe, expect, it } from "vitest";
 import { PROJECT_ID_RE } from "../../../src/contracts/projects/manifest.js";
 import {
@@ -146,5 +147,16 @@ describe("parseStructureApplyParams (명세 WM-04, run 20261014_project-structur
       expect(parseStructureApplyParams({ sessionKey: "k", numbers }).ok, JSON.stringify(numbers)).toBe(false);
     }
     expect(parseStructureApplyParams({ numbers: [1] }).ok).toBe(false);
+  });
+});
+
+describe("parseSkillSetEnabledParams (T-2233)", () => {
+  it("T-2233 A6 이름과 불리언이 있어야 받는다", () => {
+    expect(parseSkillSetEnabledParams({ sessionKey: "s", name: " weather ", enabled: false })).toEqual({
+      ok: true,
+      value: { sessionKey: "s", name: "weather", enabled: false },
+    });
+    for (const enabled of ["false", 0, null, undefined]) expect(parseSkillSetEnabledParams({ name: "a", enabled }).ok).toBe(false);
+    for (const name of [7, "", undefined]) expect(parseSkillSetEnabledParams({ name, enabled: true }).ok).toBe(false);
   });
 });

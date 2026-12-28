@@ -6,6 +6,7 @@
  * is started from a command, the `/project` picker keyboard, and the trust a button press gets. Kept apart so
  * the flows do not import the handler that owns them.
  */
+import type { TurnPhotos } from "./held-turns.js";
 import { InlineKeyboard, type Api } from "grammy";
 import type { OwnerCommandCaller } from "../../../contracts/commands/owner-commands.js";
 import { resolveSessionTrust } from "../../../core/routing/session-trust.js";
@@ -53,9 +54,19 @@ export type StartTelegramRun = (run: {
   readonly message: string;
   readonly ownerVerified: boolean;
   readonly isDirect: boolean;
-  /** The owner's message this run answers, when it is one (a held topic message); reactions target it. */
-  readonly incomingMessageId?: number | undefined;
-}) => void;
+} & (OwnerMessageOfRun | NoMessageOfRun)) => void;
+
+/** The owner's message a run answers (a held topic message, or the one that bound the topic). */
+type OwnerMessageOfRun = {
+  /** Reactions target it. */
+  readonly incomingMessageId: number | undefined;
+  readonly photos: TurnPhotos | undefined;
+  /** Required, so a path that runs a message cannot forget that it was forwarded. */
+  readonly forwarded: boolean;
+};
+
+/** A run no message started: a new project's first run. */
+type NoMessageOfRun = { readonly [K in keyof OwnerMessageOfRun]?: undefined };
 
 /**
  * The `/project` picker (`prj:use:<token>` — `PROJECT_USE_CALLBACK`): one button per project, the current one marked; `newLabel` adds the "new project" button

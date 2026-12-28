@@ -157,3 +157,37 @@ describe("T-051 findHighlightTokens·toRuns — 여러 토큰", () => {
     expect(runs.map((r) => r.text).join("")).toBe("가 /리뷰 나 /a");
   });
 });
+
+describe("toRuns — 글자 묶음 (T-2380)", () => {
+  const parts = ["a", "👍", "e\u0301", "🇰🇷", "👨\u200D👩\u200D👧", "⚠\uFE0F", "\u1112\u1161\u11AB", "한", "👍🏽", "b"];
+  const line = parts.join("");
+  const boundaries = parts.reduce((sums, part) => [...sums, sums[sums.length - 1]! + part.length], [0]);
+  const cursorRuns = (runs: { text: string; cursor: boolean }[]) => runs.filter((r) => r.cursor).map((r) => r.text);
+
+  it("커서 run 은 묶음 전체, 줄 끝은 공백 하나", () => {
+    parts.forEach((part, i) => expect(cursorRuns(toRuns(line, null, boundaries[i]))).toEqual([part]));
+    expect(cursorRuns(toRuns(line, null, line.length))).toEqual([" "]);
+  });
+
+  it("col 이 묶음 가운데여도 그 묶음을 통째로 그리고, 어느 run 도 묶음을 가르지 않는다", () => {
+    for (let col = 1; col < line.length; col++) {
+      const runs = toRuns(line, null, col);
+      expect(runs.map((r) => r.text).join("")).toBe(line);
+      expect(cursorRuns(runs)).toEqual([parts[boundaries.findLastIndex((b) => b <= col)]]);
+      let end = 0;
+      for (const run of runs) {
+        expect(run.text.length).toBeGreaterThan(0);
+        end += run.text.length;
+        expect(boundaries).toContain(end);
+      }
+    }
+  });
+
+  it("토큰 안에서 시작하는 묶음은 통째로 토큰 색", () => {
+    expect(toRuns("/fo\u0301 👨\u200D👩\u200D👧", { start: 0, end: 3 }, 2)).toEqual([
+      { text: "/f", token: true, cursor: false },
+      { text: "o\u0301", token: true, cursor: true },
+      { text: " 👨\u200D👩\u200D👧", token: false, cursor: false },
+    ]);
+  });
+});

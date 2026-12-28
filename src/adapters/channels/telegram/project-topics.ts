@@ -315,6 +315,12 @@ export class TelegramProjectTopics {
     return this.held.heldReason(telegramConversationKey(chatId, topicId)) === "topic-project";
   }
 
+  /** Whether this topic's conversation holds a message for another question (the model question). */
+  isHeldElsewhere(chatId: number, topicId: number): boolean {
+    const reason = this.held.heldReason(telegramConversationKey(chatId, topicId));
+    return reason !== undefined && reason !== "topic-project";
+  }
+
   /** Holds the first message of an unbound topic. A second one is refused (false): the first stays. */
   hold(chatId: number, topicId: number, message: HeldTopicMessage): boolean {
     return this.held.hold(telegramConversationKey(chatId, topicId), "topic-project", message);

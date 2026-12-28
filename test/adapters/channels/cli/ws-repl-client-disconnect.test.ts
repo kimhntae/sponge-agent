@@ -103,6 +103,32 @@ describe("WsReplClient — 게이트웨이 연결 끊김", () => {
     expect(notices.slice(before).filter((n) => n.includes("메시지를 보내지 못했습니다"))).toHaveLength(1);
   });
 
+  it("T-2273 C1·C2 대화 키가 없으면 프레임 없이 못 보낸 것으로 끝나고, 키가 있으면 나간다", async () => {
+    server = await startGateway();
+    const frames: Array<{ method: string; params: { sessionKey?: string } }> = [];
+    server.on("connection", (socket) => socket.on("message", (raw) => { frames.push(JSON.parse(String(raw)) as (typeof frames)[number]); }));
+    const { cbs, notices } = callbacks();
+    client = new WsReplClient({ locale: "ko" });
+    const onRejected = vi.fn();
+    const attempt = (key: string) => {
+      const order: number[] = [];
+      const before = notices.length;
+      const sent = client!.sendMessage("hello", key, undefined, () => { order.push(notices.length - before); }, onRejected);
+      return { sent, order, notices: notices.slice(before) };
+    };
+    const unsent = { sent: false, order: [0], notices: [expect.stringContaining("메시지를 보내지 못했습니다")] };
+
+    const connecting = client.connect({ url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, callbacks: cbs });
+    expect(attempt("")).toEqual(unsent);
+    await connecting;
+    expect(attempt("")).toEqual(unsent);
+    expect(attempt("project:daily:cli:main")).toEqual({ sent: true, order: [], notices: [] });
+
+    await vi.waitFor(() => expect(frames.filter((f) => f.method === "chat.send")).toHaveLength(1));
+    expect(frames.at(-1)!.params.sessionKey).toBe("project:daily:cli:main");
+    expect(onRejected).not.toHaveBeenCalled();
+  });
+
   it("T-430 A5 끊긴 연결에서 못 보낸 메시지는 onNotSent 만 부르고 onRejected 는 부르지 않는다", async () => {
     server = await startGateway();
     const port = (server.address() as AddressInfo).port;

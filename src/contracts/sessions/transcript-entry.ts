@@ -30,11 +30,22 @@
  * it too so a run whose last attempt ran no tool still shows which attempt answered. Lines written before 2026-11-15
  * have none and are drawn as before.
  *
+ * `pictures` on a user line are the references of the pictures the user attached (T-2229, `turn-picture.ts`) — never the
+ * bytes. The line's text already says how many there were, so a reader that does not know the field loses nothing.
+ * Lines without it carried none, including every line written before 2026-12-24.
+ *
+ * `typed` on a user line says the channel knew its sender wrote the text themselves rather than forwarding it (T-2289).
+ * It decides a permission: `core/security/web-address-origins.ts` takes the addresses in such a line as given by the
+ * user. Written only when true, so a line without it means "not known", never "forwarded": a forwarded message, a
+ * turn sponge wrote itself, a run that named no channel, and every line written before 2026-12-25 have none. Nor has a
+ * line from the CLI, where nothing can be forwarded; its `channel` says so already.
+ *
  * Extra properties are allowed on purpose: lines written by older or newer builds may carry fields
  * this build does not know, and rejecting them would drop an otherwise readable conversation.
  */
 import { Type } from "@sinclair/typebox";
 import { parserFor } from "../parse.js";
+import { TurnPictureRefSchema } from "./turn-picture.js";
 
 const UserEntrySchema = Type.Object({
   role: Type.Literal("user"),
@@ -42,6 +53,8 @@ const UserEntrySchema = Type.Object({
   runId: Type.String(),
   at: Type.Optional(Type.String()),
   channel: Type.Optional(Type.String()),
+  pictures: Type.Optional(Type.Array(TurnPictureRefSchema)),
+  typed: Type.Optional(Type.Boolean()),
 });
 
 const AssistantEntrySchema = Type.Object({

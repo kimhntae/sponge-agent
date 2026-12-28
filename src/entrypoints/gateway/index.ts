@@ -7,9 +7,9 @@
  * process-wide concerns: it passes exit and stderr, attaches the signal handlers before assembly starts,
  * and attaches the last-resort handlers after it finishes (they need the assembled logger).
  *
- * This file's path is the marker of the Gateway: `sponge gateway` and the service definition run
- * this path, and process identification (`platform/gateway/control.ts`) finds this path in the
- * command line. Do not move it.
+ * This file's path is the marker of the Gateway: `sponge gateway` and the wrapper a service definition
+ * calls (`bin/sponge.js gateway run`) start this path, and process identification
+ * (`platform/gateway/control.ts`) finds it in the command line. Do not move it.
  */
 import { createCrashHandlers } from "./crash-notice.js";
 import { startGateway, type RunningGateway } from "./start.js";

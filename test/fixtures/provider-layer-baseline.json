@@ -263,51 +263,30 @@
         "contextWindow": 1050000
       },
       {
-        "profileId": "gemini-2.5-flash",
+        "profileId": "gemini-3.5-flash-lite",
         "provider": "google",
-        "model": "gemini-2.5-flash",
+        "model": "gemini-3.5-flash-lite",
         "isDefault": false,
         "contextWindow": 1048576
       },
       {
-        "profileId": "gemini-2.5-pro",
+        "profileId": "gemini-helium",
         "provider": "google",
-        "model": "gemini-2.5-pro",
+        "model": "gemini-helium",
         "isDefault": false,
         "contextWindow": 1048576
       },
       {
-        "profileId": "gemini-2.5-flash-lite",
+        "profileId": "gemini-4-neon",
         "provider": "google",
-        "model": "gemini-2.5-flash-lite",
+        "model": "gemini-4-neon",
         "isDefault": false,
         "contextWindow": 1048576
       },
       {
-        "profileId": "gemini-3.5-flash",
+        "profileId": "gemini-4-carbon",
         "provider": "google",
-        "model": "gemini-3.5-flash",
-        "isDefault": false,
-        "contextWindow": 1048576
-      },
-      {
-        "profileId": "gemini-3.1-pro-preview",
-        "provider": "google",
-        "model": "gemini-3.1-pro-preview",
-        "isDefault": false,
-        "contextWindow": 1048576
-      },
-      {
-        "profileId": "gemini-3.1-flash-lite",
-        "provider": "google",
-        "model": "gemini-3.1-flash-lite",
-        "isDefault": false,
-        "contextWindow": 1048576
-      },
-      {
-        "profileId": "gemini-3-flash-preview",
-        "provider": "google",
-        "model": "gemini-3-flash-preview",
+        "model": "gemini-4-carbon",
         "isDefault": false,
         "contextWindow": 1048576
       },
@@ -423,51 +402,30 @@
     ],
     "google": [
       {
-        "profileId": "gemini-2.5-flash",
+        "profileId": "gemini-3.5-flash-lite",
         "provider": "google",
-        "model": "gemini-2.5-flash",
+        "model": "gemini-3.5-flash-lite",
         "isDefault": false,
         "contextWindow": 1048576
       },
       {
-        "profileId": "gemini-2.5-pro",
+        "profileId": "gemini-helium",
         "provider": "google",
-        "model": "gemini-2.5-pro",
+        "model": "gemini-helium",
         "isDefault": false,
         "contextWindow": 1048576
       },
       {
-        "profileId": "gemini-2.5-flash-lite",
+        "profileId": "gemini-4-neon",
         "provider": "google",
-        "model": "gemini-2.5-flash-lite",
+        "model": "gemini-4-neon",
         "isDefault": false,
         "contextWindow": 1048576
       },
       {
-        "profileId": "gemini-3.5-flash",
+        "profileId": "gemini-4-carbon",
         "provider": "google",
-        "model": "gemini-3.5-flash",
-        "isDefault": false,
-        "contextWindow": 1048576
-      },
-      {
-        "profileId": "gemini-3.1-pro-preview",
-        "provider": "google",
-        "model": "gemini-3.1-pro-preview",
-        "isDefault": false,
-        "contextWindow": 1048576
-      },
-      {
-        "profileId": "gemini-3.1-flash-lite",
-        "provider": "google",
-        "model": "gemini-3.1-flash-lite",
-        "isDefault": false,
-        "contextWindow": 1048576
-      },
-      {
-        "profileId": "gemini-3-flash-preview",
-        "provider": "google",
-        "model": "gemini-3-flash-preview",
+        "model": "gemini-4-carbon",
         "isDefault": false,
         "contextWindow": 1048576
       }

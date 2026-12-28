@@ -31,8 +31,7 @@ function spec(env: Record<string, string>, workingDir = path.join(HOME, ".sponge
   return {
     label: "com.sponge.gateway",
     nodePath: "/node",
-    loaderPath: "/loader",
-    entryPath: "/gateway.ts",
+    entryPath: "/sponge/bin/sponge.js",
     workingDir,
     env: { PATH: "/usr/bin", ...env },
     logPath: path.join(workingDir, "logs", "daemon.log"),
@@ -179,6 +178,12 @@ describe("판정을 쓰는 다섯 자리 — 남의 정의가 있으면 세션�
     const bad = world(HERE, { state: "unreadable" }, { pid: undefined });
     await handleGatewayCommand(["status"], bad.deps);
     for (const h of [own, none, bad]) expect(h.out.join("")).not.toContain("install --force");
+  });
+
+  it("T-2304 stop — 남의 서비스가 돌고 있어도 그 프로세스를 기다리지 않는다", async () => {
+    const h = world(HERE, FOREIGN, { pid: 41, servicePid: 40 });
+    expect(await handleGatewayCommand(["stop"], h.deps)).toBe(0);
+    expect(h.calls.filter((call) => call.startsWith("wait-stopped:")).map((call) => call.split(":")[1])).toEqual(["41"]);
   });
 
   it("C17 stop — 떠 있는 Gateway 가 없을 때 서비스의 대기 기동을 내리지 않는다", async () => {

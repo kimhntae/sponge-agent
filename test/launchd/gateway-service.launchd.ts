@@ -27,6 +27,8 @@ import {
   plistInstalled,
   readLog,
   service,
+  serviceGateway,
+  serviceProcesses,
   sleep,
   until,
   type Box,
@@ -40,18 +42,11 @@ const countOf = (text: string, part: string): number => text.split(part).length 
 
 let box: Box;
 
-/** 서비스를 등록하고 launchd 가 아는 pid 를 돌려준다. */
+/** 서비스를 등록하고 그 Gateway 의 pid 를 돌려준다. */
 async function install(env: Readonly<Record<string, string>> = {}): Promise<number> {
   const installed = await box.sponge(["gateway", "install"], env);
   expect(installed.code, installed.text).toBe(0);
-  return runningPid();
-}
-
-async function runningPid(): Promise<number> {
-  const view = await service();
-  expect(view?.state).toBe("running");
-  expect(view?.pid).toBeGreaterThan(0);
-  return view!.pid!;
+  return serviceGateway();
 }
 
 beforeAll(async () => {
@@ -76,7 +71,7 @@ describe("실제 launchd 위의 sponge gateway", () => {
     expect(installed.text).toContain("API 키는 서비스에 전달되지 않습니다");
     expect(installed.text).toContain("macOS는 로그인 시 자동 시작됩니다");
 
-    const pid = await runningPid();
+    const pid = await serviceGateway();
     const { raw } = (await service())!;
     expect(raw).toContain(`PORT => ${String(PORT)}`);
     expect(raw).toContain(`SPONGE_DATA_DIR => ${box.dataDir}`);
@@ -98,12 +93,12 @@ describe("실제 launchd 위의 sponge gateway", () => {
     const old = await install();
     // 기동 60초 안의 크래시는 launchd 가 남은 간격만큼 늦춘다 — 오래 돈 Gateway 의 크래시를 본다.
     await sleep(62_000);
-    expect((await service())?.pid).toBe(old);
+    expect((await serviceProcesses())?.gateway).toBe(old);
     process.kill(old, "SIGKILL");
     const revived = await until("새 pid 로 되살아나 포트를 다시 쥔다", 20_000, async () => {
-      const view = await service();
-      if (view?.pid === undefined || view.pid === old || view.state !== "running") return undefined;
-      return (await listeners(PORT)).includes(view.pid) ? view.pid : undefined;
+      const gateway = (await serviceProcesses())?.gateway;
+      if (gateway === undefined || gateway === old) return undefined;
+      return (await listeners(PORT)).includes(gateway) ? gateway : undefined;
     });
     expect(revived).not.toBe(old);
   });
@@ -138,7 +133,7 @@ describe("실제 launchd 위의 sponge gateway", () => {
     const loaded = await bootstrap();
     expect(loaded.code, loaded.text).toBe(0);
     await sleep(10_000);
-    const pid = await runningPid();
+    const pid = await serviceGateway();
     expect((await box.sponge(["gateway", "status"])).text).toContain(`실행 중 (pid ${String(pid)}) · 상시 모드`);
     expect(await listeners(PORT)).toEqual([pid]);
   });
@@ -172,21 +167,21 @@ describe("실제 launchd 위의 sponge gateway", () => {
     expect((await box.sponge(["gateway", "stop"])).code).toBe(0);
     const kicked = await box.sponge(["gateway", "start"]);
     expect(kicked.code, kicked.text).toBe(0);
-    await runningPid();
+    await serviceGateway();
 
     // ② 내려간 서비스를 bootstrap 으로
     expect((await bootout()).code).toBe(0);
     expect((await box.sponge(["gateway", "status"])).text).toContain("상시 모드");
     const started = await box.sponge(["gateway", "start"]);
     expect(started.code, started.text).toBe(0);
-    const old = await runningPid();
+    const old = await serviceGateway();
 
     // ③ 직전 기동 60초 안의 restart 는 launchd 의 간격을 안내하고 기다린 뒤 성공한다
     const restarted = await box.sponge(["gateway", "restart"]);
     expect(restarted.code, restarted.text).toBe(0);
     expect(countOf(restarted.text, DELAY_NOTICE)).toBe(1);
     expect(restarted.text).not.toContain("실패");
-    expect(await runningPid()).not.toBe(old);
+    expect(await serviceGateway()).not.toBe(old);
 
     // ④ stop 은 정상 종료라 되살아나지 않는다
     const stopped = await box.sponge(["gateway", "stop"]);
@@ -212,18 +207,20 @@ describe("실제 launchd 위의 sponge gateway", () => {
     expect(installed.code, installed.text).toBe(0);
     expect(installed.text).toContain(`실행 중이던 Gateway(pid ${String(old)})를 먼저 종료했습니다`);
     expect(isAlive(old)).toBe(false);
-    const pid = await runningPid();
+    const pid = await serviceGateway();
     const first = await service();
+    const main = first!.pid!;
     const onlyTheService = async (): Promise<void> => {
       expect(await listeners(PORT)).toEqual([pid]);
       expect(await gatewayProcesses()).toEqual([pid]);
-      expect(await parentOf(pid)).toBe(1);
+      expect(await parentOf(pid)).toBe(main);
+      expect(await parentOf(main)).toBe(1);
     };
     await onlyTheService();
     await sleep(30_000);
     await onlyTheService();
     const later = await service();
-    expect(later?.pid).toBe(pid);
+    expect(later?.pid).toBe(main);
     expect(later?.runs).toBe(first?.runs);
     expect(readLog(box.daemonLog)).not.toMatch(/EADDRINUSE|address already in use/i);
     expect((await box.sponge(["gateway", "uninstall"])).code).toBe(0);
@@ -282,7 +279,7 @@ describe("실제 launchd 위의 sponge gateway", () => {
 
     // 5 — 거부 직후에 고치고 부른 restart 는 남은 간격을 기다린다
     corrupt();
-    process.kill(await runningPid(), "SIGKILL");
+    process.kill(await serviceGateway(), "SIGKILL");
     await until("한 번 더 거부한다", 75_000, () => (refusals().length >= 3 ? true : undefined));
     repair();
     const began = Date.now();
@@ -291,7 +288,7 @@ describe("실제 launchd 위의 sponge gateway", () => {
     expect(restarted.code, restarted.text).toBe(0);
     expect(countOf(restarted.text, DELAY_NOTICE)).toBe(1);
     expect(restarted.text).not.toContain("실패");
-    await runningPid();
+    await serviceGateway();
   });
 
   it("TC-DAEMON-66 옛 정의를 status 가 알리고 다시 install 하면 사라진다", async () => {

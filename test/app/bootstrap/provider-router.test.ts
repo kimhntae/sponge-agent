@@ -35,6 +35,7 @@ const deps = () => ({
   hookRegistry: new HookRegistry([]),
   mcp: stubMcp(),
   pictureRefusals: new PictureRefusalMemory(),
+  claudeCodeFilesDir: "/x/state/cli-files",
   maxOutputTokens: () => undefined,
 });
 

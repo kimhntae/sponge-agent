@@ -35,7 +35,9 @@ export type SkillApproveError =
    * The approval record was written by a newer build (T-1616): this build approves, deletes and restores nothing in
    * that project, and leaves the record as it is — the newer build carries on with it.
    */
-  | { readonly kind: "approval_record_newer" };
+  | { readonly kind: "approval_record_newer" }
+  /** Only skills shipped with sponge can be turned on and off (`BuiltinSkillAdmin.setEnabled`). */
+  | { readonly kind: "not_builtin" };
 
 export type SkillServiceResult<T> =
   | { readonly ok: true; readonly value: T }

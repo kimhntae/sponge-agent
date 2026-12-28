@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { processSearchPath } from "../../../src/platform/config/search-path.js";
-import { resolveCommand } from "../../../src/platform/process/resolve-command.js";
+import { resolveCommand, resolveTrustedCommand, trustedSearchPath, untrustedPathEntries } from "../../../src/platform/process/resolve-command.js";
 import { cleanupDir, makeTempDir } from "../../helpers/temp-dir.js";
 import { resolveCases } from "./resolve-command-cases.js";
 
@@ -56,5 +56,85 @@ describe("resolveCommand (T-1965)", () => {
     expect(processSearchPath()).toBe("/x:/y");
     vi.stubEnv("PATH", undefined);
     expect(processSearchPath()).toBeUndefined();
+  });
+});
+
+describe("resolveTrustedCommand (T-2316)", () => {
+  const [here, abs, none] = ["trusted-here", "trusted-abs", "trusted-none"].map((name) => path.join(root, name)) as [string, string, string];
+  const put = (dir: string, name = "tool"): string => {
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });
+    return file;
+  };
+  const tool = put(abs);
+  fs.mkdirSync(none);
+  put(here);
+  /** `here`, written from this process's folder: the file is really there for whoever would follow the entry. */
+  const relative = path.relative(process.cwd(), here);
+  const missing = "/nonexistent/tool";
+
+  it("T-1 상대 항목이 앞에 있고 거기 파일이 있어도 절대 항목의 것", () => {
+    expect(fs.existsSync(path.join(relative, "tool"))).toBe(true);
+    expect(resolveTrustedCommand("tool", `${relative}:${abs}`)).toBe(tool);
+  });
+
+  it.each([`:${abs}`, `${none}::${abs}`, `${abs}:`])("T-2 빈 항목은 건너뛴다 — %#", (searchPath) => {
+    expect(resolveTrustedCommand("tool", searchPath)).toBe(tool);
+  });
+
+  it.each(["rel", ".", "./rel", "~/bin", ":"])("T-3 상대·빈 항목뿐이면 없는 자리 — %s", (searchPath) => {
+    expect(resolveTrustedCommand("tool", searchPath)).toBe(missing);
+  });
+
+  it("T-4 상대 항목에만 파일이 있으면 없는 자리", () => {
+    expect(resolveTrustedCommand("tool", `${relative}:${none}`)).toBe(missing);
+  });
+
+  it.each(cases.filter((c) => c.expected.startsWith(root) && c.searchPath?.split(":").every((dir) => path.isAbsolute(dir))))(
+    "T-5 절대 항목뿐이면 resolveCommand 와 같다 — $name",
+    ({ command, searchPath, expected }) => {
+      expect(resolveTrustedCommand(command, searchPath)).toBe(expected);
+    },
+  );
+
+  it.each([none, "", undefined])("T-6 없으면 띄울 때 ENOENT 인 절대 경로다 — %#", (searchPath) => {
+    vi.stubEnv("PATH", abs);
+    const command = resolveTrustedCommand("tool", searchPath);
+    expect(command).toBe(missing);
+    expect(() => execFileSync(command, [], { stdio: "ignore" })).toThrow(expect.objectContaining({ code: "ENOENT" }) as Error);
+  });
+
+  it("T-7 답을 기억하지 않는다 — 지우면 다음 호출은 다음 폴더를 준다", () => {
+    const [first, second] = [put(path.join(root, "t7-first")), put(path.join(root, "t7-second"))];
+    const searchPath = `${path.dirname(first)}:${path.dirname(second)}`;
+    expect(resolveTrustedCommand("tool", searchPath)).toBe(first);
+    fs.rmSync(first);
+    expect(resolveTrustedCommand("tool", searchPath)).toBe(second);
+  });
+});
+
+describe("trustedSearchPath · untrustedPathEntries (T-2349)", () => {
+  const mixed = "rel:/b::.:./c:~/bin:/a/:/b";
+
+  it("PM-35 P-1 절대 경로 항목만 순서대로 남긴다", () => {
+    expect(trustedSearchPath(mixed)).toBe("/b:/a/:/b");
+  });
+
+  it("P-2 빠진 항목을 순서대로 준다", () => {
+    expect(untrustedPathEntries(mixed)).toEqual(["rel", "", ".", "./c", "~/bin"]);
+  });
+
+  it.each([undefined, "", ":", "rel:."])("PM-35 P-3 남는 것이 없으면 없는 폴더 하나다 — %j", (searchPath) => {
+    expect(trustedSearchPath(searchPath)).toBe("/nonexistent");
+  });
+
+  it.each([
+    [undefined, []],
+    ["", []],
+    [":", ["", ""]],
+    ["/a:/b", []],
+  ])("P-4 빠진 항목의 경계 — %j", (searchPath, expected) => {
+    expect(untrustedPathEntries(searchPath)).toEqual(expected);
   });
 });

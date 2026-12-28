@@ -36,9 +36,15 @@ export type WebAddressVerdict =
   /** `domain` is the "whole domain" choice to offer, or null when none is. */
   | { readonly kind: "ask"; readonly domain: string | null };
 
-/** Whether an approval covers opening an address on `site`. */
+/** A host name by its characters. The shell can connect to a name with others in it, as written (`evil#.b.com`). */
+const PLAIN_HOST = /^[a-z0-9._-]+$/i;
+
+/**
+ * Whether an approval covers opening an address on `site`. A whole-domain approval covers plain host names only: that
+ * a name with other characters belongs to the domain because it ends like it is not certain, so it is asked about.
+ */
 export function webGrantCovers(grant: WebSiteGrant, site: string): boolean {
-  return grant.domain ? isWithinDomain(site, grant.site) : grant.site === site;
+  return grant.domain ? PLAIN_HOST.test(site) && isWithinDomain(site, grant.site) : grant.site === site;
 }
 
 /** Whether PM-33 is about sessions of this trust at all — the owner's live conversation. */

@@ -19,10 +19,10 @@ const D = "/home/u/.sponge";
 const AUX = "/tmp/sponge-bwrap-aux";
 
 /** 가짜 파일시스템 — 키가 있는 경로만 존재하고, 폴더 목록은 바로 아래 키들이다. */
-function envWith(existing: Record<string, "file" | "dir">, arch = "x64"): BwrapEnv {
+function envWith(existing: Record<string, "file" | "dir">, arch = "x64", auxDir = AUX): BwrapEnv {
   return {
     arch,
-    auxDir: AUX,
+    auxDir,
     pathKind: (p: string): PathKind => existing[p] ?? "missing",
     listDir: (dir: string): DirEntry[] =>
       Object.entries(existing)
@@ -39,8 +39,8 @@ const BASE: Record<string, "file" | "dir"> = {
   [D]: "dir",
 };
 
-function plan(spec: SandboxSpec, existing: Record<string, "file" | "dir"> = {}, arch = "x64"): BwrapPlan {
-  const result = buildBwrapPlan(spec, envWith({ ...BASE, ...existing }, arch));
+function plan(spec: SandboxSpec, existing: Record<string, "file" | "dir"> = {}, arch = "x64", auxDir = AUX): BwrapPlan {
+  const result = buildBwrapPlan(spec, envWith({ ...BASE, ...existing }, arch, auxDir));
   if (!result.ok) throw new Error(`unexpected refusal: ${describeBwrapUnsupported(result.error)}`);
   return result.plan;
 }
@@ -299,6 +299,40 @@ describe("core/security/bwrap-plan — SandboxSpec → bubblewrap 계획", () =>
     const p = plan(makeSandboxSpec({ writePaths: [H, "/tmp"] }), { "/tmp": "dir" });
     expect(access(p, `${AUX}/seccomp.bpf`).read).toBe(false);
     expect(access(p, `${AUX}/x`).write).toBe(false);
+  });
+
+  describe("T-2367 봉인 안의 보조 폴더", () => {
+    const FILES = `${D}/state/sandbox-files`;
+    const SEALED_AUX = `${FILES}/sponge-bwrap-a`;
+    const expectUnseen = (p: BwrapPlan, aux: string): void => {
+      expect(access(p, `${aux}/seccomp.bpf`)).toEqual({ read: false, write: false });
+      expect(access(p, aux)).toEqual({ read: false, write: false });
+    };
+
+    it("PM-35 P1 봉인이 이미 가리므로 그 이름을 인자에 싣지 않는다", () => {
+      const p = plan(makeSandboxSpec({ writePaths: [H, "/tmp"], denyReadPaths: [D], denyWritePaths: [D] }), { "/tmp": "dir" }, "x64", SEALED_AUX);
+      expect(p.args.filter((arg) => arg.includes(FILES))).toEqual([]);
+      expectUnseen(p, SEALED_AUX);
+    });
+
+    it("PM-25 P2 읽기를 좁힌 셸도 같고, 필터를 요구한다", () => {
+      const spec = makeSandboxSpec({
+        writePaths: [H], denyReadPaths: [D], denyWritePaths: [D], narrowRead: { denyRoots: ["/home/u"], allowRoots: [H] },
+      });
+      const p = plan(spec, {}, "x64", SEALED_AUX);
+      expect(p.args.filter((arg) => arg.includes(FILES))).toEqual([]);
+      expectUnseen(p, SEALED_AUX);
+      expect(p.seccomp?.length).toBeGreaterThan(0);
+    });
+
+    it("P3 봉인 안에서 다시 열린 자리면 따로 가린다", () => {
+      const open = `${D}/projects/a`;
+      const aux = `${open}/sponge-bwrap-a`;
+      const spec = makeSandboxSpec({ writePaths: [open], denyReadPaths: [D], allowReadPaths: [open] });
+      const p = plan(spec, { [`${D}/projects`]: "dir", [open]: "dir" }, "x64", aux);
+      expect(access(p, `${open}/x`)).toEqual({ read: true, write: true });
+      expectUnseen(p, aux);
+    });
   });
 
   it("P-AX 축 소진 — 꺼내지 않은 축이 남으면 컴파일되지 않는 형태를 bwrap 계획도 쓴다", () => {
@@ -894,6 +928,36 @@ describe("T-1559 skills/ 는 승인 기록 때문에 다시 지어지지 않는�
     if (!r.ok) return;
     expect(r.plan.create).not.toContainEqual({ path: S, kind: "dir" });
     expect(access(r.plan, `${S}/new`).write).toBe(true);
+  });
+
+  describe("임시 구역의 코드 캐시 폴더 (T-2345)", () => {
+    const Z = "/tmp";
+    const CACHES = [`${Z}/tsx-1000`, `${Z}/node-compile-cache`];
+    const zoneSpec = (writePaths: string[]) => makeSandboxSpec({ writePaths, denyWritePaths: CACHES });
+
+    it("PM-23 CC-P1 두 폴더가 없으면 셸을 띄우기 전에 빈 폴더로 만들고 읽기 전용으로 마운트한다", () => {
+      const p = plan(zoneSpec([H, Z]), { [Z]: "dir" });
+      expect([...p.create].sort((a, b) => (a.path < b.path ? 1 : -1))).toEqual(CACHES.map((c) => ({ path: c, kind: "dir" })));
+      for (const cache of CACHES) {
+        expect(p.args.filter((arg, i) => arg === "--ro-bind" && p.args[i + 1] === cache)).toHaveLength(1);
+        expect(access(p, `${cache}/x`)).toEqual({ read: true, write: false });
+      }
+      expect(access(p, `${Z}/other`).write).toBe(true);
+      expect(p.rebuilt).not.toContain(Z);
+      expect([...p.guarded].sort()).toEqual([...CACHES].sort());
+    });
+
+    it("PM-16 CC-P2 구역이 쓰기 루트가 아니면 만들지도 거부하지도 않는다", () => {
+      const p = plan(zoneSpec([H]), { [Z]: "dir" });
+      expect(p.create).toEqual([]);
+      expect(p.guarded).toEqual([]);
+      expect(access(p, `${CACHES[0]!}/x`).write).toBe(false);
+    });
+
+    it("PM-23 CC-P3 이름이 캐시가 아닌 없는 폴더는 지금처럼 거부된다", () => {
+      const r = buildBwrapPlan(makeSandboxSpec({ writePaths: [Z], denyWritePaths: [`${Z}/tsx-abc`] }), envWith({ ...BASE, [Z]: "dir" }));
+      expect(r).toEqual({ ok: false, error: { reason: "missing-protected-path", path: `${Z}/tsx-abc` } });
+    });
   });
 
   it("D-5 회귀 — 다른 없는 보호 파일(지운 PROJECT.md)은 지금처럼 missing-protected-path 로 거부된다", () => {

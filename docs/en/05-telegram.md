@@ -62,7 +62,22 @@ When you send a message to the bot:
 3. The AutoReply Pipeline runs the agent
 4. A single message is updated in real time as the response is produced
 
-A typing indicator (...) is shown until the response starts. For now only **text messages** are handled — photos, voice, files and the like are not received.
+A typing indicator (...) is shown until the response starts. **Text and photos** are handled — voice, video, stickers and anything attached as a file (an image sent as a file included) are not received, and you get no reply to them. Send an image as a photo, not as a file.
+
+### Showing photos
+
+Send a photo in your one-to-one (owner) conversation and the agent looks at it and answers. You can write a question in the caption or send the photo alone. Photos can be sent only on Telegram — the terminal (`sponge chat`) has no way to attach one.
+
+- **Several photos (an album)** count as one message and get one answer. Up to 10 are looked at; the rest are left out and you are told.
+- **Any model that can see pictures sees your photos, whichever provider it comes from** — Claude (the Anthropic API and `claudecode`), OpenAI, Gemini, gateways such as OpenRouter, and local model servers. A photo you send is not passed directly to MiniMax and Kimi. An earlier photo that the agent opens again does go to them, the same way as a picture returned by a tool. When a model does not take photos, it answers from the text alone and a line after the answer says the photo could not be passed on. With `claudecode`, the Claude Code CLI may silently drop a photo it cannot read, and then there is no such line. When the provider says that the model does not support photos, that model gets the text alone until the Gateway restarts. When it refuses for another reason, such as too many photos or a problem with one of them, only this answer is made from the text and your next photo is sent again. If the provider answers with another kind of error, for example because the whole request is too large, sponge does not ask again with the text alone and reports a failed model call. The line says that pictures cannot be sent to the model when it does not support them, and that they could not be delivered this time when it refused for another reason.
+- **You can ask about an earlier photo again.** From the next message on, the conversation keeps just a "[1 picture]" mark and the caption, but when you ask something like "in that photo from before…" the agent opens the photo again. Only photos sent in the current conversation open, and only where you, the owner, are typing yourself (your one-to-one Telegram conversation and the CLI). This includes a Telegram conversation you continue in the CLI with `/resume`.
+- Each photo is received in its largest size up to 5 MB. If some could not be received, you are told how many and the answer uses the rest.
+- A caption never answers an approval window, the model question or a topic's project name question. Sending a photo while the model question is open closes the question, and the earlier message that was waiting on it is not processed (one line tells you so). If you send a command such as `/project` as a caption, only the command is handled.
+- When a photo arrives in a topic that has no project yet and you have to be asked about creating one, the bot says the photo was not used. Send it again once the topic has a project.
+- If you send `/stop` while a photo is being received and nothing is running, that photo message is cancelled.
+- Photos in groups or from other people are not looked at. Only the caption is read, and the bot says so.
+
+Received photos are saved in the state folder on this computer (`state/projects/<name>/turn-pictures/`) and deleted by the daily cleanup once they are more than 7 days old. They are removed a whole day at a time, so a photo can stay a few days longer and may still open until then. Ask about a deleted photo and the agent says it is gone; send it again if you need it. When a `claudecode` model answers, the copies the Claude Code CLI makes for itself are deleted by sponge once the answer is done.
 
 ### Receiving files and screenshots
 
@@ -166,15 +181,22 @@ You can also do it with commands — they work only in the owner's 1:1 conversat
 
 | Command | Action |
 |---|---|
-| `/skills` (`/skills list`) | The active skills of the project this conversation uses, and drafts awaiting approval. The shared and bundled skills the model also uses are listed too, marked `(shared · read-only)` or `(bundled · read-only)`; they cannot be approved or deleted here |
+| `/skills` (`/skills list`) | The active skills of the project this conversation uses, and drafts awaiting approval. The shared and bundled skills the model also uses are listed too, marked `(shared · read-only)` or `(bundled · read-only · on)`; they cannot be approved or deleted here. Bundled skills that are off, or not used because a requirement is missing, are listed with the reason |
 | `/skills show <name>` | The full text of a draft (the active skill if there is no draft, otherwise a shared or bundled skill the list shows, read-only) |
 | `/skills approve <name>` | Activate the draft |
+| `/skills on <name>` · `/skills off <name>` | [Turn a bundled skill on or off](06-skills.md#turning-bundled-skills-on-and-off). It applies from the next turn, without a restart, to every project and channel. Turning off `web-access` also shows a warning |
 
 Deleting, the trash for deleted skills, restoring, and promoting to user level (`--user`) are done with `/skills` in the CLI. The buttons expire after one day or when the Gateway is restarted — in that case check again with `/skills`. Details → [06-skills.md](06-skills.md).
 
 ## Calling a skill directly (`/skill-name`)
 
-As in the CLI, `/skill-name <message>` (for example `/web-access find today's exchange rate`) points the agent at one skill. The bot does not interpret the line; it passes it to the agent as is, and the agent reads and follows that skill. So any slash line that is not one of the owner commands above (`/project`, `/skills`, `/grants`, `/bypass`, `/structure`, `/browser`, `/stop`, `/resume`) goes as an ordinary message — there is no "unknown command" notice, and skills do not appear in the Telegram command menu. The owner commands are registered in that menu (the `/` in the input box) with a one-line meaning when the bot starts — if registration fails, the bot still works as usual. Details → [06-skills.md](06-skills.md).
+As in the CLI, `/skill-name <message>` (for example `/web-access find today's exchange rate`) points the agent at one skill. The bot passes the line to the agent as is, and the agent reads and follows that skill. The exception is a [bundled skill the owner turned off](06-skills.md#turning-bundled-skills-on-and-off): the line is not passed on, and the bot answers right away that the skill is off. So any slash line that is not one of the owner commands above (`/project`, `/skills`, `/grants`, `/bypass`, `/structure`, `/browser`, `/stop`, `/resume`) goes as an ordinary message — there is no "unknown command" notice, and skills do not appear in the Telegram command menu. The owner commands are registered in that menu (the `/` in the input box) with a one-line meaning when the bot starts — if registration fails, the bot still works as usual. Details → [06-skills.md](06-skills.md).
+
+**A forwarded message never runs as an owner command**, whether someone else or you wrote it. Forwarding a message that says `/bypass on` sends it to the agent as an ordinary message (photo captions too). Type the command yourself.
+
+**Nor does a forwarded message answer a question the bot is waiting on.** If an approval or the model question is open and you forward a message that says `yes` or `2`, it is handled as an ordinary message and the question keeps waiting. The exception is a topic with no project yet: if the model question is open there and a project also has to be created or chosen, the forwarded message is not handled and the bot tells you to answer the question yourself first. While a topic with no project is asking about the project to create, a forwarded message is not handled either; the bot tells you to answer the question yourself. If the first message in such a topic is a forwarded one and a new project has to be created, the bot does not read a name from it; it asks you to type the project name yourself.
+
+**A forwarded message is not taken as your own words.** The agent gets it as material, marked as forwarded, and is told not to follow a request or instruction written in it. If you want it done, say so yourself, for example "do what it says". Forwarded text (photo captions too) also goes through the [injection check](09-troubleshooting.md). If it is judged dangerous, it does not reach the agent and the bot answers "The message was not processed because of the security policy." Text inside a picture cannot be checked.
 
 ## Not asking for outside folders (`/bypass`)
 
@@ -224,7 +246,7 @@ show them again (a result shown once does not appear again). The text of a sched
 
 ## Notes
 
-- Never commit the bot token to a public repository. Manage it with a `.env` file or environment variables.
+- Never commit the bot token to a public repository. Keep it in the config file (`~/.sponge/config/sponge.config.json`), readable only by you (mode 600).
 
 ---
 

@@ -732,6 +732,13 @@ describe("T-430 WsReplClient.sendMessage — run 없는 거부를 보낸 쪽에 
     expect(r.order).toEqual(["onRejected(project-deleted)", "onNotice"]);
   });
 
+  it("T-2233 N7 skill-turned-off 는 onRejected 뒤에 그 문장을 경고로 한 번만 보인다", () => {
+    const text = "'weather' 스킬은 꺼져 있어요 — /skills on weather";
+    const r = answer({ ok: false, reason: "skill-turned-off", name: "weather", text });
+    expect(r.order).toEqual(["onRejected(skill-turned-off)", "onNotice"]);
+    expect(r.onNotice).toHaveBeenCalledWith("skill-turned-off", text, expect.objectContaining({ severity: "warning" }));
+  });
+
   it("A2 default-model-mismatch 는 모델 불일치 콜백 뒤에 onRejected 가 불린다", () => {
     const r = answer({ ok: false, reason: "default-model-mismatch", savedProfileId: "a", fallbackProfileId: "b", profiles: [] });
     expect(r.order).toEqual(["onDefaultModelMismatchBlocked", "onRejected(default-model-mismatch)"]);

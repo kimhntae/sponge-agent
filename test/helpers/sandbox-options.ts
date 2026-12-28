@@ -37,6 +37,8 @@ export function makeSandboxOptions(base: string, overrides: Partial<SandboxOptio
     gatewayPort: 39217,
     guideDir: null,
     bundledSkillsDir: null,
+    developerCacheFile: null,
+    tempCodeCacheNames: [],
     ...overrides,
   };
 }

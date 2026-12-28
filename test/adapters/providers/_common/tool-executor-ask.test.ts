@@ -27,6 +27,7 @@ import { makeGuideBoundaryFixture, type GuideBoundaryFixture } from "../../../he
 import type { AttemptInput } from "../../../../src/contracts/execution.js";
 import type { ToolPolicy, PolicyDecision } from "../../../../src/contracts/security/tool-policy.js";
 import type { ToolRegistry } from "../../../../src/contracts/tools/registry.js";
+import type { PathTierRule } from "../../../../src/contracts/security/path-tier.js";
 import type { RequestPathApproval } from "../../../../src/contracts/security/approval.js";
 import { APPROVAL_DENY_REASON } from "../../../../src/contracts/security/approval.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
@@ -34,6 +35,11 @@ import { listKnownTools } from "../../../helpers/listed-tools.js";
 import { defineTool } from "../../../../src/adapters/tools/define-tool.js";
 import { Type } from "@sinclair/typebox";
 import { TEST_TOOL_SECURITY } from "../../../helpers/tool-security.js";
+
+/** 봉인 경로 거부 뒤의 안내 — 모델이 받는 글자 그대로 (T-2216). */
+const SEALED_HINT =
+  " It cannot be read, and it cannot be copied into the work folder either. When something is refused, do not work around it another way — tell the user what was blocked and why.";
+const HOME_HINT = "creating or copying the files you need inside it";
 
 function policy(decision: PolicyDecision): ToolPolicy {
   return { check: () => (decision.verdict === "allow" ? "allow" : "deny"), decide: () => decision };
@@ -105,6 +111,36 @@ describe("executeToolCall — 거부 사유의 집 경로·대안 (소유자 세
     const other = policy({ verdict: "deny", layer: "global", reason: "전역 규칙" });
     const result = String((await executeToolCall(call, owner, new AbortController().signal, { model: "m", toolPolicy: other, toolRegistry: registry().reg })).value);
     expect(result).not.toContain(HOME);
+  });
+});
+
+describe("executeToolCall — 읽을 수 없는 경로의 거부에는 복사 대안을 싣지 않는다 (T-2216 · T-2263)", () => {
+  const HOME = "/h/.sponge/projects/daily";
+  const refuse = async (rule: PathTierRule, sessionTrust: SessionTrust): Promise<string> =>
+    String((await executeToolCall(call, { ...input(), sessionTrust }, new AbortController().signal, {
+      model: "m",
+      toolPolicy: policy({ verdict: "deny", layer: "path-boundary", reason: APPROVAL_DENY_REASON.hard, rule }),
+      toolRegistry: registry().reg,
+    })).value);
+  const OWNER: SessionTrust = { reach: "owner-only", trust: "live-owner" };
+
+  it.each(["read-denied", "write-sealed", "read-personal", "write-personal", "gateway-process-path"] as const)("T1·T2 소유자에게만 가는 세션의 %s — 이유 뒤에 읽을 수 없다는 안내만", async (rule) => {
+    const result = await refuse(rule, OWNER);
+    expect(result).toContain(APPROVAL_DENY_REASON.hard + SEALED_HINT);
+    expect(result).not.toContain(HOME);
+    expect(result).not.toContain("alternative");
+  });
+
+  it("T3 소유자 세션의 write-carved-out — 지금처럼 작업 폴더와 대안", async () => {
+    const result = await refuse("write-carved-out", OWNER);
+    expect(result).toContain(`The work folder is ${HOME}`);
+    expect(result).toContain(HOME_HINT);
+    expect(result).not.toContain("cannot be copied");
+  });
+
+  it.each(["read-denied", "read-personal"] as const)("T4 제3자 세션의 %s — 이유만", async (rule) => {
+    const result = await refuse(rule, { reach: "third-party", trust: "third-party" });
+    expect(result).toBe(`[DENIED by tool policy: ${APPROVAL_DENY_REASON.hard}]`);
   });
 });
 
@@ -767,6 +803,25 @@ describe("executeToolCall — PM-21 가이드 폴더 (실행기 + 실제 정책 
     { id: "t", name: "write_file", input: { path: f.doc, content: "P9_OVERWRITTEN" } },
     { id: "t", name: "edit_file", input: { path: f.doc, old_string: "게이트웨이", new_string: "P9_EDITED" } },
   ];
+
+  it("PM-06 T5 봉인 구역은 승인 요청 없이 거부되고, 실제 정책의 규칙이 봉인 안내까지 이어진다 (T-2216)", async () => {
+    const dataDir = path.join(f.homeDir, ".sponge");
+    const calls = [
+      { id: "t", name: "read_file", input: { path: path.join(dataDir, "config", "sponge.config.json") } },
+      { id: "t", name: "glob", input: { pattern: "**/*", path: path.join(dataDir, "state") } },
+      { id: "t", name: "write_file", input: { path: path.join(f.homeDir, ".ssh", "new"), content: "x" } },
+    ];
+    for (const c of calls) {
+      const { reg, executeTool } = fsRegistry();
+      const approval = vi.fn<RequestPathApproval>(async () => ({ granted: true, scope: "once" }));
+      const result = String(await run(c, attempt(OWNER, approval), reg));
+      expect(result, c.name).toContain(SEALED_HINT);
+      expect(result, c.name).not.toContain(HOME_HINT);
+      expect(result, c.name).not.toContain("The work folder is");
+      expect(approval, c.name).not.toHaveBeenCalled();
+      expect(executeTool, c.name).not.toHaveBeenCalled();
+    }
+  });
 
   it("PM-21 P9ⓐ 소유자 세션의 가이드 읽기 — 승인 요청 0회, 도구가 실행돼 문서 내용이 온다", async () => {
     const { reg, executeTool } = fsRegistry();

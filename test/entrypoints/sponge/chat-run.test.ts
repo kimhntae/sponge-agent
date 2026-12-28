@@ -1,4 +1,7 @@
+import { EventEmitter } from "node:events";
+import type { ChildProcess } from "node:child_process";
 import { describe, it, expect } from "vitest";
+import { runChatCli } from "../../../src/entrypoints/sponge/commands/chat-cli.js";
 import { runChatFlow, type ChatFlowDeps } from "../../../src/entrypoints/sponge/commands/chat.js";
 import type { ChatConnectNotice } from "../../../src/contracts/channels/chat-connect-notices.js";
 import {
@@ -96,8 +99,7 @@ function harness(options: Options = {}) {
     env: { PATH: "/p", PORT: "3555" },
     homeDir: "/home/u",
     nodePath: "/node",
-    loaderPath: "/loader",
-    gatewayEntryPath: "/gateway.ts",
+    spongeBinPath: "/sponge/bin/sponge.js",
     gatewayLogPath: LOG,
     bootLogPath: BOOT_LOG,
     readBootLogTail: () => options.bootLogTail ?? [],
@@ -293,6 +295,29 @@ describe("sponge chat — 종료 문구 (D4)", () => {
     const h = harness({ up: true, cliCode: 3 });
     expect(await runChatFlow(h.deps)).toBe(3);
     expect(exitLines(h.err)).toHaveLength(1);
+  });
+
+  it("T-2357 CS-9 CLI 를 띄우지 못해도 이유 뒤에 종료 문구가 한 번 나오고 코드는 1", async () => {
+    const h = harness({ up: true });
+    const deps: ChatFlowDeps = {
+      ...h.deps,
+      runCli: async (notices) => {
+        await h.deps.runCli(notices);
+        const child = new EventEmitter();
+        process.nextTick(() => child.emit("error", new Error("spawn node EMFILE")));
+        return runChatCli(() => child as unknown as ChildProcess, {
+          notices,
+          stderr: h.deps.stderr,
+          text: KO.chat.cliStartFailed,
+        });
+      },
+    };
+    expect(await runChatFlow(deps)).toBe(1);
+    const failed = h.err.indexOf(KO.chat.cliStartFailed("spawn node EMFILE"));
+    const connected = h.err.findIndex((t) => t.includes("모드)"));
+    expect(connected).toBeGreaterThan(-1);
+    expect(failed).toBeGreaterThan(connected);
+    expect(h.err.slice(failed + 1)).toEqual([formatChatExitLine(KO.gateway, await h.deps.gateway.queryStatus())]);
   });
 
   it("D8 버전이 다른 Gateway는 종료로 읽지 않고 restart를 안내한다", () => {

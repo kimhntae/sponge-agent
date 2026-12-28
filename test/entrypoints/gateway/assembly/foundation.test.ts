@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { assembleFoundationRecorded, RecordingLogSink } from "../../../helpers/log-sink.js";
 import { assembleFoundation } from "../../../../src/entrypoints/gateway/assembly/foundation.js";
@@ -316,5 +316,85 @@ describe("assembleFoundation — CLI 고정 작업 폴더 (T-1884)", () => {
     for (const p of [layout.stateDir, cliWork, layout.oneshotCliWorkDir, layout.webSearchCliWorkDir]) {
       expect((await stat(p)).mode & 0o077).toBe(0);
     }
+  });
+});
+
+/**
+ * T-2330 — 모든 프로젝트의 대화가 든 `state/projects` 는 소유자 전용이다. 옛 빌드가 755 로 만든 폴더는 시작할 때 좁힌다.
+ * 좁히지 못하는 경우(WG-53)는 `foundation-projects-dir-narrow.test.ts` 가 본다.
+ */
+describe("assembleFoundation — 프로젝트 상태 폴더의 권한 (T-2330)", () => {
+  const saved = { data: process.env["SPONGE_DATA_DIR"], cwd: process.env["SPONGE_WORKING_DIR"] };
+  const quiet: OsLocaleDeps = { env: {}, platform: "linux" };
+  let dir: string;
+  let umask: number;
+
+  beforeEach(async () => {
+    umask = process.umask(0o022);
+    dir = await makeTempDirAsync("sponge-foundation-projects-");
+    process.env["SPONGE_DATA_DIR"] = path.join(dir, "data");
+    process.env["SPONGE_WORKING_DIR"] = path.join(dir, "work");
+  });
+  afterEach(async () => {
+    process.umask(umask);
+    if (saved.data === undefined) delete process.env["SPONGE_DATA_DIR"];
+    else process.env["SPONGE_DATA_DIR"] = saved.data;
+    if (saved.cwd === undefined) delete process.env["SPONGE_WORKING_DIR"];
+    else process.env["SPONGE_WORKING_DIR"] = saved.cwd;
+    await cleanupDirAsync(dir);
+  });
+
+  const modeOf = async (p: string) => (await stat(p)).mode & 0o777;
+  const statesDir = () => getDefaultDataLayout().projectStatesDir;
+
+  /** Assembles once and returns how many times narrowing was reported as failed. */
+  async function assembleAndCountWarnings(): Promise<number> {
+    const foundation = await assembleFoundationRecorded({ exit: () => undefined, stderr: () => undefined, osLocale: quiet });
+    return foundation.logs().filter((entry) => entry.event === "data.dir_not_narrowed").length;
+  }
+
+  // 프로젝트가 만들어질 때 생긴다(WG-40). 시작이 만들면 새 데이터 폴더가 아닌 것처럼 보인다.
+  it("WG-50 없으면 시작 때 만들지 않고 경고도 없다", async () => {
+    expect(await assembleAndCountWarnings()).toBe(0);
+    await expect(lstat(statesDir())).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("WG-51·WG-52 755 면 그 폴더만 좁히고 속은 그대로 둔다 — 다시 시작해도 같다", async () => {
+    const demo = path.join(statesDir(), "demo");
+    const file = path.join(demo, "a.jsonl");
+    await mkdir(demo, { recursive: true });
+    await writeFile(file, "line\n");
+    await chmod(file, 0o644);
+    await chmod(demo, 0o755);
+    await chmod(statesDir(), 0o755);
+    for (let start = 0; start < 2; start += 1) {
+      expect(await assembleAndCountWarnings()).toBe(0);
+      expect(await modeOf(statesDir())).toBe(0o700);
+      expect(await modeOf(demo)).toBe(0o755);
+      expect(await modeOf(file)).toBe(0o644);
+      expect(await readFile(file, "utf8")).toBe("line\n");
+    }
+  });
+
+  it("WG-54 그 자리에 일반 파일이 있으면 조립이 거절하고 파일은 그대로다", async () => {
+    await mkdir(path.dirname(statesDir()), { recursive: true });
+    await writeFile(statesDir(), "not a folder");
+    await chmod(statesDir(), 0o644);
+    await expect(assembleAndCountWarnings()).rejects.toThrow();
+    expect(await modeOf(statesDir())).toBe(0o644);
+    expect(await readFile(statesDir(), "utf8")).toBe("not a folder");
+  });
+
+  it("WG-55 데이터 폴더 밖을 가리키는 심볼릭 링크면 대상의 권한을 바꾸지 않는다", async () => {
+    const outside = path.join(dir, "outside");
+    await mkdir(outside);
+    await chmod(outside, 0o755);
+    await writeFile(path.join(outside, "keep"), "x");
+    await mkdir(path.dirname(statesDir()), { recursive: true });
+    await symlink(outside, statesDir());
+    expect(await assembleAndCountWarnings()).toBe(0);
+    expect((await lstat(statesDir())).isSymbolicLink()).toBe(true);
+    expect(await modeOf(outside)).toBe(0o755);
+    expect(await readFile(path.join(outside, "keep"), "utf8")).toBe("x");
   });
 });

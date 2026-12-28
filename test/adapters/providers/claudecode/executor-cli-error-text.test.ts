@@ -19,7 +19,7 @@ import {
   toolResultLine,
   toolUseLine,
 } from "../../../helpers/claudecode-lines.js";
-import { claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
 import { fakeClaudeChild } from "../../../helpers/fake-claude-child.js";
 
 const SESSION_KEY = "project:main:cron:abc";
@@ -44,6 +44,7 @@ async function run(lines: string[], opts: { exitCode?: number; input?: Partial<A
   const chunks: string[] = [];
   const tools: unknown[] = [];
   const executor = new ClaudeCodeAttemptExecutor({
+    childFilesDir: CHILD_FILES_DIR,
     mcp: stubMcp(),
     locale: "ko",
     logger,
@@ -59,7 +60,7 @@ async function run(lines: string[], opts: { exitCode?: number; input?: Partial<A
       history: [],
       turn: "hello",
       sessionKey: normalizeStoreSessionKey(SESSION_KEY),
-      abortSignal: new AbortController().signal,
+      abortSignal: new AbortController().signal, workingDir: "/tmp",
       onChunk: (text) => void chunks.push(text),
       onToolCall: (...args) => void tools.push(["call", ...args]),
       onToolResult: (...args) => {

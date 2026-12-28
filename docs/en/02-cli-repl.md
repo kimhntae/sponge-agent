@@ -49,6 +49,8 @@ Exit: `Ctrl+C`, `Ctrl+D`, or `/exit`. Typing just `exit` or `quit` (any case) wi
 
 If the connection to the Gateway drops, `Lost the gateway connection — reconnecting. Anything you type meanwhile is not delivered.` appears once and the CLI tries to reconnect at 1, 2, 4, 8, 16 and 30-second intervals. Once it is back, `Reconnected to the gateway.` appears and you can carry on. If it cannot reconnect within a minute, it shows `Could not reconnect to the gateway — please restart sponge chat.` and the CLI exits.
 
+A message you send with `Enter` while there is no connection (including while the Gateway is starting) stays in the input box, with `Not connected to the gateway, so the message was not sent.` above it. It is not sent on its own; press `Enter` again once connected.
+
 If it reconnects but cannot rejoin the conversation, you get `Reconnected, but could not rejoin the conversation — <cause>. Please restart sponge chat.`
 
 If the drop happened while the agent was answering, that answer is closed on screen with `The gateway connection dropped, so this response's result never arrived. …` — the Gateway may still have finished it, so send it again if needed.
@@ -154,7 +156,7 @@ Input starting with `/` is not passed to the agent; the REPL handles it directly
 | `/session` | Show the current session's `sessionKey` on one line |
 | `/model` | Open the interactive model selection picker |
 | `/project [list \| use <name> \| new <name> [description] \| delete [<name>]]` | Switch, view, create, or delete projects — with no argument it opens a list to pick a project with the arrow keys and Enter (this list only switches — the commands to create and delete are written under its title); `list` shows a table of name, description, last conversation, and number of schedules, fitted to the terminal width (the current project is marked `●`; it only shows, it does not switch). Switching continues this conversation with that project's history and files, and the screen changes to that project's recent conversation (it is cleared if there is none). `new` creates right away, moves into the new project like a switch (the screen is cleared), and the agent drafts the settings (the same flow as [05-telegram.md](05-telegram.md)). `delete` opens a list of the projects that can be deleted (a name skips the list) and deletes only after you answer yes to "Delete it?" (the dialog opens with "No" selected, so pressing Enter alone deletes nothing) — no or Esc deletes nothing. Deleting does not erase the project folder, conversation history, or scheduled tasks; it moves them to a single place, `~/.sponge/state/archive/<name>-<date>-<time>/` (UTC) (`home/`, `state/`, and `shared/`), and stops that project's schedules — you can `new` the same name again. A project with running tasks, one this channel is currently bound to, or one another CLI window has open cannot be deleted (close that window or switch to another project first, then delete). There is no command to restore it |
-| `/skills [list \| show <name> \| approve <name> [--user] \| new <name> \| delete <name> \| trash \| restore <entry>]` | List, view, approve, create, delete, and restore skills (see [below](#skill-management-skills)) |
+| `/skills [list \| show <name> \| approve <name> [--user] \| new <name> \| delete <name> \| trash \| restore <entry> \| on <name> \| off <name>]` | List, view, approve, create, delete, and restore skills, and turn bundled skills on and off (see [below](#skill-management-skills)) |
 | `/abort` | Abort the currently running task |
 | `/compact` | Summarize and compress the current context with AI. The same session is kept, so the compressed state persists after reconnecting. It also runs automatically when the context reaches 80% or an answer is cut off because the context filled up. If you run it while the agent is answering, it compacts after that answer finishes. A progress indicator is shown while compressing, and messages sent in the meantime are delivered in order after compression finishes. The conversation on screen is not cleared; a `[compact]` summary line is added below it. If the gateway connection drops or no answer arrives within two minutes, the CLI says no result arrived and releases input (the gateway may still have finished compacting). The summary is made by the current default model (a change made with `/model` counts from the next summary). With nothing to shrink you get `[compact] No compaction needed — <reason>` (for example `the context is already small enough`, or `There is no conversation to compact yet` for an empty session), and on failure `[compact] Context compaction failed: <cause>`. Once the context is 60% full, a warning line `⚠ Context low (N% remaining) · Run /compact to compact & continue` appears just above the status bar — dim red from 60%, red from 80% (when automatic compaction runs); the line follows the language setting |
 | `/usage` | Show **how much** was used (cumulative per model) and **what** fills the context (per section) on a full screen — close with `esc` or `q` (see [below](#viewing-token-usage-and-context-composition-usage)) |
@@ -191,7 +193,7 @@ Token usage for this session (measured)
   cc-sonnet   88,120  in 70,000 · out 5,120 · cache read 12,000 · cache write 1,000
 ```
 
-If there is more than one model, a total line is added. The `↑`/`↓` in the status line is always the cumulative session total.
+If there is more than one model, a total line is added. The `↑`/`↓` in the status line is always the cumulative session total. Gemini's output tokens include the tokens the model spent thinking, so they can look large next to the length of the answer.
 
 The chapter below it, `Token usage for project <id> (measured)`, totals the **whole project** — other conversation sessions plus sponge's background calls such as distillation, daily summaries, compaction, profile validation and scheduled runs. Usage of other projects is never shown.
 
@@ -309,20 +311,21 @@ Entering the `/model` command opens an inline picker:
 Select a model (↑↓ move, Enter confirm, Esc cancel)
 > claude-sonnet-5 (anthropic) ✓
   gpt-4o (openai)
-  gemini-2.0-flash (google)
+  gemini-4-carbon (google)
 ```
 
 - **↑↓ arrow keys** — move between items
 - **Enter** — confirm the selection (that model is used for all subsequent messages)
 - **Esc** — cancel
 - **Long lists** — when the list is taller than the terminal, only a window that follows the selection is shown, with a line like `… 0 above · 12 below` (same for the `/skills`, `/project`, and `/resume` pickers)
-- **Claude models shown** — of the Anthropic API models, only the two newest versions of each of haiku, sonnet, and opus are shown. The current default model and models named in the config always show, however old. Other providers' models are not cut down
+- **Claude models shown** — of the Anthropic API models, only the two newest versions of each of haiku, sonnet, and opus are shown. The current default model and models named in the config always show, however old
+- **Gemini and OpenAI models shown** — for Gemini, only the two newest generations and the models in the default list built into sponge are shown; aliases ending in `-latest` and variants such as speech or image models are left out. For OpenAI, models that cannot hold a conversation in sponge, such as speech, image and search-only ones, are left out. Other providers' lists are not cut down
 
-To pick an older Claude model, add its ID to `providers.anthropic.models` in `~/.sponge/config/sponge.config.json` (for example `"models": ["claude-opus-4-6"]`) and restart the Gateway. Models listed in `models.fallbacks` show too. They are hidden from the picker only, so an older model you already use as the default or in `models.fallbacks` keeps working.
+To pick an older Claude model, add its ID to `providers.anthropic.models` in `~/.sponge/config/sponge.config.json` (for example `"models": ["claude-opus-4-6"]`) and restart the Gateway. A Gemini model that was left out is added the same way, in `providers.google.models`. Models listed in `models.fallbacks` show too. Claude models are hidden from the picker only, so an older model you already use as the default or in `models.fallbacks` keeps working.
 
-The selection is permanently saved to `defaultModel` in `~/.sponge/config/sponge.config.json`.
+The selection is permanently saved to `defaultModel` in `~/.sponge/config/sponge.config.json`. The picker closes as soon as you press Enter. If the save is refused, the reason appears as a warning and the model does not change.
 
-**When the saved model can no longer be used**: if the saved `defaultModel` no longer exists, for example because the provider renamed the model ID, sending the first message of a session is blocked and the picker is forcibly opened with a warning (it cannot be cancelled with Esc). When you select a new model, the message you originally tried to send is resent automatically.
+**When the saved model can no longer be used**: if the saved `defaultModel` no longer exists, for example because the provider renamed the model ID, sending the first message of a session is blocked and the picker is forcibly opened with a warning (it cannot be cancelled with Esc). When you select a new model, the message you originally tried to send is resent automatically. If the selection was not saved, choose again with `/model`; the message is sent once a selection is saved. If you send a new message before that, the new one is held instead, and a notice says the message held earlier was not sent.
 
 ### Skill commands
 
@@ -350,15 +353,16 @@ Commands for **creating and approving** skills. If `/skill-name` above is execut
 
 | Subcommand | Action |
 |--------|------|
-| `/skills` | **Skill picker** — lists active skills and drafts awaiting approval (`✎ draft`) with descriptions. Move with ↑↓, select with Enter, close with Esc. **For an active skill, Enter fills `/name ` into the input box** (continue typing extra text and press Enter to run), and for a draft (marked `✎ draft` and in a different color) it shows the source text and the approve command. A skill folder that is off because it has no approval record gets a `⚠ needs approval` marker (same criterion as `/skills list`). To view the source, use `/skills show <name>`. If it is not a terminal (a pipe, etc.) or there are no skills, a text list is used instead |
-| `/skills list` | List of active skills + drafts awaiting approval (text) |
+| `/skills` | **Skill picker** — lists active skills and drafts awaiting approval (`✎ draft`) with descriptions. Move with ↑↓, select with Enter, close with Esc. **For an active skill, Enter fills `/name ` into the input box** (continue typing extra text and press Enter to run), and for a draft (marked `✎ draft` and in a different color) it shows the source text and the approve command. A skill folder that is off because it has no approval record gets a `⚠ needs approval` marker (same criterion as `/skills list`). To view the source, use `/skills show <name>`. Below them is the **Built-in skills** section, which holds the bundled skills and where Space turns a skill on or off ([06-skills.md](06-skills.md#turning-bundled-skills-on-and-off)). If it is not a terminal (a pipe, etc.) or there are no skills, a text list is used instead |
+| `/skills list` | List of active skills + drafts awaiting approval (text). Bundled skills that are off or lack a requirement are shown too, with the reason |
 | `/skills show <name>` | View a skill's body — drafts first, otherwise the active skill, otherwise a shared or bundled skill the list shows (read-only header, no approve hint) (the output shows the tier) |
-| `/skills new <name>` | The agent writes a draft based on the conversation so far |
+| `/skills new <name> [purpose]` | The agent writes a draft based on the conversation so far. Text after the name is passed along as what the skill is for (e.g. `/skills new deploy-check a skill that runs health checks before a deploy`) |
 | `/skills approve <name>` | **Promote the draft to an active skill** — the list of currently approved skills (the same text as `/skills list`) follows. Approving with the Telegram [Approve] button shows it too |
 | `/skills approve <name> --user` | Approve and raise it to user level so other projects can use it too |
 | `/skills delete <name>` | Delete (moved to `.trash` — recoverable with `/skills restore`) |
 | `/skills trash` | List the deleted-skills bin |
 | `/skills restore <entry>` | Restore a skill from the deleted-skills bin |
+| `/skills on <name>` · `/skills off <name>` | Turn a bundled skill on or off — applies to every project from the next turn ([06-skills.md](06-skills.md#turning-bundled-skills-on-and-off)) |
 
 **Nothing happens without approval.** A skill the agent writes with `/skills new` is stored only in the
 `.pending/` directory, and the skill loader does not scan directories that start with a dot (`.`).

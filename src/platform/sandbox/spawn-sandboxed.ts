@@ -11,23 +11,39 @@
  *   the host moves it. Until T-1608 a pinned folder directly under a write root (the project `skills/`, T-1187·T-1190)
  *   was created before the start and watched for replacement.
  * - **bubblewrap**: carries out `core/security/bwrap-plan.ts`:
- *   1. a private folder for the seccomp program;
- *   2. the plan's empty placeholders (personal layer, skills folder, own shared folder);
+ *   1. a private folder for the seccomp program, under `kernel.launchFilesDir` (see "Launch files");
+ *   2. the plan's empty placeholders (personal layer, skills folder, own shared folder, code cache folders);
  *   3. the seccomp program, handed over as an inherited fd (`--seccomp`);
  *   4. with a network to wire: `--info-fd` gives the sandbox's PID, slirp4netns attaches to its network
  *      namespace with host loopback hidden, and only then `--block-fd` releases the command. The command never
- *      runs before its network exists. slirp4netns gets an exit fd, so it ends with this process even on a crash;
+ *      runs before its network exists. slirp4netns gets an exit fd, so it ends with this process even on a crash.
+ *      It handles the shell's traffic outside the sandbox and reads nothing from its environment, so it gets none of
+ *      ours (the keys are there) and starts in `/` (T-2315);
  *   5. inside the sandbox a tiny `/bin/sh` writes one byte on a "started" fd and then `exec`s the command —
  *      so `started` means the boundary is really up, not just that bwrap was forked.
  *   bwrap's own setup can fail for transient reasons (a mount source replaced between plan and mount, or
  *   `loopback: Failed RTM_NEWADDR` under many concurrent namespaces — both measured 2026-10-24). A start that
  *   dies before the "started" byte is retried from a fresh plan, at most `BWRAP_START_ATTEMPTS` times.
  *
+ * - **Launch files** (bubblewrap, spec PM-35, T-2367): the seccomp program must be where no session may write. Handing it
+ *   over as an fd does not protect it: the fd is the same file, bwrap reads it only after the network is wired, and a
+ *   shell that is already running sees what appears later in a folder it may write. In the temporary zone another shell
+ *   could therefore change the filter of the one being started. The folder comes from the assembly, which also makes it;
+ *   when it is missing the start fails, and nothing falls back to another place.
  * - **Output pipes** (`outputKind: "pipe"`, bubblewrap): Node's `"pipe"` stdio is a socket pair, and Linux refuses to
  *   reopen a socket through `/proc/self/fd/N` — so `echo x > /dev/stderr` in the command fails with ENXIO. A one-off
  *   run therefore gets real pipes (`platform/process/kernel-pipe.ts`): a FIFO per stream (made with the detected `mkfifo`), the write end passed as the
  *   child's stdio and closed here right after, the read end handed out as `SandboxStarted.output`. Seatbelt is
  *   unchanged (measured only on Linux; T-1035).
+ * - **Pipe errors** (bubblewrap): every stream this file opens to bwrap and slirp4netns has an `error` listener. Linux
+ *   reports `ECONNRESET` on a socket pair whose other end closed with a byte still unread (the block fd's), and with
+ *   nobody listening that is an uncaught exception (T-2346). Each error is logged (`sandbox.pipe.error`) and ends
+ *   nothing by itself: a broken pipe is the effect, and the cause is in the exit and stderr that follow. A failed
+ *   start names the attempt's first broken pipe after its own reason; a running command goes on, and its own exit
+ *   or whoever reads its output decides its result.
+ * - **No pipes at all** (bubblewrap): out of file descriptors (EMFILE, ENFILE), Node returns a child without `stdio` and
+ *   says why only in its `error` event. Both starts look for that before touching a stream and fail with that reason
+ *   (T-2352). It is not retried: the limit is still there a moment later.
  *
  * A plan the backend cannot express (bypass, a missing instruction file) comes back as `SandboxRefusedError`
  * **without starting anything** — never as an unwrapped process. Start failures come back as
@@ -43,13 +59,13 @@ import {
   openSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Readable } from "node:stream";
+import type { Readable, Stream } from "node:stream";
 import {
   buildBwrapPlan,
   describeBwrapUnsupported,
@@ -64,8 +80,9 @@ import type { KernelSandbox, LinuxSandboxTools } from "../../contracts/security/
 import type { StructuredLogger } from "../observability/structured-logger.js";
 import { realTimeTimer, type AwakeTimer } from "../clock/wake-signal.js";
 import { errorCode, errorMessage, hasErrorCode } from "../../contracts/errors.js";
+import { osCommandEnv } from "../config/os-command-env.js";
 import { makeKernelPipe, type KernelPipe } from "../process/kernel-pipe.js";
-import { endProcessTree } from "../process/process-tree.js";
+import { endProcessTree, whenTreeGone } from "../process/process-tree.js";
 
 /** How long one start (network wiring included) may take before it counts as failed. */
 export const SANDBOX_READY_TIMEOUT_MS = 10_000;
@@ -110,8 +127,8 @@ export type SandboxedProcess = {
   readonly started: Promise<SandboxStarted>;
   /**
    * True once the boundary no longer matches the host — bubblewrap: a path the plan watched (missing at start) now
-   * exists, or a rebuilt folder's entries were added, removed or replaced (design D12); Seatbelt: never (see the
-   * header). The boundary needs a restart.
+   * exists, a rebuilt folder's entries were added, removed or replaced (design D12), or a closed folder in a writable
+   * one was removed or replaced (T-2345); Seatbelt: never (see the header). The boundary needs a restart.
    */
   readonly isStale: () => boolean;
   /** PIDs of helper processes still running for this sandbox (slirp4netns) — for leak checks. */
@@ -124,6 +141,17 @@ export type SandboxedProcess = {
    * which processes stay out of reach).
    */
   readonly endAll: () => Promise<void>;
+  /**
+   * Ends the command and everything it started like `endAll`, then waits up to `limitMs` after the signals and says
+   * whether all of it was **seen** gone (spec PM-34). True when nothing ever ran. False means "not seen", not "still
+   * running". Never rejects.
+   * - Seatbelt: the command exited, its group is empty, and the ones that had left the group are gone. Without
+   *   `ownProcessGroup` the descendants are ended one by one.
+   * - bubblewrap: bwrap's `close`. The sandbox's first process and the command hold bwrap's own output, so it closes
+   *   only when they are dead, and the kernel ends the rest of the PID namespace with them. The caller must be reading
+   *   the output, or it never closes.
+   */
+  readonly endAllAndConfirm: (limitMs: number) => Promise<boolean>;
 };
 
 export type SpawnSandboxedResult =
@@ -145,9 +173,9 @@ export type SpawnSandboxedOptions = {
   readonly outputKind?: "socket" | "pipe";
   /**
    * Starts the command as the leader of its own process group, so `endAll` can end its children too (T-2052).
-   * Honored by Seatbelt only; bubblewrap does not need it. Only for a command that ends — the persistent shell
-   * leaves it off and stays in this process's group. The price: when this process dies without a shutdown, whatever
-   * ends its group (launchd, a closing terminal) no longer ends the command.
+   * Honored by Seatbelt only; bubblewrap does not need it. Both bash paths set it, the persistent shell since T-2287.
+   * The price: when this process dies without a shutdown, whatever ends its group (launchd, a closing terminal) no
+   * longer ends the command — an accepted limit of spec PM-34.
    */
   readonly ownProcessGroup?: boolean;
   readonly logger?: StructuredLogger;
@@ -197,11 +225,23 @@ export function spawnSandboxed(
               child.kill("SIGKILL");
             }
           },
+          endAllAndConfirm: async (limitMs) => {
+            // No pid: the start itself failed, so nothing ran.
+            if (child.pid === undefined) return true;
+            const tree = await endProcessTree({ pid: child.pid, ended: hasEnded(child) });
+            // Outside its own group nothing reached the command if the process table was unread.
+            if (!options.ownProcessGroup && !hasEnded(child)) child.kill("SIGKILL");
+            const [gone, exited] = await Promise.all([
+              whenTreeGone(tree, limitMs),
+              within(hasEnded(child) ? Promise.resolve() : new Promise<void>((resolve) => child.once("exit", () => resolve())), limitMs),
+            ]);
+            return gone && exited;
+          },
         },
       };
     }
     case "linux-bwrap":
-      return startBwrap(kernel.tools, kernel, argv, options, spawnFn);
+      return startBwrap(kernel, argv, options, spawnFn);
     default: {
       const unreachable: never = kernel;
       throw new Error(`unknown sandbox backend ${String(unreachable)}`);
@@ -211,6 +251,17 @@ export function spawnSandboxed(
 
 function hasEnded(child: ChildProcess): boolean {
   return child.exitCode !== null || child.signalCode !== null;
+}
+
+/** Whether `event` came within `limitMs`. */
+function within(event: Promise<void>, limitMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), limitMs);
+    void event.then(() => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
 }
 
 function childOutput(child: ChildProcess): SandboxOutput {
@@ -248,6 +299,17 @@ function snapshotDir(dir: string, unbound: ReadonlySet<string>): string {
   }
 }
 
+/** Which entry a name holds now (a link is not followed); what is inside does not count. */
+function identityOf(target: string): string {
+  try {
+    const st = lstatSync(target);
+    return `${st.dev}:${st.ino}`;
+  } catch (error) {
+    // Gone or unreadable — that is a change too.
+    return `error:${errorMessage(error)}`;
+  }
+}
+
 function pathKind(target: string): PathKind {
   try {
     return statSync(target).isDirectory() ? "dir" : "file";
@@ -260,13 +322,16 @@ function pathKind(target: string): PathKind {
 /** One prepared start: a plan whose placeholders exist and whose private folder holds the seccomp program. */
 type Prepared = { readonly plan: BwrapPlan; readonly auxDir: string; readonly seccompFd: number | null };
 
+type LinuxKernel = Extract<KernelSandbox, { readonly backend: "linux-bwrap" }>;
+
 function prepare(
-  kernel: KernelSandbox,
+  kernel: LinuxKernel,
   options: SpawnSandboxedOptions,
 ): { ok: true; prepared: Prepared } | { ok: false; error: SandboxRefusedError | SandboxStartError } {
   let auxDir: string;
   try {
-    auxDir = mkdtempSync(path.join(tmpdir(), "sponge-bwrap-"));
+    // The real path, as in the spec: the plan compares the two.
+    auxDir = mkdtempSync(path.join(realpathSync.native(kernel.launchFilesDir), "sponge-bwrap-"));
   } catch (error) {
     return { ok: false, error: new SandboxStartError("prepare", errorMessage(error)) };
   }
@@ -296,7 +361,7 @@ function prepare(
     }
     if (plan.seccomp !== null) {
       const seccompFile = path.join(auxDir, "seccomp.bpf");
-      writeFileSync(seccompFile, plan.seccomp);
+      writeFileSync(seccompFile, plan.seccomp, { mode: 0o600 });
       seccompFd = openSync(seccompFile, "r");
     }
   } catch (error) {
@@ -308,11 +373,16 @@ function prepare(
 }
 
 /** The live state of the current attempt, read by `isStale` and `helperPids`. */
-type Current = { plan: BwrapPlan; snapshots: Array<{ dir: string; at: string }>; slirp: ChildProcess | null };
+type Current = { plan: BwrapPlan; snapshots: Snapshots; slirp: ChildProcess | null };
+
+/** What the host looked like when the mounts were made: rebuilt folders by content, guarded ones by identity. */
+type Snapshots = {
+  readonly rebuilt: ReadonlyArray<{ readonly dir: string; readonly at: string }>;
+  readonly guarded: ReadonlyArray<{ readonly dir: string; readonly at: string }>;
+};
 
 function startBwrap(
-  tools: LinuxSandboxTools,
-  kernel: KernelSandbox,
+  kernel: LinuxKernel,
   argv: readonly [string, ...string[]],
   options: SpawnSandboxedOptions,
   spawnFn: typeof nodeSpawn,
@@ -328,26 +398,35 @@ function startBwrap(
     return { ok: false, error: first.error };
   }
 
-  const snapshot = (plan: BwrapPlan): Array<{ dir: string; at: string }> => {
+  const snapshot = (plan: BwrapPlan): Snapshots => {
     const unbound = new Set(plan.unbound);
     // Taken after the placeholders exist and before the shell starts: from here on, any change is the host's.
-    return plan.rebuilt.map((dir) => ({ dir, at: snapshotDir(dir, unbound) }));
+    return {
+      rebuilt: plan.rebuilt.map((dir) => ({ dir, at: snapshotDir(dir, unbound) })),
+      guarded: plan.guarded.map((dir) => ({ dir, at: identityOf(dir) })),
+    };
   };
   const current: Current = { plan: first.prepared.plan, snapshots: snapshot(first.prepared.plan), slirp: null };
   const isStale = (): boolean => {
     const unbound = new Set(current.plan.unbound);
     return (
       current.plan.watchMissing.some((target) => existsSync(target)) ||
-      current.snapshots.some(({ dir, at }) => snapshotDir(dir, unbound) !== at)
+      current.snapshots.rebuilt.some(({ dir, at }) => snapshotDir(dir, unbound) !== at) ||
+      current.snapshots.guarded.some(({ dir, at }) => identityOf(dir) !== at)
     );
   };
   const helperPids = (): number[] => (current.slirp?.pid === undefined ? [] : [current.slirp.pid]);
 
+  let closed: Promise<void> = Promise.resolve();
   const started = (async (): Promise<SandboxStarted> => {
     let prepared = first.prepared;
     for (let attempt = 1; ; attempt++) {
-      const outcome = await attemptStart(tools, prepared, argv, options, spawnFn, current);
-      if (outcome.ok) return { ok: true, child: outcome.child, output: outcome.output };
+      const outcome = await attemptStart(kernel.tools, prepared, argv, options, spawnFn, current);
+      if (outcome.ok) {
+        // Listened to from the start: a command that ended by itself has closed long before anyone asks.
+        closed = new Promise((resolve) => outcome.child.once("close", () => resolve()));
+        return { ok: true, child: outcome.child, output: outcome.output };
+      }
       if (!outcome.retryable || attempt >= BWRAP_START_ATTEMPTS) {
         log?.error("sandbox.spawn.failed", {
           backend: "linux-bwrap",
@@ -377,7 +456,11 @@ function startBwrap(
     const result = await started;
     if (result.ok) result.child.kill("SIGKILL");
   };
-  return { ok: true, process: { started, isStale, helperPids, endAll } };
+  const endAllAndConfirm = async (limitMs: number): Promise<boolean> => {
+    await endAll();
+    return within(closed, limitMs);
+  };
+  return { ok: true, process: { started, isStale, helperPids, endAll, endAllAndConfirm } };
 }
 
 type Attempt =
@@ -400,6 +483,17 @@ function makeOutputPipe(mkfifo: string | undefined, dir: string, name: string): 
 export function whenClosed(stream: Readable | null): Promise<void> {
   if (stream === null || stream.closed || stream.destroyed) return Promise.resolve();
   return new Promise((resolve) => stream.once("close", () => resolve()));
+}
+
+/**
+ * Why `child` never started, when Node returned it without any pipes — or `null` for a child that has them. Such a child
+ * has no process either, so there is nothing to kill.
+ */
+function pipelessReason(child: ChildProcess): Promise<string> | null {
+  // Node types `stdio` as always there; at the file descriptor limit it is not.
+  const stdio: ChildProcess["stdio"] | undefined = child.stdio;
+  if (stdio !== undefined) return null;
+  return new Promise((resolve) => child.once("error", (error) => resolve(errorMessage(error))));
 }
 
 /**
@@ -477,6 +571,12 @@ function attemptStart(
   }
   if (seccompFd !== null) closeSync(seccompFd);
   closeWriteEnds();
+  const notStarted = pipelessReason(child);
+  if (notStarted !== null) {
+    destroyReaders();
+    removeQuietly(auxDir, log);
+    return notStarted.then((reason) => ({ ok: false, error: new SandboxStartError("start", reason), retryable: false }));
+  }
 
   // bwrap's own setup errors go to stderr before the command starts — keep a short tail for the error text.
   const stderrStream: Readable | null = pipes?.stderr.reader ?? child.stderr;
@@ -501,6 +601,25 @@ function attemptStart(
     stopSlirp();
     removeQuietly(auxDir, log);
   });
+
+  let brokenPipe: string | null = null;
+  const watchPipe = (pipe: string, stream: Stream | null | undefined): void => {
+    stream?.on("error", (error: unknown) => {
+      const message = errorMessage(error);
+      brokenPipe ??= `${pipe}: ${message}`;
+      log?.warn("sandbox.pipe.error", { backend: "linux-bwrap", pipe, message });
+    });
+  };
+  const startError = (stage: "network" | "start", message: string): SandboxStartError =>
+    new SandboxStartError(stage, brokenPipe === null ? message : `${message} (${brokenPipe})`);
+  watchPipe("bwrap stdin", child.stdin);
+  watchPipe("bwrap stdout", pipes?.stdout.reader ?? child.stdout);
+  watchPipe("bwrap stderr", stderrStream);
+  if (wireNetwork) {
+    watchPipe("bwrap info-fd", child.stdio[3]);
+    watchPipe("bwrap block-fd", child.stdio[4]);
+  }
+  watchPipe("bwrap started-fd", child.stdio[startedFd]);
 
   return new Promise<Attempt>((resolve) => {
     let settled = false;
@@ -539,7 +658,7 @@ function attemptStart(
     const cancelReadyTimer = (options.timer ?? realTimeTimer).awakeTimeout(timeoutMs, () =>
       settle({
         ok: false,
-        error: new SandboxStartError(wireNetwork ? "network" : "start", `not started after ${timeoutMs}ms`),
+        error: startError(wireNetwork ? "network" : "start", `not started after ${timeoutMs}ms`),
         retryable: false,
       }),
     );
@@ -548,7 +667,7 @@ function attemptStart(
       const detail = stderrTail.trim();
       settle({
         ok: false,
-        error: new SandboxStartError("start", `bwrap exited (${signal ?? String(code)}) ${detail}`.trim()),
+        error: startError("start", `bwrap exited (${signal ?? String(code)}) ${detail}`.trim()),
         // Only bwrap's own setup errors are worth a fresh plan; anything else would fail the same way again.
         retryable: detail.startsWith("bwrap:"),
       });
@@ -566,7 +685,7 @@ function attemptStart(
 
     const startedStream = child.stdio[startedFd] as NodeJS.ReadableStream | null | undefined;
     if (!startedStream) {
-      settle({ ok: false, error: new SandboxStartError("start", "bwrap fds were not created"), retryable: false });
+      settle({ ok: false, error: startError("start", "bwrap fds were not created"), retryable: false });
       return;
     }
     startedStream.once("data", () =>
@@ -582,7 +701,7 @@ function attemptStart(
     const info = child.stdio[3] as NodeJS.ReadableStream | null;
     const block = child.stdio[4] as NodeJS.WritableStream | null;
     if (info === null || block === null) {
-      settle({ ok: false, error: new SandboxStartError("start", "bwrap fds were not created"), retryable: false });
+      settle({ ok: false, error: startError("start", "bwrap fds were not created"), retryable: false });
       return;
     }
     let infoText = "";
@@ -607,31 +726,41 @@ function attemptStart(
             pid,
             "tap0",
           ],
-          { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] },
+          { cwd: "/", env: osCommandEnv([]), stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] },
         );
       } catch (error) {
-        settle({ ok: false, error: new SandboxStartError("network", errorMessage(error)), retryable: false });
+        settle({ ok: false, error: startError("network", errorMessage(error)), retryable: false });
+        return;
+      }
+      const helperNotStarted = pipelessReason(helper);
+      if (helperNotStarted !== null) {
+        void helperNotStarted.then((reason) =>
+          settle({ ok: false, error: startError("network", reason), retryable: false }),
+        );
         return;
       }
       current.slirp = helper;
+      watchPipe("slirp4netns stderr", helper.stderr);
+      watchPipe("slirp4netns ready-fd", helper.stdio[3]);
+      watchPipe("slirp4netns exit-fd", helper.stdio[4]);
       let slirpStderr = "";
       helper.stderr?.on("data", (c: Buffer) => {
         if (slirpStderr.length < 4096) slirpStderr += c.toString();
       });
       helper.once("error", (error) =>
-        settle({ ok: false, error: new SandboxStartError("network", errorMessage(error)), retryable: false }),
+        settle({ ok: false, error: startError("network", errorMessage(error)), retryable: false }),
       );
       helper.once("exit", (code, signal) => {
         if (current.slirp === helper) current.slirp = null;
         settle({
           ok: false,
-          error: new SandboxStartError("network", `slirp4netns exited (${signal ?? String(code)}) ${slirpStderr.trim()}`.trim()),
+          error: startError("network", `slirp4netns exited (${signal ?? String(code)}) ${slirpStderr.trim()}`.trim()),
           retryable: false,
         });
       });
       const readyFd = helper.stdio[3] as NodeJS.ReadableStream | null;
       if (readyFd === null) {
-        settle({ ok: false, error: new SandboxStartError("network", "slirp4netns ready fd missing"), retryable: false });
+        settle({ ok: false, error: startError("network", "slirp4netns ready fd missing"), retryable: false });
         return;
       }
       // Release the command: bwrap waits on the block fd until it can read a byte. `started` follows from inside.

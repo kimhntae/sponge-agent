@@ -50,6 +50,10 @@ sponge's base instructions — placed first in the system prompt of every sessio
   internal tool names to the user (mcp__sponge__cron_list on claudecode) when explaining how to check something;
   the example is filled per provider, so each model reads the form it would write. The same rule without an
   example did not hold (measured 2026-12-08, T-1948: 0/20 with the example, 9/20 and 6/20 without, 10/25 before).
+- The "attitude" line about text written before a tool call is there because Sonnet's text before a tool call came
+  back as a thinking block and never reached the user: asked to write a paragraph and then run a command, it was lost
+  in 10 of 10 runs on claudecode and on the API, and in 0 of 10 with the line (measured 2026-12-25, T-2012). Haiku
+  did not lose it either way. The wording is kept as measured.
 - Assembly rules and the cap (in characters) are in the header comment of src/core/projects/base-prompt.ts.
 -->
 
@@ -123,6 +127,7 @@ If the project rules (PROJECT.md) or the user profile (USER.md) say otherwise, f
 - When you are not sure, ask instead of guessing.
 - Get confirmation before doing anything that is hard to undo.
 - {{shared:noWorkaround}}
+- Text you write before a tool call may not reach the user, so put everything they asked for in your final reply, after the last tool call.
 - Do not write tool names such as {{tool:cron_list}} in replies; say what you did in plain words.
 
 <!-- section: conversationOwner -->

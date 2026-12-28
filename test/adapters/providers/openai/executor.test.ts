@@ -12,6 +12,7 @@ import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-k
 import { defineTool } from "../../../../src/adapters/tools/define-tool.js";
 import { Type } from "@sinclair/typebox";
 import { TEST_TOOL_SECURITY } from "../../../helpers/tool-security.js";
+import { CredentialMonitor } from "../../../../src/app/security/credential-monitor.js";
 
 // ---------------------------------------------------------------------------
 // Mock openai
@@ -468,5 +469,32 @@ describe("T-138 L18 모델 없는 시도", () => {
     const executor = makeExecutor({ providerId: "ollama", model: undefined });
     await executor.execute(baseInput({ model: "llama3.1" }));
     expect(mockCreate.mock.calls[0]![0]).toMatchObject({ model: "llama3.1" });
+  });
+});
+
+describe("OpenAIAttemptExecutor — 조각에 걸친 키 (T-2285)", () => {
+  /** 지어낸 키. 조각을 이어 만든다. */
+  const KEY = "AKIA" + "Z7Q4".repeat(4);
+
+  beforeEach(() => {
+    mockCreate.mockReset();
+  });
+
+  it("E1 네 글자씩 온 키에서 실행이 멈추고 키 전체는 나가지 않는다", async () => {
+    mockCreate.mockResolvedValueOnce(makeTextStream(["key=", ...KEY.match(/.{4}/g)!, " 끝"]));
+    const sent: string[] = [];
+    await expect(
+      makeExecutor({ credentialMonitor: new CredentialMonitor() }).execute(baseInput({ onChunk: (text) => sent.push(text) })),
+    ).rejects.toMatchObject({ name: "CredentialDetectedError", patternName: "aws_access_key" });
+    expect(sent.join("")).toBe(`key=${KEY.slice(0, 16)}`);
+  });
+
+  it("S2 앞 시도의 끝과 다음 시도의 처음은 이어 보지 않는다", async () => {
+    mockCreate
+      .mockResolvedValueOnce(makeTextStream([KEY.slice(0, 10)]))
+      .mockResolvedValueOnce(makeTextStream([KEY.slice(10)]));
+    const executor = makeExecutor({ credentialMonitor: new CredentialMonitor() });
+    expect((await executor.execute(baseInput())).assistantText).toBe(KEY.slice(0, 10));
+    expect((await executor.execute(baseInput())).assistantText).toBe(KEY.slice(10));
   });
 });

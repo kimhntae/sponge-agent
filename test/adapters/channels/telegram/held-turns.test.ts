@@ -5,7 +5,7 @@ import { TelegramHeldTurns } from "../../../../src/adapters/channels/telegram/he
 import { TelegramProjectTopics } from "../../../../src/adapters/channels/telegram/project-topics.js";
 import { telegramConversationKey } from "../../../../src/adapters/channels/telegram/session-key.js";
 
-const turn = (message: string) => ({ message, incomingMessageId: 1 });
+const turn = (message: string) => ({ message, incomingMessageId: 1, forwarded: false });
 
 describe("TelegramHeldTurns — 대화당 보류 하나 (T-161 D2)", () => {
   it("MR-H1 빈 대화에 보류하면 true, 그 사유가 보인다", () => {

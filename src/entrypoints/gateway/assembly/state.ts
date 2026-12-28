@@ -14,6 +14,7 @@
  * `import.meta.url` are relative to this file's location (`assembly/`) — update them if the folder moves. The
  * direct read of `process.env["SPONGE_DEBUG_TRANSCRIPT"]` was moved over as-is from before the split.
  */
+import { FileTurnPictureStore } from "../../../platform/pictures/turn-picture-store.js";
 import { fileURLToPath } from "node:url";
 import { SpongeAgentRuntime } from "../../../app/agent/runtime.js";
 import { JsonlTranscriptWriter } from "../../../platform/transcript/writer.js";
@@ -40,6 +41,8 @@ import { CommandOriginals } from "../../../app/projects/command-originals.js";
 import { DeclaredMoves } from "../../../app/projects/declared-moves.js";
 import { SkillDraftStore } from "../../../platform/skills/draft-store.js";
 import { SkillDraftService } from "../../../app/skills/skill-draft-service.js";
+import { BuiltinSkillService } from "../../../app/skills/builtin-skill-service.js";
+import { createDisabledSkillsSource, saveSkillEnabled } from "../../../platform/config/skill-switches.js";
 import { loadPromptTemplates } from "../../../platform/prompts/loader.js";
 import { UserProfileStore } from "../../../platform/projects/user-profile-store.js";
 import { INITIAL_USER_PROFILE } from "../../../core/projects/user-profile.js";
@@ -290,7 +293,10 @@ export async function assembleState(
     carriesOthersText: mayReturnExternalText,
     logger: logger.child({ component: "web-address" }),
   });
+  // The pictures the owner sends with a message (T-2229): the channel saves them, the runtime reads them back.
+  const turnPictures = new FileTurnPictureStore({ layout: dataLayoutPaths });
   const runtime = new SpongeAgentRuntime({
+    turnPictures,
     sessionStore,
     profileStore,
     transcriptWriter,
@@ -338,7 +344,17 @@ export async function assembleState(
     prompts.guideUsage.body,
     locale,
   );
-  const skillLoader = createSkillLoader(bundledSkillsDir, approvalsFileFor, logger, injectionScan);
+  // The bundled skills the owner turned off, read from the config file on each use. One source for both loaders (this
+  // one and the prompt's, `assembly/session-executor.ts`) and the owner's list.
+  const configPath = dataLayoutPaths.configFile;
+  const disabledSkills = createDisabledSkillsSource({ configPath, logger: logger.child({ component: "skills" }) });
+  const skillLoader = createSkillLoader(bundledSkillsDir, approvalsFileFor, logger, injectionScan, disabledSkills);
+  const builtinSkillService = new BuiltinSkillService({
+    loader: skillLoader,
+    skillsRootFor: (sessionKey) => projectStore.projectSkillsDir(projectIdOfSessionKey(sessionKey)),
+    disabledSkills,
+    saveEnabled: (name, enabled) => saveSkillEnabled(configPath, name, enabled, { logger }),
+  });
 
   // Backs the /skills RPC (list, show, approve, delete, trash, restore). Verdicts match SkillLoader's.
   // userSkillsRoot is the target of `/skills approve --user` — the same user directory the loader scans.
@@ -383,6 +399,7 @@ export async function assembleState(
 
   return {
     sessionStore,
+    turnPictures,
     projectStore,
     projectIsLive,
     personalLayerWriter,
@@ -399,6 +416,8 @@ export async function assembleState(
     rollbackReview,
     skillDraftStore,
     skillDraftService,
+    builtinSkillService,
+    disabledSkills,
     runtime,
     bundledSkillsDir,
     prompts,

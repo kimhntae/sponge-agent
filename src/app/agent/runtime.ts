@@ -18,7 +18,7 @@ import type { Locale } from "../../contracts/config/locale.js";
 import { runtimeText } from "./runtime-text.js";
 import { randomUUID } from "node:crypto";
 import { AgentRunLifecycle } from "./run-lifecycle.js";
-import type { AttemptCutOff, AttemptExecutor, RunDate, ToolCutOff } from "../../contracts/execution.js";
+import type { AttemptCutOff, AttemptExecutor, PicturesUnseenReason, RunDate, ToolCutOff } from "../../contracts/execution.js";
 import type { NoticeOptions, SentPrompt } from "../../contracts/execution.js";
 import { InMemoryRunStore, isTerminalRunStatus, type RunRecord, type WaitResult, type TranscriptEntry, type TranscriptEntryInput } from "./run-store.js";
 import type { RuntimeEvent, RuntimeStream, PayloadFor } from "../../contracts/runtime-events.js";
@@ -39,7 +39,8 @@ import type {
 } from "../../contracts/runtime.js";
 import type { ClosedSessionSnapshot } from "../../contracts/sessions/closed-session.js";
 import { catchUpLine, unseenTurns } from "../../core/sessions/continuation-notice.js";
-import { composeTurn } from "../../core/sessions/turn-input.js";
+import { composeTurn, unseenPicturesNote } from "../../core/sessions/turn-input.js";
+import type { TurnPicture, TurnPictureRef, TurnPictureStore } from "../../contracts/sessions/turn-picture.js";
 import { conversationKindOf } from "../../core/sessions/conversation-kind.js";
 import { conversationPreview, isPreviewKnown } from "../../core/sessions/conversation-list.js";
 import type { ProfileStore } from "../../platform/models/profile-store.js";
@@ -52,6 +53,7 @@ import type { ToolRegistry } from "../../contracts/tools/registry.js";
 import { AttemptController, isAbortError, type AttemptControlParams } from "./attempt-controller.js";
 import { authFailureOf } from "../../core/models/auth-failure.js";
 import { classifyError, isTimeoutError } from "../../core/models/failover.js";
+import { CredentialDetectedError } from "../../contracts/security/monitor.js";
 import { decideNextAttempt, shouldFailOverCutOff } from "../../core/models/attempt-policy.js";
 import { MAX_CANDIDATES, buildCandidateChain } from "../../core/models/candidate-chain.js";
 import { buildExhaustionMessage } from "../../core/models/exhaustion-message.js";
@@ -160,6 +162,10 @@ export type RuntimeRunParams = ContractRuntimeRunParams & {
   pastToolLines?: "trace";
   /** See `PipelineSubmitParams.pastRunLimit` — the same way in. */
   pastRunLimit?: number;
+  /** See `PipelineSubmitParams.pictures` — the same way in. */
+  pictures?: readonly TurnPictureRef[];
+  /** See `PipelineSubmitParams.typed` — the same way in. */
+  typed?: true;
   /** See `PipelineSubmitParams.runDate` — the same way in, and the same value for every attempt of the run. */
   runDate?: RunDate;
 };
@@ -192,6 +198,7 @@ export class SpongeAgentRuntime implements RuntimeLike {
   readonly logger: StructuredLogger;
   private readonly lifecycle: AgentRunLifecycle;
   private readonly transcriptWriter: TranscriptWriter;
+  private readonly turnPictures: Pick<TurnPictureStore, "read"> | undefined;
   /**
    * The conversations (sessionId) whose jsonl this process has already loaded into memory.
    * Kept apart from "does memory have entries": a run appends its user line before anything reads,
@@ -250,6 +257,8 @@ export class SpongeAgentRuntime implements RuntimeLike {
      */
     resolveContextWindow?: (modelRef: string) => number | undefined;
     compactionManager?: CompactionManager;
+    /** Where the pictures of a turn are read back from (T-2229). Without it a run's pictures count as unreadable. */
+    turnPictures?: Pick<TurnPictureStore, "read">;
     baseToolRegistry?: ToolRegistry;
     logger: StructuredLogger;
     /** The display language of what the runtime tells the user directly (compaction, failover, exhaustion). */
@@ -291,6 +300,7 @@ export class SpongeAgentRuntime implements RuntimeLike {
     this.commandLanes = options.commandLanes ?? new CommandLaneRegistry();
     this.sessionStore = options.sessionStore;
     this.transcriptWriter = options.transcriptWriter ?? new NoopTranscriptWriter();
+    this.turnPictures = options.turnPictures;
     this.attemptExecutor = options.attemptExecutor;
     this.profileStore = options.profileStore;
     this.listModelProfileIds = options.listModelProfileIds;
@@ -373,6 +383,10 @@ export class SpongeAgentRuntime implements RuntimeLike {
             role: "user",
             text: record.message,
             runId: record.runId,
+            ...(params.pictures !== undefined && params.pictures.length > 0
+              ? { pictures: params.pictures.map(({ id }) => ({ id })) }
+              : {}),
+            ...(params.typed === true ? { typed: true } : {}),
           });
           await this.executeRun(record, {
             ...params,
@@ -943,6 +957,39 @@ export class SpongeAgentRuntime implements RuntimeLike {
     }
   }
 
+  /**
+   * The bytes of the run's pictures, read once so every attempt sends the same ones. One that cannot be read is left
+   * out: the user is told here, and the model through `unread` (`unseenPicturesNote`).
+   */
+  private async readPictures(
+    record: RunRecord,
+    refs: readonly TurnPictureRef[],
+  ): Promise<{ readonly pictures: readonly TurnPicture[]; readonly unread: number }> {
+    if (refs.length === 0) return { pictures: [], unread: 0 };
+    const read = await Promise.all(
+      refs.map(async (ref): Promise<TurnPicture | undefined> => {
+        try {
+          const picture = await this.turnPictures?.read(record.sessionKey, ref);
+          if (picture !== undefined) return { ...picture, ref };
+          this.logger.warn("agent.run.picture_unreadable", { runId: record.runId, pictureId: ref.id, reason: "not_found" });
+        } catch (error) {
+          this.logger.warn("agent.run.picture_unreadable", {
+            runId: record.runId,
+            pictureId: ref.id,
+            reason: errorMessage(error),
+          });
+        }
+        return undefined;
+      }),
+    );
+    const pictures = read.filter((picture) => picture !== undefined);
+    const unread = refs.length - pictures.length;
+    if (unread > 0) {
+      this.emit(record, "notice", { kind: "pictures.unreadable", message: this.text.picturesUnreadable, severity: "warning" });
+    }
+    return { pictures, unread };
+  }
+
   private async executeRun(
     record: RunRecord,
     params: RuntimeRunParams & { sessionId: string; sessionKey: string; catchUp?: string },
@@ -987,6 +1034,7 @@ export class SpongeAgentRuntime implements RuntimeLike {
     }
     try {
     await this.lifecycle.started(record);
+    const { pictures, unread: unreadPictures } = await this.readPictures(record, params.pictures ?? []);
 
     // Per-candidate failure reasons — used in the terminal message summary when all candidates are exhausted.
     const failures: { model: string; reason: string }[] = [];
@@ -1036,6 +1084,8 @@ export class SpongeAgentRuntime implements RuntimeLike {
       // Preparation (model ref, history read, parameters) is sponge's own work: an exception here is an internal
       // error, not a model failure — it must not reach classifyError/markFailure (no cooldown is written, and the
       // same throw is not repeated on every candidate).
+      // Why this attempt's last call did not get the pictures; the user hears of it only if that call answers.
+      let picturesUnseen: PicturesUnseenReason | undefined;
       let view: HistoryView;
       let attemptParams: AttemptControlParams;
       try {
@@ -1057,7 +1107,16 @@ export class SpongeAgentRuntime implements RuntimeLike {
               toolCallsOfRun(this.transcriptOfConversation(record.sessionKey, record.sessionId), record.runId),
               view.toolName,
             ),
+            ...(unreadPictures > 0 ? { unseenPictures: unseenPicturesNote(unreadPictures) } : {}),
           }),
+          ...(pictures.length > 0
+            ? {
+                pictures,
+                onPicturesUnseen: (reason: PicturesUnseenReason) => {
+                  picturesUnseen = reason;
+                },
+              }
+            : {}),
           sessionKey: record.sessionKey,
           runAttempt: params.runAttempt ?? this.attemptExecutor,
           ...(params.runDate !== undefined ? { runDate: params.runDate } : {}),
@@ -1154,13 +1213,17 @@ export class SpongeAgentRuntime implements RuntimeLike {
           step = await this.compactionManager.runWithCompaction(
             { sessionId: record.sessionId, sessionKey: record.sessionKey },
             getMessages,
-            (messages) => this.attemptController.execute(record, {
-              ...attemptParams,
-              historyOverride: messages.map((m) => ({
-                role: m.role,
-                content: typeof m.content === "string" ? m.content : JSON.stringify(m.content),
-              })),
-            }),
+            (messages) => {
+              // The compaction retry is a new call: what an earlier one missed does not describe its answer.
+              picturesUnseen = undefined;
+              return this.attemptController.execute(record, {
+                ...attemptParams,
+                historyOverride: messages.map((m) => ({
+                  role: m.role,
+                  content: typeof m.content === "string" ? m.content : JSON.stringify(m.content),
+                })),
+              });
+            },
             "overflow",
             // Aborting the run also cuts a summary call in flight; the next attempt then ends as aborted.
             {
@@ -1191,9 +1254,10 @@ export class SpongeAgentRuntime implements RuntimeLike {
         this.lifecycle.attemptErrored(record, { attempt, model, message });
         const failoverReason = classifyError(error);
         // A failure that says nothing about the model skips only the cooldown; the failover and the error
-        // report below proceed as for any failure. Three cases: a failure around a sleep (T-1279), one that
+        // report below proceed as for any failure. Four cases: a failure around a sleep (T-1279), one that
         // comes from the conversation — a context overflow, or a compaction failure (the summary call failed or
-        // could not shrink the history) — and a connection that was never made (T-1973). The cooldown record is per
+        // could not shrink the history) — a connection that was never made (T-1973), and an answer stopped for text
+        // shaped like a key (T-2267: the next message must not quietly go to another model). The cooldown record is per
         // model, so it would divert other projects' chats to the next model meanwhile (T-1300); after a network
         // failure only the first model would carry one, and the next run would skip the default model.
         const excused =
@@ -1214,12 +1278,12 @@ export class SpongeAgentRuntime implements RuntimeLike {
             reason: failoverReason,
             cause: error instanceof CompactionFailureError ? "compaction_failure" : "context_overflow",
           });
-        } else if (failoverReason === "network") {
+        } else if (failoverReason === "network" || failoverReason === "credential_in_answer") {
           this.logger.info("agent.run.cooldown_skipped", {
             runId: record.runId,
             model,
             reason: failoverReason,
-            cause: "network",
+            cause: failoverReason,
           });
         } else if (model !== undefined) {
           this.profileStore?.markFailure(model, failoverReason);
@@ -1239,9 +1303,12 @@ export class SpongeAgentRuntime implements RuntimeLike {
           const extra = { attempt, model, errorKind: failoverReason, toolsUsed };
           // What ended the run is the connection, not the last model: one sentence, whatever failed before it. A refused
           // key or login says what to fix first; how the candidates before it failed may follow. Either way the
-          // provider's own message stays in the `agent.run.attempt_error` log.
+          // provider's own message stays in the `agent.run.attempt_error` log. An answer stopped for text shaped like a
+          // key names the pattern alone, whatever failed before it.
           const authRefused = failoverReason === "auth" ? this.text.authRefused(authFailureOf(model)) : undefined;
-          const ownMessage = failoverReason === "network" ? this.text.networkUnreachable : authRefused;
+          const credentialStop =
+            error instanceof CredentialDetectedError ? this.text.credentialInAnswer(error.patternName) : undefined;
+          const ownMessage = failoverReason === "network" ? this.text.networkUnreachable : credentialStop ?? authRefused;
           if (decision.reason === "attempts_exhausted") {
             // When several candidates died, summarize the attempt history. With a single candidate,
             // buildExhaustionMessage returns "" and the provider's original message is used as is.
@@ -1322,6 +1389,10 @@ export class SpongeAgentRuntime implements RuntimeLike {
           message: this.text.answerCutOff[step.cutOff],
           severity: "warning",
         });
+      }
+      if (picturesUnseen !== undefined) {
+        const message = picturesUnseen === "model-takes-none" ? this.text.picturesUnseen(model) : this.text.picturesNotDelivered(model);
+        this.emit(record, "notice", { kind: "pictures.unseen", message, severity: "warning" });
       }
       if (step.usage && !this.lifecycle.isStale(record)) {
         // Best-effort usage metering; swallow to prevent a metering failure from failing the run.

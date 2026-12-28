@@ -7,6 +7,7 @@
  * (`owner-command-handler.ts`) own one of these and forward to it; the creation itself and the inbox shown after
  * a switch stay theirs and come in through `TopicFlowPort`. Who may do any of it is the service's verdict.
  */
+import type { TurnPhotos } from "./held-turns.js";
 import { InlineKeyboard, type Api } from "grammy";
 import type { OwnerCommandAdmin, OwnerCommandCaller } from "../../../contracts/commands/owner-commands.js";
 import type { ProjectNameExtraction, ProjectNameExtractor } from "../../../contracts/projects/project-name.js";
@@ -40,7 +41,9 @@ export const PROJECT_CREATE_CALLBACK = /^prj:(ny|nn):([0-9a-f]{16})$/;
 /**
  * Where an empty topic's "create a project?" question stands. `confirm`: the yes/no buttons are up, with the
  * name the model read from the message (or none); its registry token is in the buttons. `name`: the next text in
- * the topic is read as the name.
+ * the topic is read as the name. A message with pictures answers neither question (T-2243), as with the approval
+ * and model questions: its caption was written about the pictures. A forwarded message neither answers nor closes
+ * either one (T-2255): the topic has no project to run it in, so the owner is told to answer the question themselves.
  */
 type TopicCreateAsk = PromptPlace &
   ({ readonly stage: "confirm"; readonly name: string | undefined } | { readonly stage: "name" });
@@ -82,6 +85,9 @@ export type UnboundTopicMessage = {
   readonly ownerVerified: boolean;
   readonly message: string;
   readonly incomingMessageId: number | undefined;
+  readonly photos?: TurnPhotos | undefined;
+  /** Forwarded, so not the owner's own words. */
+  readonly forwarded: boolean;
 };
 
 /** A picker button press in topic mode, as the owner commands read it from the button. */
@@ -231,6 +237,8 @@ export class TelegramTopicProjectFlow {
       ownerVerified,
       isDirect,
       incomingMessageId: held.incomingMessageId,
+      photos: held.photos,
+      forwarded: held.forwarded,
     });
   }
 
@@ -361,17 +369,29 @@ export class TelegramTopicProjectFlow {
       return true;
     }
     const ask = this.liveCreateAsk(chatId, topicId);
-    if (ask?.stage === "name") {
+    if (ask && input.forwarded) {
+      await this.sayNotAnAnswer(input, ask.stage === "name" ? this.text.project.topicForwardedNotName : this.text.project.topicForwardedNotAnswer);
+      return true;
+    }
+    if (ask?.stage === "name" && input.photos === undefined) {
       await this.answerNameAsk(service, input);
       return true;
     }
-    // A yes/no question is open: this message answers it anew, so its buttons go stale and it is asked again.
+    // A question this message does not answer is open: it is closed (its buttons go stale) and the message goes on
+    // as any message of this topic would, which may ask again.
     if (ask) this.endTopicCreateAsk(chatId, topicId);
     const here = telegramBindingKey(chatId, topicId);
     const listed = service.listProjects(caller, here);
     if (!listed.ok || listed.projects.length === 0) return false;
     const { free, reclaimed } = await this.freeProjects(chatId, listed.projects);
+    // Only a forwarded message gets here past an open model question. A conversation has one question at a time
+    // (`held-turns.ts`), so nothing more is asked and the message is not held.
+    const behindQuestion = this.topics.isHeldElsewhere(chatId, topicId);
     if (free.length === 0) {
+      if (behindQuestion) {
+        await this.sayNotAnAnswer(input, this.text.project.topicForwardedNotAnswer);
+        return true;
+      }
       await this.offerCreate(service, input);
       return true;
     }
@@ -388,6 +408,8 @@ export class TelegramTopicProjectFlow {
         ownerVerified: input.ownerVerified,
         isDirect: input.isDirect,
         incomingMessageId: input.incomingMessageId,
+        photos: input.photos,
+        forwarded: input.forwarded,
       });
       return true;
     };
@@ -400,7 +422,16 @@ export class TelegramTopicProjectFlow {
       if (fallback === undefined) return false;
       return bindAndRun(fallback, this.text.project.topicBoundDefault(fallback));
     }
-    this.topics.hold(chatId, topicId, { message: input.message, incomingMessageId: input.incomingMessageId });
+    if (behindQuestion) {
+      await this.sayNotAnAnswer(input, this.text.project.topicForwardedNotAnswer);
+      return true;
+    }
+    this.topics.hold(chatId, topicId, {
+      message: input.message,
+      incomingMessageId: input.incomingMessageId,
+      photos: input.photos,
+      forwarded: input.forwarded,
+    });
     this.logger?.info("telegram.topic.pick_offered", { chatId, topicId, count: free.length, reclaimed });
     const keyboard = projectKeyboard(this.pickButtons, free, undefined, { chatId, topicId, bindingKey: here }, this.text.project.topicPickNew);
     let picker: { message_id?: number } | undefined;
@@ -420,6 +451,13 @@ export class TelegramTopicProjectFlow {
     return true;
   }
 
+  /** Tells the owner that a forwarded message was not taken; the open question stays as it is. */
+  private async sayNotAnAnswer(input: UnboundTopicMessage, line: string): Promise<void> {
+    const place = destinationOf(input.chatId, input.topicId);
+    if (input.photos !== undefined) await this.sender.sendWithThread(place, this.text.photo.notKept);
+    await this.sender.sendWithThread(place, line);
+  }
+
   /** The picker message of a topic that holds its first message, if one is up. */
   private heldPickerOf(chatId: number, topicId: number): number | undefined {
     return this.heldPickers.find((p) => p.chatId === chatId && p.topicId === topicId)?.value.messageId;
@@ -433,20 +471,25 @@ export class TelegramTopicProjectFlow {
    * An empty topic with no project left to pick (T-817). The message that brought it here does not run: it
    * belongs to no project yet. Where buttons are allowed, the model reads a name from it and the owner is asked
    * "create '<name>'?" (or, with no name, whether to create one at all); where they are not, the owner is asked
-   * for the name straight away. Nothing is created before the service agreed (`createProject`).
+   * for the name straight away. A forwarded message is not the owner's words, so no name is read from it
+   * (T-2270): the owner is told so and asked to type one, buttons or not. Nothing is created before the service
+   * agreed (`createProject`).
    */
   private async offerCreate(service: OwnerCommandAdmin, input: UnboundTopicMessage): Promise<void> {
     const { chatId, topicId, caller } = input;
     const sendHere = (body: string) => this.sender.sendWithThread(destinationOf(chatId, topicId), body);
+    // The message's pictures are let go: they are not kept for the project that may follow.
+    if (input.photos !== undefined) await sendHere(this.text.photo.notKept);
     const refusal = service.admit(caller, "project.create", { bindingKey: telegramBindingKey(chatId, topicId) });
     if (refusal) {
       await sendHere(refusal.text);
       return;
     }
-    if (!allowsInlineButtons(this.inlineButtons)) {
+    const buttons = allowsInlineButtons(this.inlineButtons);
+    if (input.forwarded || !buttons) {
       this.askCreate({ chatId, topicId, stage: "name" });
-      this.logger?.info("telegram.topic.create_offered", { chatId, topicId, buttons: false, named: false });
-      await sendHere(this.text.project.topicCreateAskName);
+      this.logger?.info("telegram.topic.create_offered", { chatId, topicId, buttons, named: false });
+      await sendHere(input.forwarded ? this.text.project.topicForwardedNotName : this.text.project.topicCreateAskName);
       return;
     }
     const found = await this.extractName(input);
@@ -472,7 +515,7 @@ export class TelegramTopicProjectFlow {
 
   /**
    * The picker's "new project" button (T-943). It spends the message the topic held: that message does not run
-   * (it belongs to no project yet) and the topic goes through the same question as an empty topic with nothing
+   * (it belongs to no project yet; its pictures are said to be unused) and the topic goes through the same question as an empty topic with nothing
    * to pick (`offerCreate`). A press with no held message (already spent, a restart) answers as expired.
    */
   async pressTopicNew(press: ProjectNewPress): Promise<void> {
@@ -525,6 +568,8 @@ export class TelegramTopicProjectFlow {
       ownerVerified: press.ownerVerified,
       message: held.message,
       incomingMessageId: held.incomingMessageId,
+      photos: held.photos,
+      forwarded: held.forwarded,
     });
   }
 
@@ -558,6 +603,8 @@ export class TelegramTopicProjectFlow {
   /** Reads a project name from the message. A missing extractor or a failed call is logged and gives `failed`. */
   private async extractName(input: UnboundTopicMessage): Promise<ProjectNameExtraction> {
     const { chatId, topicId } = input;
+    // Pictures without a caption: there is nothing to read a name from.
+    if (input.message === "") return { kind: "none" };
     const found: ProjectNameExtraction = this.extractProjectName
       ? await this.extractProjectName.extract(input.message)
       : { kind: "failed", reason: "unavailable" };

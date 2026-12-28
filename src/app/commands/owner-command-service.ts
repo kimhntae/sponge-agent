@@ -51,6 +51,7 @@ import type { Locale } from "../../contracts/config/locale.js";
 import { NARROWEST_TRUST, type SessionTrust } from "../../contracts/projects/context.js";
 import type { StructureCommand, StructureReviewAdmin } from "../../contracts/projects/structure-review.js";
 import type { GrantAdmin, ListedGrant } from "../../contracts/security/path-grants.js";
+import type { BuiltinSkillAdmin, BuiltinSkillSwitched } from "../../contracts/skills/builtin-admin.js";
 import type { SkillDraftAdmin, SkillListing, SkillShown } from "../../contracts/skills/draft-admin.js";
 import { formatGrantList, grantTarget } from "../../contracts/security/path-grants.js";
 import type { SessionBypassAdmin } from "../../contracts/security/session-bypass.js";
@@ -70,12 +71,14 @@ import { defaultTone, trimSeed } from "../../core/projects/project-seed-text.js"
 import { identitySummary } from "../../core/projects/lint.js";
 import { formatProjectTable, PROJECT_TABLE_PHONE_WIDTH } from "../../core/projects/project-table.js";
 import { authorizeOwnerCommand } from "../../core/security/owner-command-access.js";
+import { formatSkillSwitched } from "../../core/skills/builtin-skill-report.js";
 import { describeSkillError } from "../../core/skills/skill-error-text.js";
 import { approvalDocument, approvalLine } from "../../core/security/approval-display.js";
 import { approvedWithList, renderSkillList } from "../skills/skill-list-render.js";
 import { normalizeStoreSessionKey, type StoreSessionKey } from "../../core/routing/session-key.js";
 import { describeSessionKey } from "../../core/routing/session-key-view.js";
 import type { StructuredLogger } from "../../platform/observability/structured-logger.js";
+import { describeConfigWriteRefusal, isConfigWriteRefusal } from "../../platform/config/config-file.js";
 import type { ProjectStore } from "../../platform/projects/store.js";
 import { QUICK_START_PROJECT_ID } from "../../platform/projects/templates.js";
 import { PROJECT_REGISTRY_UNREADABLE_REASON, type QuickStartCreation } from "../projects/binding.js";
@@ -110,6 +113,8 @@ export type OwnerCommandServiceOptions = {
   browserVisits?: BrowserVisitLogReader;
   /** Skill drafts behind `/skills` — the same service the `skill.*` RPC calls. */
   skills?: SkillDraftAdmin;
+  /** Turning bundled skills on and off behind `/skills on|off` — the same service `skill.setEnabled` calls. */
+  builtinSkills?: BuiltinSkillAdmin;
   /**
    * Full project deletion (busy check + folder move + in-process cleanup). Required: the service has no
    * deletion of its own, so an assembly cannot open a path that deletes without the busy check.
@@ -163,6 +168,7 @@ const COMMAND_WORD: Readonly<Record<OwnerCommandName, OwnerCommandWord>> = {
   "skills.list": "skills",
   "skills.show": "skills",
   "skills.approve": "skills",
+  "skills.switch": "skills",
   "browser.login": "browser",
   "browser.clear": "browser",
   "browser.history": "browser",
@@ -673,7 +679,7 @@ export class OwnerCommandService implements OwnerCommandAdmin {
     const refused = this.check("skills.list", caller, { sessionKey });
     if (refused) return refused;
     if (!skills) return this.unavailable("skills");
-    const rendered = await renderSkillList(skills, sessionKey, this.options.locale);
+    const rendered = await renderSkillList(skills, sessionKey, this.options.locale, this.options.builtinSkills);
     if (!rendered.ok) return this.invalid(describeSkillError(rendered.error, this.options.locale));
     return { ok: true, listing: rendered.value.listing, text: rendered.value.text };
   }
@@ -717,7 +723,29 @@ export class OwnerCommandService implements OwnerCommandAdmin {
     // The list after the approval is the same text as `/skills list` (T-1172); a list that cannot be read
     // leaves the approval line alone.
     const approved = this.text.skills.approved(result.value.skillName);
-    return { ok: true, skillName: result.value.skillName, text: await approvedWithList(skills, sessionKey, this.options.locale, approved) };
+    return { ok: true, skillName: result.value.skillName, text: await approvedWithList(skills, sessionKey, this.options.locale, approved, this.options.builtinSkills) };
+  }
+
+  async switchSkill(
+    caller: OwnerCommandCaller,
+    requestKey: string,
+    name: string,
+    enabled: boolean,
+  ): Promise<OwnerCommandResult<{ switched: BuiltinSkillSwitched }>> {
+    const sessionKey = normalizeStoreSessionKey(requestKey);
+    const builtinSkills = this.options.builtinSkills;
+    const refused = this.check("skills.switch", caller, { sessionKey });
+    if (refused) return refused;
+    if (!builtinSkills) return this.unavailable("skills");
+    try {
+      const result = await builtinSkills.setEnabled(sessionKey, name, enabled);
+      if (!result.ok) return this.invalid(describeSkillError(result.error, this.options.locale));
+      return { ok: true, switched: result.value, text: formatSkillSwitched(name, enabled, result.value, this.text.skills.builtin) };
+    } catch (err) {
+      // Nothing was saved and the owner can act on the reason; any other failure is the surface's to report.
+      if (isConfigWriteRefusal(err)) return this.invalid(describeConfigWriteRefusal(err, this.options.locale));
+      throw err;
+    }
   }
 
   // ── helpers ──────────────────────────────────────────────────────────────
@@ -756,7 +784,7 @@ export class OwnerCommandService implements OwnerCommandAdmin {
       if (denial === "not-project-session") return this.invalid(text.structure.notProjectSession);
       return this.forbidden(denial === "caller" ? text.structure.ownerDmOnly : text.structure.ownerSessionOnly);
     }
-    if (command === "skills.list" || command === "skills.show" || command === "skills.approve") {
+    if (command === "skills.list" || command === "skills.show" || command === "skills.approve" || command === "skills.switch") {
       return this.forbidden(text.skills.ownerDmOnly);
     }
     if (command === "browser.login" || command === "browser.clear" || command === "browser.history") {

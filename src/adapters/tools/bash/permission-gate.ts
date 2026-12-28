@@ -17,6 +17,7 @@ import {
   resolveLiteralPath,
 } from "../../../core/security/path-escape.js";
 import { decidePathTier, hardDenyReason, isSealedRead } from "../../../core/security/path-tier.js";
+import { SHELL_COMMANDS } from "../../../core/security/shell-command-reading.js";
 import { listWriteTargets } from "../../../core/security/shell-write-targets.js";
 import { isProcPath, isProcessStreamPath } from "../../../core/security/proc-path.js";
 import { isSystemExecutablePath, runsUnderOwnName } from "../../../core/security/system-executables.js";
@@ -33,17 +34,28 @@ import type { SandboxBackend, SandboxSpec } from "../../../contracts/security/sa
 import { fillTemplate } from "../../../core/text/template.js";
 import { KERNEL_CAPABILITIES, SANDBOX_BACKENDS } from "../../../core/security/kernel-capabilities.js";
 
-// Static allowlist — not modifiable at runtime (requirement: §Security)
-export const READONLY_COMMANDS: ReadonlySet<string> = new Set([
-  "ls", "cat", "grep", "find", "head", "tail", "wc", "echo",
-]);
+/**
+ * The commands the read guess may call a read: every read in the shared vocabulary that has no `writingFlag`
+ * (T-2297). Built once from that static table and not modifiable at runtime (requirement: §Security).
+ *
+ * The guess looks for writing options (`find -delete`), not for a writing flag (`sed -i`), so a command with such a
+ * flag stays off the list and is asked about as a write. `sed` is the one today; its script can write too (`w file`).
+ * Adding a read to the vocabulary widens this list, which a test pins name by name. Rejected: leaving out `sed` by
+ * name — the next read with a writing flag would open without anyone deciding it.
+ */
+export const READONLY_COMMANDS: ReadonlySet<string> = new Set(
+  [...SHELL_COMMANDS]
+    .filter(([, entry]) => entry.effect === "read" && entry.writingFlag === undefined)
+    .map(([name]) => name),
+);
 
 /**
  * A hard-tier path in the command. `path` is the shape the tier was judged on (parent- or fully
  * resolved) and goes to the log; `literal` is the token as `listLiteralPaths` read it (home expanded,
- * no link followed) and is the only path the refusal text may carry.
+ * no link followed) and is the only path the refusal text may carry. `zoneFolder` marks the removal of a
+ * temporary zone folder itself, which is never left to the kernel.
  */
-type HardHit = { hard: true; rule: PathTierRule; path: string; literal: string };
+type HardHit = { hard: true; rule: PathTierRule; path: string; literal: string; zoneFolder?: true };
 
 /**
  * Every tier call here passes this: a shell command's `/proc`·`/dev/fd`·stream paths are the shell's own process,
@@ -297,7 +309,7 @@ export class BashPermissionGate implements PermissionGate<BashGateInput> {
    * parent-only resolution leaves the link name, which never equals the zone's realpath. It is judged
    * after the sealed check — free when only named or when it is where `mv` puts things, an approval of the zone
    * folder when it is removed or moved away by `rm`, `mv` and the like (`listRemovalTargets` sources), on every
-   * platform (2026-10-16 tmp-root-literal-zone, T-1593).
+   * platform (2026-10-16 tmp-root-literal-zone, T-1593) — refused instead when the zone holds a write carve-out (T-2331).
    *
    * **A clear write target is judged as a write first** (T-197). The command's mode is one guess for the
    * whole command, so a path written by a redirect, `tee` or a writing option's value (`curl -o f`, T-1696 —
@@ -324,10 +336,11 @@ export class BashPermissionGate implements PermissionGate<BashGateInput> {
     view: PathGrantView,
     leaves: ReadonlySet<PathTierRule>,
   ): Classified {
-    // A leading `$TMPDIR` expands to the session's `$TMPDIR` zone root (T-077), so `rm -rf "$TMPDIR"` reaches the
-    // zone-folder branch below and asks. The root is the value fixed at Gateway start: a persistent shell can still
+    // A leading `$TMPDIR` expands to the session's `$TMPDIR` (T-077) — the agents' own folder (T-2345) or a zone root —
+    // so `rm -rf "$TMPDIR"` reaches the zone-folder branch below and asks. The value is the value fixed at Gateway start: a persistent shell can still
     // `export TMPDIR=…` elsewhere, and the kernel's rule against removing a zone root itself covers that gap.
     const bases = { homeDir: this.homeDir, ...(view.tmpdirZone === undefined ? {} : { tmpDir: view.tmpdirZone }) };
+    const zoneFolders = view.tmpdirZone === undefined ? view.tempZones : [...view.tempZones, view.tmpdirZone];
     const writeTargets = new Set([
       ...listWriteTargets(command, bases),
       // The operands of `tee` behind a path, wrapper or assignment (`env tee /proc/self/x`), which the lexer's targets
@@ -370,7 +383,8 @@ export class BashPermissionGate implements PermissionGate<BashGateInput> {
       if (hit === undefined) continue;
       // A rule the shell's kernel enforces is not refused here: the next path is judged, so an outside path
       // later in the command still asks (PM-05), and any other hard rule still refuses the whole command.
-      if (!leaves.has(hit.rule)) return hit;
+      // The zone folder is refused here all the same: the kernel would keep the folder but let `rm` empty it, unasked.
+      if (hit.zoneFolder === true || !leaves.has(hit.rule)) return hit;
       left.push(hit);
     }
     return { hard: false, asks, left, readOnly };
@@ -389,9 +403,15 @@ export class BashPermissionGate implements PermissionGate<BashGateInput> {
       // above (spec PM-23). Naming it (`cd /tmp`, `ls /tmp`) is inside the zone; removing or moving it
       // is not, and asks whatever the platform or bypass — the rest of the zone stays free. Moving something into it
       // (`mv x /tmp`, the zone folder as `mv`'s destination) writes inside the zone and is free too (T-1593).
-      const namedZone = view.tempZones.find((zone) => resolveShellPath(literal, "full") === zone);
+      // The agents' own `$TMPDIR` folder gets the same rule: later commands count on it being there (T-2345).
+      const namedZone = zoneFolders.find((zone) => resolveShellPath(literal, "full") === zone);
       if (namedZone !== undefined) {
-        if (sourceRemovals.has(literal)) asks.push({ path: namedZone, mode: "write" });
+        if (!sourceRemovals.has(literal)) return undefined;
+        // A zone that holds a file cut out of writes (the macOS developer tool cache, T-2331) cannot be removed even
+        // with an approval, so none is asked (spec PM-07).
+        const removal = decidePathTier({ path: namedZone, mode: "delete" }, sandbox, view, SHELL_OPENER);
+        if (removal.tier === "hard") return { hard: true, rule: removal.rule, path: namedZone, literal, zoneFolder: true };
+        asks.push({ path: namedZone, mode: "write" });
         return undefined;
       }
       const target = resolveShellPath(literal, "parent");

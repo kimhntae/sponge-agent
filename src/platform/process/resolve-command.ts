@@ -17,6 +17,13 @@
  * `test/tooling/spawn-by-name.test.ts` keeps spawns going through here. `scripts/resolve-command.mjs` holds the same
  * rule for the repository scripts, which run without a TypeScript loader; the same cases test both
  * (`test/tooling/resolve-command-parity.test.ts`).
+ *
+ * **`resolveTrustedCommand` is for a program sponge runs in a folder others can write to** (T-2316, PM-35). There a
+ * relative or empty entry would let the folder decide what runs, so it skips those entries and never hands the search
+ * back to the OS. It settles only which file is started. What that program starts itself, the interpreter of an
+ * `#!/usr/bin/env` script included, is looked up on the `PATH` it is given: `trustedSearchPath` is that value with the
+ * same entries left out, and `claude` gets it (`platform/config/claude-cli-env.ts`, T-2349). An agent's shell does not:
+ * it keeps the user's `PATH` as it is.
  */
 import { accessSync, constants as fsConstants, statSync } from "node:fs";
 import path from "node:path";
@@ -30,6 +37,35 @@ export function resolveCommand(name: string, searchPath: string | undefined): st
     if (isExecutableFile(file)) return file;
   }
   return name;
+}
+
+/** A folder that does not exist by convention, so that starting a file in it is an ordinary `ENOENT`. */
+const NOWHERE = "/nonexistent";
+
+/**
+ * `searchPath` with its absolute entries only, in their order. When none is left, a folder that does not exist: an empty
+ * `PATH` means the current folder, and a missing one makes each program use a default of its own, which may include it.
+ */
+export function trustedSearchPath(searchPath: string | undefined): string {
+  const kept = (searchPath ?? "").split(path.delimiter).filter((dir) => path.isAbsolute(dir));
+  return kept.length > 0 ? kept.join(path.delimiter) : NOWHERE;
+}
+
+/** The entries `trustedSearchPath` leaves out, in their order; an empty entry is `""`. No `PATH` has none. */
+export function untrustedPathEntries(searchPath: string | undefined): string[] {
+  return searchPath ? searchPath.split(path.delimiter).filter((dir) => !path.isAbsolute(dir)) : [];
+}
+
+/**
+ * The absolute path of `name` in the absolute entries of `searchPath`; relative and empty entries are skipped. When
+ * none has it, a path that does not exist: the spawn then fails with `ENOENT`, as for any missing command, instead of
+ * the OS searching the skipped entries. `name` is a bare command name, without `/`.
+ */
+export function resolveTrustedCommand(name: string, searchPath: string | undefined): string {
+  const files = trustedSearchPath(searchPath)
+    .split(path.delimiter)
+    .map((dir) => path.join(dir, name));
+  return files.find(isExecutableFile) ?? path.join(NOWHERE, name);
 }
 
 function isExecutableFile(file: string): boolean {

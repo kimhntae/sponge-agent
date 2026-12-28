@@ -5,8 +5,10 @@ import type { MethodHandler } from "../handler-types.js";
 import type { Locale } from "../../../contracts/config/locale.js";
 import { describeSkillError } from "../../../core/skills/skill-error-text.js";
 import type { SkillApproveError, SkillDraftAdmin } from "../../../contracts/skills/draft-admin.js";
+import type { BuiltinSkillAdmin } from "../../../contracts/skills/builtin-admin.js";
 import { invalidRequest } from "./gateway-error.js";
-import { readSkillParams, type SkillParams } from "../../../contracts/gateway/admin-params.js";
+import { rewordingConfigRefusal } from "./config-write-refusal.js";
+import { parseSkillSetEnabledParams, readSkillParams, type SkillParams } from "../../../contracts/gateway/admin-params.js";
 import {
   storeSessionKey,
   CLI_MAIN_SESSION_REST,
@@ -29,10 +31,12 @@ export function buildSkillHandlers(options: {
   logger?: StructuredLogger;
   /** When not injected, skill.* RPCs are not registered (assembly does not know about skill management). */
   draftService?: SkillDraftAdmin;
+  /** Turning bundled skills on and off. When not injected, `skill.setEnabled` is not registered. */
+  builtinSkills?: BuiltinSkillAdmin;
   /** Display language of the error sentences. */
   locale: Locale;
 }): Record<string, MethodHandler> {
-  const { skillLoader, logger, draftService } = options;
+  const { skillLoader, logger, draftService, builtinSkills } = options;
   const rpcError = (error: SkillApproveError): Error => invalidRequest(describeSkillError(error, options.locale));
 
   const draftHandlers: Record<string, MethodHandler> = draftService
@@ -44,7 +48,9 @@ export function buildSkillHandlers(options: {
           // `catalog` is what the model sees (all tiers); the rest is the project tier `/skills` manages.
           const catalog = await draftService.catalog(p.sessionKey);
           if (!catalog.ok) throw rpcError(catalog.error);
-          return { ...result.value, catalog: catalog.value };
+          // `builtin` is every bundled skill with its switch and what it lacks, for the owner's screens.
+          const builtin = builtinSkills ? { builtin: await builtinSkills.list(p.sessionKey) } : {};
+          return { ...result.value, catalog: catalog.value, ...builtin };
         },
 
         "skill.show": async (params: unknown) => {
@@ -84,8 +90,24 @@ export function buildSkillHandlers(options: {
       }
     : {};
 
+  const builtinHandlers: Record<string, MethodHandler> = builtinSkills
+    ? {
+        "skill.setEnabled": async (params: unknown) => {
+          const parsed = parseSkillSetEnabledParams(params);
+          if (!parsed.ok) throw invalidRequest(parsed.reason);
+          const { sessionKey = DEFAULT_SESSION_KEY, name, enabled } = parsed.value;
+          const result = await rewordingConfigRefusal(options.locale, () =>
+            builtinSkills.setEnabled(sessionKey, name, enabled),
+          );
+          if (!result.ok) throw rpcError(result.error);
+          return result.value;
+        },
+      }
+    : {};
+
   return {
     ...draftHandlers,
+    ...builtinHandlers,
     "skills.status": async () => {
       const skills = await skillLoader.loadEligibleSkills();
       logger?.info("gateway.skills.status", { count: skills.length });

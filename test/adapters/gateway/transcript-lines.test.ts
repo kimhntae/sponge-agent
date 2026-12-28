@@ -52,6 +52,10 @@ describe("TLP-3 wire 선언 밖 필드", () => {
     expect(line).not.toHaveProperty("internalOnly");
     expect(line).toStrictEqual(ASSISTANT_MIN);
   });
+
+  it("Y4 직접 친 글 칸(typed)은 wire 로 나가지 않는다 (T-2289)", () => {
+    expect(toTranscriptLines([{ ...USER_FULL, typed: true }])).toStrictEqual([USER_FULL]);
+  });
 });
 
 describe("TLP-4 왕복 — 저장된 줄 → wire → CLI 리더", () => {
@@ -82,5 +86,14 @@ describe("attempt 칸 (T-1350)", () => {
     expect(lines[2]).not.toHaveProperty("attempt");
     expect(lines[3]).not.toHaveProperty("attempt");
     expect(readTranscriptLines(lines).dropped).toBe(0);
+  });
+});
+
+describe("T-2229 C3 사진이 붙은 사용자 줄", () => {
+  it("본문은 그대로 나가고 사진 참조는 나가지 않는다", () => {
+    const stored: TranscriptEntryShape = { role: "user", text: "[사진 1장] 뭐야?", runId: "r1", pictures: [{ id: "비밀-id" }] };
+    const lines = toTranscriptLines([stored]);
+    expect(lines).toStrictEqual([{ role: "user", text: "[사진 1장] 뭐야?", runId: "r1" }]);
+    expect(JSON.stringify(lines)).not.toContain("비밀-id");
   });
 });

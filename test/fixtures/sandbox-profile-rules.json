@@ -1,81 +1,91 @@
 {
   "basic": {
-    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n(allow file-write* (subpath \"/proj\"))\n(allow file-write* (subpath \"/tmp/shell\"))\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny file-read* (subpath \"/home/u/.ssh\"))\n(deny file-read* (subpath \"/home/u/.aws\"))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
-    "lineCount": 15,
+    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n(allow file-write* (subpath \"/proj\"))\n(allow file-write* (subpath \"/tmp/shell\"))\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny file-read* (subpath \"/home/u/.ssh\"))\n(deny file-read* (subpath \"/home/u/.aws\"))\n\n(deny network-outbound (remote unix-socket))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
+    "lineCount": 19,
     "commentLines": [
       3,
       9,
-      13
+      13,
+      17
     ],
     "blankLines": [
       2,
       8,
-      12
+      12,
+      16
     ]
   },
   "noWritePaths": {
-    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
-    "lineCount": 9,
+    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny network-outbound (remote unix-socket))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
+    "lineCount": 13,
     "commentLines": [
       3,
-      7
+      7,
+      11
     ],
     "blankLines": [
       2,
-      6
+      6,
+      10
     ]
   },
   "carveOut": {
-    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n(allow file-write* (subpath \"/proj\"))\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny file-write* (subpath \"/proj/skills\"))\n(deny file-write* (subpath \"/proj/.claude\"))\n(deny file-write-unlink (literal \"/proj\"))\n\n(deny file-read* (subpath \"/home/u/.ssh\"))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
-    "lineCount": 19,
+    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n(allow file-write* (subpath \"/proj\"))\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny file-write* (subpath \"/proj/skills\"))\n(deny file-write* (subpath \"/proj/.claude\"))\n(deny file-write-unlink (literal \"/proj\"))\n\n(deny file-read* (subpath \"/home/u/.ssh\"))\n\n(deny network-outbound (remote unix-socket))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
+    "lineCount": 23,
     "commentLines": [
       3,
       8,
       11,
       14,
-      17
+      17,
+      21
     ],
     "blankLines": [
       2,
       7,
       13,
-      16
+      16,
+      20
     ]
   },
   "readReallow": {
-    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n(allow file-write* (subpath \"/proj\"))\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny file-read* (subpath \"/home/u/.sponge\"))\n(deny file-read* (subpath \"/home/u/.ssh\"))\n(allow file-read* (subpath \"/opt/sponge/app/docs\"))\n(allow file-read* (subpath \"/home/u/.sponge/projects/daily\"))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
-    "lineCount": 17,
+    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n(allow file-write* (subpath \"/proj\"))\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny file-read* (subpath \"/home/u/.sponge\"))\n(deny file-read* (subpath \"/home/u/.ssh\"))\n(allow file-read* (subpath \"/opt/sponge/app/docs\"))\n(allow file-read* (subpath \"/home/u/.sponge/projects/daily\"))\n\n(deny network-outbound (remote unix-socket))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
+    "lineCount": 21,
     "commentLines": [
       3,
       8,
       9,
-      15
+      15,
+      19
     ],
     "blankLines": [
       2,
       7,
-      14
+      14,
+      18
     ]
   },
   "outboundPort": {
-    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n(allow file-write* (subpath \"/proj\"))\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny file-read* (subpath \"/home/u/.ssh\"))\n\n(deny network-outbound (remote tcp \"localhost:4317\"))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
-    "lineCount": 16,
+    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n(allow file-write* (subpath \"/proj\"))\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny file-read* (subpath \"/home/u/.ssh\"))\n\n(deny network-outbound (remote tcp \"localhost:4317\"))\n\n(deny network-outbound (remote unix-socket))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
+    "lineCount": 20,
     "commentLines": [
       3,
       8,
       11,
-      14
+      14,
+      18
     ],
     "blankLines": [
       2,
       7,
       10,
-      13
+      13,
+      17
     ]
   },
   "bypass": {
-    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n\n(allow file-write* (subpath \"/\"))\n(deny file-write* (subpath \"/home/u/.ssh\"))\n(deny file-write* (subpath \"/Users/u/Library/LaunchAgents\"))\n(deny file-write* (subpath \"/etc\"))\n(deny file-write* (regex #\"/\\.git/hooks(/|$)\"))\n(deny file-write* (regex #\"/\\.zshrc$\"))\n(allow file-write* (subpath \"/proj\"))\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny file-write* (subpath \"/opt/sponge/app/docs\"))\n\n(deny file-write-unlink (literal \"/\") (literal \"/Users/u\") (regex #\"^/[^/]+$\") (regex #\"^/Users/u/[^/]+$\"))\n(deny file-write-unlink (literal \"/home/u\") (literal \"/opt/sponge\") (literal \"/opt/sponge/app\"))\n\n(deny file-read* (subpath \"/home/u/.ssh\"))\n\n(deny network-outbound (remote tcp \"localhost:4317\"))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
-    "lineCount": 32,
+    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n\n(allow file-write* (subpath \"/\"))\n(deny file-write* (subpath \"/home/u/.ssh\"))\n(deny file-write* (subpath \"/Users/u/Library/LaunchAgents\"))\n(deny file-write* (subpath \"/etc\"))\n(deny file-write* (regex #\"/\\.git/hooks(/|$)\"))\n(deny file-write* (regex #\"/\\.zshrc$\"))\n(allow file-write* (subpath \"/proj\"))\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny file-write* (subpath \"/opt/sponge/app/docs\"))\n\n(deny file-write-unlink (literal \"/\") (literal \"/Users/u\") (regex #\"^/[^/]+$\") (regex #\"^/Users/u/[^/]+$\"))\n(deny file-write-unlink (literal \"/home/u\") (literal \"/opt/sponge\") (literal \"/opt/sponge/app\"))\n\n(deny file-read* (subpath \"/home/u/.ssh\"))\n\n(deny network-outbound (remote tcp \"localhost:4317\"))\n\n(deny network-outbound (remote unix-socket))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
+    "lineCount": 36,
     "commentLines": [
       3,
       6,
@@ -84,7 +94,8 @@
       21,
       24,
       27,
-      30
+      30,
+      34
     ],
     "blankLines": [
       2,
@@ -93,21 +104,24 @@
       18,
       23,
       26,
-      29
+      29,
+      33
     ]
   },
   "quoting": {
-    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n(allow file-write* (subpath \"/pro\\\"j\"))\n(allow file-write* (subpath \"/back\\\\slash\"))\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny file-read* (subpath \"/se\\\"cret\"))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
-    "lineCount": 14,
+    "rules": "(version 1)\n(allow default)\n\n(deny file-write*)\n(allow file-write* (subpath \"/pro\\\"j\"))\n(allow file-write* (subpath \"/back\\\\slash\"))\n(allow file-write* (literal \"/dev/null\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (regex #\"^/dev/fd/[0-9]+$\"))\n\n(deny file-read* (subpath \"/se\\\"cret\"))\n\n(deny network-outbound (remote unix-socket))\n(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))\n\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd\"))",
+    "lineCount": 18,
     "commentLines": [
       3,
       9,
-      12
+      12,
+      16
     ],
     "blankLines": [
       2,
       8,
-      11
+      11,
+      15
     ]
   }
 }

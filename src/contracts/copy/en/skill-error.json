@@ -6,6 +6,7 @@
   "injection": "Activation was refused because injection signatures were detected: {{signatureIds}}",
   "io": "A file operation failed: {{message}}",
   "approvalRecordNewer": "This project's skill approval record was written by a newer sponge, so this version does not change it — no skill was moved or changed, and project skills are off in this version. The record is kept as it is; run the newer version again and everything carries on. Leave the record file as it is.",
+  "notBuiltin": "Not a bundled skill — only the skills shipped with sponge can be turned on and off. See the names with /skills list.",
   "metadataReason": {
     "empty": "the value is empty",
     "invalid_json": "not valid JSON",

@@ -83,6 +83,7 @@ const wizard = runSetupWizard({
     apply: async () => ({ mode: "session", gateway: { state: "off" }, gatewayLogPath: "" }),
     ...IDLE_CLAIM_PAUSE,
   },
+  listBuiltinSkills: async () => [],
   channelSetup: telegramSetupDescriptor,
   createClaimBot: (token) => createTelegramClaimBot(token, api.root),
   randomBytes,
@@ -91,7 +92,7 @@ const wizard = runSetupWizard({
   (err: unknown) => (err instanceof Error ? err.message : "unknown"),
 );
 
-for (const wanted of ["(●)", text.welcomeHint, text.provider.title, text.model.title, text.tools.title]) {
+for (const wanted of ["(●)", text.welcomeHint, text.provider.title, text.model.title, text.tools.title, text.skills.title]) {
   await see(wanted);
   press(ENTER);
 }

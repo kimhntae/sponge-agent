@@ -1,43 +1,33 @@
-// The server puts the stop reason on the last chunk's candidate; a stream without one ends as
-// `incomplete-stream` (`gemini/stop-reason.ts`), so these fixtures end the way a finished turn does.
-export function makeTextStream(chunks: string[], inputTokens = 10, outputTokens = 20) {
-  const streamChunks = chunks.map((text, i) => ({
-    text: () => text,
-    functionCalls: () => undefined,
-    ...(i === chunks.length - 1 ? { candidates: [{ finishReason: "STOP" }] } : {}),
-  }));
+type Call = { name: string; args: Record<string, unknown> };
+
+/** The SDK's stream: the server's chunks as they came, one after another. */
+export async function* geminiStream(...chunks: object[]) {
+  yield* chunks;
+}
+
+/** One chunk of the model's turn. A `finish` puts the stop reason on it, as the server does on the last chunk. */
+export function geminiChunk(parts: object[], finish?: string, usageMetadata?: Record<string, number>) {
   return {
-    stream: (async function* () {
-      for (const c of streamChunks) yield c;
-    })(),
-    response: Promise.resolve({
-      usageMetadata: { promptTokenCount: inputTokens, candidatesTokenCount: outputTokens },
-    }),
+    candidates: [{ content: { role: "model", parts }, ...(finish !== undefined ? { finishReason: finish } : {}) }],
+    ...(usageMetadata ? { usageMetadata } : {}),
   };
 }
 
-export function makeFunctionCallStream(
-  calls: Array<{ name: string; args: Record<string, unknown> }>,
-  opts?: { parts?: unknown[] },
-) {
-  return {
-    stream: (async function* () {
-      yield {
-        text: () => "",
-        functionCalls: () => calls,
-        // Gemini 3.x는 functionCall part에 thoughtSignature를 동반한다. SDK의
-        // .functionCalls()·aggregateResponses는 이 필드를 스트립하므로, executor는
-        // raw chunk의 candidates[0].content.parts에서만 안전하게 건진다 — 그 경로를 재현.
-        candidates: [
-          {
-            finishReason: "STOP",
-            ...(opts?.parts ? { content: { role: "model", parts: opts.parts } } : {}),
-          },
-        ],
-      };
-    })(),
-    response: Promise.resolve({
-      usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 5 },
-    }),
-  };
+export const callParts = (calls: readonly Call[]) => calls.map(({ name, args }) => ({ functionCall: { name, args } }));
+
+// A stream without a stop reason ends as `incomplete-stream` (`gemini/stop-reason.ts`), so these fixtures end the way
+// a finished turn does.
+export function makeTextStream(chunks: string[], inputTokens = 10, outputTokens = 20) {
+  return geminiStream(
+    ...chunks.map((text, i) =>
+      i === chunks.length - 1
+        ? geminiChunk([{ text }], "STOP", { promptTokenCount: inputTokens, candidatesTokenCount: outputTokens })
+        : geminiChunk([{ text }]),
+    ),
+  );
+}
+
+/** `parts` replaces the plain call parts, for a call that carries more (a `thoughtSignature`). */
+export function makeFunctionCallStream(calls: readonly Call[], opts?: { parts?: object[] }) {
+  return geminiStream(geminiChunk(opts?.parts ?? callParts(calls), "STOP", { promptTokenCount: 5, candidatesTokenCount: 5 }));
 }

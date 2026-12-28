@@ -8,6 +8,7 @@ import {
   getDefaultGatewayLogPath,
   getDefaultGatewayPidPath,
   resolveClaudeCodeProjectsDir,
+  resolveClaudeCodeTempDir,
 } from "../../../src/platform/config/default-paths.js";
 import { buildDefaultDenyReadPaths } from "../../../src/core/security/sandbox-defaults.js";
 
@@ -30,6 +31,33 @@ describe("resolveClaudeCodeProjectsDir (T-1869)", () => {
       if (original === undefined) delete process.env["CLAUDE_CONFIG_DIR"];
       else process.env["CLAUDE_CONFIG_DIR"] = original;
     }
+  });
+});
+
+describe("resolveClaudeCodeTempDir (T-2232)", () => {
+  const mac = { platform: "darwin", tmpdir: "/var/folders/x", uid: 501 } as const;
+  const linux = { platform: "linux", tmpdir: "/var/tmp", uid: 1000 } as const;
+
+  it("R1 macOS 는 $TMPDIR 이 아니라 /tmp 아래다", () => {
+    expect(resolveClaudeCodeTempDir({}, mac)).toBe(path.join("/tmp", "claude-501"));
+  });
+
+  it("R2 Linux 는 시스템 임시 폴더 아래다", () => {
+    expect(resolveClaudeCodeTempDir({}, linux)).toBe(path.join("/var/tmp", "claude-1000"));
+  });
+
+  it("R3 CLAUDE_CODE_TMPDIR 이 있으면 그 아래, 비었으면 없는 것과 같다", () => {
+    for (const system of [mac, linux]) {
+      expect(resolveClaudeCodeTempDir({ CLAUDE_CODE_TMPDIR: "/x/t" }, system)).toBe(path.join("/x/t", `claude-${system.uid}`));
+      for (const blank of ["", "   "]) {
+        expect(resolveClaudeCodeTempDir({ CLAUDE_CODE_TMPDIR: blank }, system)).toBe(resolveClaudeCodeTempDir({}, system));
+      }
+    }
+  });
+
+  it("R4 Windows 는 uid 없이 claude 다", () => {
+    const dir = resolveClaudeCodeTempDir({}, { platform: "win32", tmpdir: "/win-temp", uid: undefined });
+    expect(dir).toBe(path.join("/win-temp", "claude"));
   });
 });
 

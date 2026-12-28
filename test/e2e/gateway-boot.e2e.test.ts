@@ -16,6 +16,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi, type MockInst
 import { chatIdToSessionKey, telegramBindingKey } from "../../src/adapters/channels/telegram/session-key.js";
 import { ProjectStore } from "../../src/platform/projects/store.js";
 import { dataLayout } from "../../src/core/config/data-layout.js";
+import { getDefaultDataLayout } from "../../src/platform/config/default-paths.js";
 import { projectIdOfSessionKey } from "../../src/core/routing/session-key.js";
 import { INITIAL_USER_PROFILE } from "../../src/core/projects/user-profile.js";
 import { defaultTone } from "../../src/core/projects/project-seed-text.js";
@@ -322,6 +323,48 @@ describe("Gateway 기동 — 실제 조립", () => {
  * 아니라서, "폴더 없음"을 그것으로 판정하던 때는 여기서만 `status`·`health`·`sessions.list`가 실패했다.
  */
 describe("Gateway 기동 — 새 데이터 폴더(프로젝트 없음)", () => {
+  // T-2337 — a wide folder that is there is narrowed; a missing one is not made, and what is inside or behind a link is left alone.
+  it("SA-17 넓은 sponge 폴더를 700 으로 좁히고, 그 속과 링크 대상은 그대로 둔다", async () => {
+    let outside = "";
+    const app = await boot({}, {
+      prepare: () => {
+        const layout = getDefaultDataLayout();
+        outside = path.join(layout.root, "..", "outside");
+        for (const dir of [layout.configDir, layout.stateDir, path.join(layout.projectsDir, "demo"), outside]) fs.mkdirSync(dir, { recursive: true });
+        for (const dir of [layout.root, layout.configDir, layout.stateDir, layout.projectsDir]) fs.chmodSync(dir, 0o775);
+        for (const dir of [path.join(layout.projectsDir, "demo"), outside]) fs.chmodSync(dir, 0o755);
+        fs.symlinkSync(outside, layout.sharedDir);
+      },
+    });
+    try {
+      const layout = dataLayout(app.dataDir);
+      const modeOf = (dir: string) => fs.statSync(dir).mode & 0o777;
+      expect([layout.root, layout.configDir, layout.stateDir, layout.projectsDir].map(modeOf)).toEqual([0o700, 0o700, 0o700, 0o700]);
+      expect([path.join(layout.projectsDir, "demo"), outside].map(modeOf)).toEqual([0o755, 0o755]);
+      expect(fs.lstatSync(layout.sharedDir).isSymbolicLink()).toBe(true);
+    } finally {
+      await app.running.shutdown({ reason: "signal", signal: "SIGTERM" });
+      await app.running.dispose();
+      app.cleanup();
+    }
+  });
+
+  it("SA-18 없는 config·projects 를 시작이 만들지 않고, 좁히지 못했다는 기록도 없다", async () => {
+    const app = await boot();
+    const client = await connectClient(app.port);
+    try {
+      expect((await client.request("system.ping"))["ok"]).toBe(true);
+      const layout = dataLayout(app.dataDir);
+      expect([layout.configDir, layout.projectsDir].map((dir) => fs.existsSync(dir))).toEqual([false, false]);
+      expect(app.logs().map((entry) => entry.event)).not.toContain("data.dir_not_narrowed");
+    } finally {
+      client.close();
+      await app.running.shutdown({ reason: "signal", signal: "SIGTERM" });
+      await app.running.dispose();
+      app.cleanup();
+    }
+  });
+
   it("프로젝트 폴더가 없어도 status·health·sessions.list가 답하고 예약 작업 읽기 실패가 남지 않는다", async () => {
     const app = await boot();
     const client = await connectClient(app.port);

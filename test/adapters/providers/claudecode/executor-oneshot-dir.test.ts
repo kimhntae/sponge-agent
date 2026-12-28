@@ -17,7 +17,7 @@ import { ClaudeCodeAttemptExecutor } from "../../../../src/adapters/providers/cl
 import type { AttemptInput } from "../../../../src/contracts/execution.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
-import { claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
 import { oneshotFolder } from "../../../helpers/work-folders.js";
 
 const mockSpawn = vi.mocked(spawn);
@@ -91,7 +91,7 @@ afterEach(() => {
 describe("T-1884 단발 호출의 고정 작업 폴더", () => {
   it("OW-3 단발 호출 두 번의 spawn cwd 가 둘 다 주입한 폴더다", async () => {
     mockSpawn.mockImplementation(() => toollessOk());
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) });
     await executor.execute(makeInput({ toolsDisabled: true }));
     await executor.execute(makeInput({ toolsDisabled: true }));
     expect(mockSpawn).toHaveBeenCalledTimes(2);
@@ -102,7 +102,7 @@ describe("T-1884 단발 호출의 고정 작업 폴더", () => {
 
   it("OW-4 정상 종료 뒤 폴더가 남는다", async () => {
     mockSpawn.mockImplementation(() => toollessOk());
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) }).execute(
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) }).execute(
       makeInput({ toolsDisabled: true }),
     );
     expect(existsSync(oneshotDir)).toBe(true);
@@ -112,7 +112,7 @@ describe("T-1884 단발 호출의 고정 작업 폴더", () => {
     writeFileSync(join(oneshotDir, "planted"), "x");
     mockSpawn.mockImplementation(() => child([], 1));
     await expect(
-      new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) }).execute(
+      new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) }).execute(
         makeInput({ toolsDisabled: true }),
       ),
     ).rejects.toThrow();
@@ -123,7 +123,7 @@ describe("T-1884 단발 호출의 고정 작업 폴더", () => {
     writeFileSync(join(oneshotDir, "planted"), "x");
     mockSpawn.mockImplementation(() => child([], null));
     const ac = new AbortController();
-    const run = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) }).execute(
+    const run = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) }).execute(
       makeInput({ toolsDisabled: true, abortSignal: ac.signal }),
     );
     setImmediate(() => setImmediate(() => ac.abort()));
@@ -134,7 +134,7 @@ describe("T-1884 단발 호출의 고정 작업 폴더", () => {
 
   it("OW-7 옵션 없이 단발 호출 — spawn 없이 실패하고 오류 글에 이유가 있다(게이트웨이 cwd 로 폴백하지 않는다)", async () => {
     mockSpawn.mockImplementation(() => toollessOk());
-    const run = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" }).execute(makeInput({ toolsDisabled: true }));
+    const run = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" }).execute(makeInput({ toolsDisabled: true }));
     await expect(run).rejects.toThrow(/\S/);
     expect(mockSpawn).not.toHaveBeenCalled();
   });
@@ -142,7 +142,7 @@ describe("T-1884 단발 호출의 고정 작업 폴더", () => {
   it("OW-8 빈 폴더면 두 번 호출해도 경고가 없다", async () => {
     mockSpawn.mockImplementation(() => toollessOk());
     const logger = new InMemoryStructuredLogger();
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger, oneshotWorkFolder: oneshotFolder(oneshotDir) });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger, oneshotWorkFolder: oneshotFolder(oneshotDir) });
     await executor.execute(makeInput({ toolsDisabled: true }));
     await executor.execute(makeInput({ toolsDisabled: true }));
     expect(logger.snapshot().filter((e) => e.event === EVENT)).toHaveLength(0);
@@ -152,7 +152,7 @@ describe("T-1884 단발 호출의 고정 작업 폴더", () => {
     writeFileSync(join(oneshotDir, "stray"), "x");
     mockSpawn.mockImplementation(() => toollessOk());
     const logger = new InMemoryStructuredLogger();
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger, oneshotWorkFolder: oneshotFolder(oneshotDir) });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger, oneshotWorkFolder: oneshotFolder(oneshotDir) });
     await executor.execute(makeInput({ toolsDisabled: true }));
     await executor.execute(makeInput({ toolsDisabled: true }));
     const warns = logger.snapshot().filter((e) => e.event === EVENT);
@@ -165,16 +165,18 @@ describe("T-1884 단발 호출의 고정 작업 폴더", () => {
     const given = join(root, "daily");
     mkdirSync(given);
     mockSpawn.mockImplementation(() => toollessOk());
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) }).execute(
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) }).execute(
       makeInput({ toolsDisabled: true, workingDir: given }),
     );
     expect(cwdOf(0)).toBe(given);
   });
 
-  it("T3 OW-11 toolsDisabled 가 아닌 일반 run 은 고정 폴더를 쓰지 않고 cwd 도 그대로다", async () => {
+  it("T3 OW-11 toolsDisabled 가 아닌 일반 run 은 고정 폴더를 쓰지 않고 받은 폴더에서 뜬다", async () => {
     mockSpawn.mockImplementation(() => toolOk());
-    await new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) }).execute(makeInput());
-    expect(cwdOf(0)).toBeUndefined();
+    await new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) }).execute(
+      makeInput({ workingDir: root }),
+    );
+    expect(cwdOf(0)).toBe(root);
   });
 
   it("OW-11b 폴더가 실행 중 지워졌으면 폴더 없음으로 실패하고 다시 만들지 않는다", async () => {
@@ -186,7 +188,7 @@ describe("T-1884 단발 호출의 고정 작업 폴더", () => {
       return c;
     });
     await expect(
-      new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) }).execute(
+      new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", oneshotWorkFolder: oneshotFolder(oneshotDir) }).execute(
         makeInput({ toolsDisabled: true }),
       ),
     ).rejects.toThrow(oneshotDir);

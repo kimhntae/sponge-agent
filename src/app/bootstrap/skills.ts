@@ -1,5 +1,5 @@
 import { SkillLoader } from "../../platform/skills/loader.js";
-import { renderAvailableSkills } from "../../core/skills/available-skills.js";
+import { renderAvailableSkills, SKILL_LIST_WARN_CHARS, skillListChars } from "../../core/skills/available-skills.js";
 import { getDefaultUserSkillsDir } from "../../platform/config/default-paths.js";
 import type { StructuredLogger } from "../../platform/observability/structured-logger.js";
 import type { InjectionScanConfig } from "../../contracts/security/content-scan.js";
@@ -25,13 +25,16 @@ import type { SkillApprovalsLocator } from "../../contracts/skills/approval.js";
  * answering "Unknown skill" for existing skills.
  *
  * `injectionScan` must match the config passed to `createSkillsPromptSource`, because this loader
- * is the scan basis for `skill_view` and `skills.*`. If omitted, scanning stays on.
+ * is the scan basis for `skill_view` and `skills.*`. If omitted, scanning stays on. `disabledSkills` (the bundled
+ * skills the owner turned off) must be the same source for the same reason: a skill turned off in only one of the two
+ * loaders would be missing from the list and still readable, or the other way around.
  */
 export function createSkillLoader(
   bundledSkillsDir: string,
   approvalsFileFor: SkillApprovalsLocator,
   logger: StructuredLogger,
   injectionScan?: InjectionScanConfig,
+  disabledSkills?: () => Promise<ReadonlySet<string>>,
 ): SkillLoader {
   return new SkillLoader({
     bundledSkillsDir,
@@ -39,6 +42,7 @@ export function createSkillLoader(
     approvalsFileFor,
     logger: logger.child({ component: "skills" }),
     ...(injectionScan ? { injectionScan } : {}),
+    ...(disabledSkills ? { disabledSkills } : {}),
   });
 }
 
@@ -47,7 +51,7 @@ export function createSkillLoader(
  *
  * Two layers (T-1222). The **scan** (folder reads, frontmatter, approval record, content scan) is cached per
  * project skill folder and reused while the change stamp (`statSkillsStamp`, stat only) is unchanged — that is
- * the expensive half (T-1184). The **eligibility** gate (`requires.bins` on PATH, `requires.env`) and the
+ * the expensive half (T-1184). The **eligibility** gate (the owner's switches, `requires.bins` on PATH, `requires.env`) and the
  * rendering run on every call, because no stamp can see a program being installed or a variable being set.
  * The cache lives in this closure, which the assembly code creates once.
  * If `injectionScan` is omitted, scanning stays on.
@@ -61,8 +65,12 @@ export function createSkillsPromptSource(options: {
   approvalsFileFor: SkillApprovalsLocator;
   logger: StructuredLogger;
   injectionScan?: InjectionScanConfig;
+  /** The bundled skills the owner turned off — the same source as the shared loader's (`createSkillLoader`). */
+  disabledSkills?: () => Promise<ReadonlySet<string>>;
 }): SkillsPromptSource {
   const scans = new Map<string, { stamp: string; entries: SkillEntry[] }>();
+  // The size last warned about, per project folder: this runs every turn, so an unchanged list warns once.
+  const warnedSizes = new Map<string, number>();
   return async (projectSkillsDir) => {
     const loader = new SkillLoader({
       bundledSkillsDir: options.bundledSkillsDir,
@@ -71,6 +79,7 @@ export function createSkillsPromptSource(options: {
       approvalsFileFor: options.approvalsFileFor,
       logger: options.logger,
       ...(options.injectionScan ? { injectionScan: options.injectionScan } : {}),
+      ...(options.disabledSkills ? { disabledSkills: options.disabledSkills } : {}),
     });
     // Stamp before scan: a change landing mid-scan leaves an older stamp, so the next turn rescans.
     const stamp = await statSkillsStamp({
@@ -85,6 +94,19 @@ export function createSkillsPromptSource(options: {
       cached = { stamp, entries: await loader.scanSkills() };
       scans.set(key, cached);
     }
-    return renderAvailableSkills(loader.selectEligible(cached.entries), options.usage);
+    const eligible = await loader.selectEligible(cached.entries);
+    const block = renderAvailableSkills(eligible, options.usage);
+    const chars = block === undefined ? 0 : skillListChars(block);
+    if (chars <= SKILL_LIST_WARN_CHARS) warnedSizes.delete(key);
+    else if (warnedSizes.get(key) !== chars) {
+      warnedSizes.set(key, chars);
+      options.logger.warn("skills.list.over_budget", {
+        chars,
+        limit: SKILL_LIST_WARN_CHARS,
+        count: eligible.length,
+        ...(projectSkillsDir ? { projectSkillsDir } : {}),
+      });
+    }
+    return block;
   };
 }

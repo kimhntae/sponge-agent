@@ -27,7 +27,7 @@ const newSkillViewToolRegistry = (...args: Parameters<typeof createSkillViewTool
 
 const signal = new AbortController().signal;
 
-const noSkills = newSkillViewToolRegistry({ findEligibleSkill: async () => undefined } as unknown as SkillLoader);
+const noSkills = newSkillViewToolRegistry({ findEligibleSkill: async () => undefined, isSkillTurnedOff: async () => false } as unknown as SkillLoader);
 
 const telegramWithoutRun = new CompositeToolRegistry(createTelegramMessageTools({
   ops: {} as ChannelMessageOps,

@@ -9,6 +9,10 @@ describe("T-1644·T-1645 securityAuditText — 파일 권한·hook 문장과 보
     const path = "/tmp/x";
     const command = "chmod 600 /tmp/x";
     return [
+      ["plainSecretFix", text.plainSecretFix(path, false), [path, "600"]],
+      ["plainSecretExposedFix", text.plainSecretFix(path, true), [`chmod 600 ${path}`]],
+      ["dataDirPermissions", text.dataDirPermissions("755", path), ["755", path]],
+      ["dataDirUnreadable", text.dataDirUnreadable("ENOTDIR", path), ["ENOTDIR", path]],
       ["stateDirNotFound", text.stateDirNotFound(path), [path]],
       ["stateDirSymlink", text.stateDirSymlink(path), [path]],
       ["stateDirSymlinkFix", text.stateDirSymlinkFix, []],
@@ -31,6 +35,8 @@ describe("T-1644·T-1645 securityAuditText — 파일 권한·hook 문장과 보
       ["noIssues", text.noIssues, []],
       ["summary", text.summary(11, 22, 33), ["11", "22", "33"]],
       ["criticalExit", text.criticalExit, ["1"]],
+      ["uncheckedExit", text.uncheckedExit, ["2"]],
+      ["fixFlagRenamed", text.fixFlagRenamed, ["--how-to-fix"]],
     ];
   };
 

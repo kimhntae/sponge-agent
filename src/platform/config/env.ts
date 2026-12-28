@@ -1,6 +1,7 @@
 import { claudeCodeEnabledByEnv, loadWizardConfig } from "./wizard-config-store.js";
 import { getDefaultConfigPath } from "./default-paths.js";
 import { parseGatewayPort } from "./gateway-port.js";
+import { LOADER_PIN_ENV_NAMES } from "../process/ts-launch.js";
 import { isServiceManagedEnv } from "../../core/daemon/service-definition.js";
 import {
   MCP_BRIDGE_PROVIDER_ID,
@@ -146,9 +147,17 @@ export function withoutSpongeSecrets(
   return result;
 }
 
-/** The environment for an agent-driven child process: this process's env minus sponge's secrets. */
+/**
+ * The environment for an agent-driven child process: this process's env minus sponge's secrets and minus the loader
+ * settings sponge was started with (`ts-launch.ts`), which would make the user's own `tsx` read sponge's tsconfig. The
+ * latter are not secrets: `keep` does not bring them back, and a login shell keeps the ones the user's profile exports.
+ * An agent's shell gets `TSX_DISABLE_CACHE` again from the shell manager, for a reason of its own (`temp-code-caches.ts`);
+ * it is not put back here, where every other child would get it too.
+ */
 export function childProcessEnv(keep?: ReadonlySet<string>): NodeJS.ProcessEnv {
-  return withoutSpongeSecrets(process.env, keep);
+  const env = withoutSpongeSecrets(process.env, keep);
+  for (const name of LOADER_PIN_ENV_NAMES) delete env[name];
+  return env;
 }
 
 /**

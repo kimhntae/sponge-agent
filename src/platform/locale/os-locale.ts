@@ -12,8 +12,9 @@ import { execFile } from "node:child_process";
 import { parseLanguageConfig, type Locale } from "../../contracts/config/locale.js";
 import { resolveLocale } from "../../core/locale/resolve-locale.js";
 import { readConfigFile } from "../config/config-file.js";
+import { osCommandEnv } from "../config/os-command-env.js";
 import { processSearchPath } from "../config/search-path.js";
-import { resolveCommand } from "../process/resolve-command.js";
+import { resolveTrustedCommand } from "../process/resolve-command.js";
 import type { StructuredLogger } from "../observability/structured-logger.js";
 import { errorMessage } from "../../contracts/errors.js";
 
@@ -37,10 +38,15 @@ export interface OsLocaleDeps {
 
 const runCommand: CommandRunner = (command, args, options) =>
   new Promise((resolve, reject) => {
-    execFile(resolveCommand(command, processSearchPath()), [...args], { encoding: "utf-8", timeout: options.timeoutMs }, (error, stdout) => {
-      if (error) reject(error);
-      else resolve(stdout);
-    });
+    execFile(
+      resolveTrustedCommand(command, processSearchPath()),
+      [...args],
+      { cwd: "/", env: osCommandEnv([]), encoding: "utf-8", timeout: options.timeoutMs },
+      (error, stdout) => {
+        if (error) reject(error);
+        else resolve(stdout);
+      },
+    );
   });
 
 /** The OS locale tag as the OS spells it (`ko_KR.UTF-8`, `ko_KR`), or undefined when none is known. */

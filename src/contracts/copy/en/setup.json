@@ -8,6 +8,7 @@
     "apikey": "API keys",
     "model": "Model",
     "tools": "Tools",
+    "skills": "Skills",
     "channel": "Channels",
     "runmode": "Run mode",
     "restart": "Run mode",
@@ -57,6 +58,11 @@
     "keyPrompt": "Type the {{name}} API key and press Enter:",
     "keyEnvHint": "(or set the {{envVar}} environment variable)",
     "keyLabel": "Key:"
+  },
+  "skills": {
+    "title": "Bundled skills",
+    "hint": "↑↓ move, Space on/off, Enter next, Esc back. What is missing is judged from the shell running setup.",
+    "loadFailed": "The bundled skills could not be listed. Your current settings are kept; change them later with /skills."
   },
   "channel": {
     "title": "Channels",
@@ -143,6 +149,7 @@
     "defaultModelLabel": "Default model:",
     "channelsLabel": "Channels:",
     "webSearchLabel": "Web Search:",
+    "skillsOffLabel": "Skills off:",
     "runMode": "Run mode",
     "willRestart": "will restart",
     "willKeep": "kept running (new settings apply after a restart)",

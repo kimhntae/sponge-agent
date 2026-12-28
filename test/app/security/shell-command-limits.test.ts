@@ -11,6 +11,9 @@
  * 머리 주석의 L 번호와 이 표의 `id` 가 1:1 인지는 `test/tooling/app/security/shell-command-limits.test.ts` 가 본다
  * (소스 텍스트를 읽는 검사는 test/tooling 에 둔다 — T-1599).
  *
+ * 웹 주소 확인(PM-33)의 한계는 L 번호가 없다 — 목록이 `shell-web-addresses.ts` 머리 주석에 있고, 여기서는 아래쪽 묶음이
+ * 대표 모양을 고정한다(T-2296).
+ *
  * 뼈대 판정(`workspace-rules.ts`)의 한계(L9)를 받치는 것은 커널이 아니라 명령 뒤 확인(`skeleton-restore.ts`, T-1741)이다.
  */
 import { describe, expect, it } from "vitest";
@@ -21,6 +24,8 @@ import { findCriticalRemoval } from "../../../src/core/security/critical-removal
 import { guessBashMode, listLiteralPaths } from "../../../src/core/security/path-escape.js";
 import { classifyProtectedMutation } from "../../../src/core/security/protected-paths.js";
 import { commandMutates } from "../../../src/core/security/shell-mutation.js";
+import { shellWebAddresses } from "../../../src/core/security/shell-web-addresses.js";
+import { decideWebAddress } from "../../../src/core/security/web-address-access.js";
 
 const HOME = "/Users/u";
 const critical = (command: string): boolean => findCriticalRemoval(command, HOME, (p) => p);
@@ -61,7 +66,7 @@ const LIMITS: readonly LimitRow[] = [
   {
     id: "L3",
     shape: "변수·명령 치환으로 만든 대상 — 핵심 폴더 보호가 놓친다",
-    missed: ["T=~/Documents; rm -rf $T", "rm -rf $(echo ~/Documents)"],
+    missed: ["T=~/Documents; rm -rf $T", "rm -rf $(echo ~/Documents)", "rm -rf ${x:-~/Documents b}"],
     caught: ["T=1; rm -rf ~/Documents"],
     misses: (c) => !critical(c),
     catches: critical,
@@ -131,5 +136,71 @@ describe("T-1735 셸 문자열 판정의 수용한 한계 — 머리 주석의 �
   it.each(LIMITS.map((row) => [`${row.id} ${row.shape}`, row] as const))("%s", (_name, row) => {
     for (const command of row.missed) expect(row.misses(command), command).toBe(true);
     for (const command of row.caught) expect(row.catches(command), command).toBe(true);
+  });
+});
+
+/** 소유자 대화에서 웹 글을 읽은 뒤, 승인이 하나도 없을 때 명령의 주소마다 내리는 판정. `given` 은 사용자가 준 주소다. */
+const webVerdicts = (command: string, given: readonly string[] = []): string[] =>
+  shellWebAddresses(command).map(
+    (use) =>
+      decideWebAddress({
+        use,
+        trust: "live-owner",
+        origins: { readWeb: true, given: new Set(given) },
+        grants: { session: [], persistent: [] },
+        refused: new Set(),
+      }).kind,
+  );
+
+/** 명세 PM-33 의 식별 범위 밖 — `asked` 는 같은 곳을 범위 안의 모양으로 적은 대조다. */
+const WEB_LIMITS: ReadonlyArray<{ readonly shape: string; readonly unasked: readonly string[]; readonly asked: readonly string[] }> = [
+  {
+    shape: "다른 네트워크 프로그램",
+    unasked: ["nc b.test 80"],
+    asked: ["cat < /dev/tcp/b.test/80", "curl http://b.test:80/"],
+  },
+  {
+    shape: "프로그램 안의 소켓",
+    unasked: [`python3 -c "import socket; socket.create_connection(('b.test', 80))"`],
+    asked: [`python3 -c "get('http://b.test/')"`],
+  },
+  {
+    shape: "스크립트 파일 실행",
+    unasked: ["sh fetch.sh", "python3 fetch.py"],
+    asked: ["curl https://b.test/x", `python3 -c "get('https://b.test/x')"`],
+  },
+  {
+    shape: "호스트를 변수로 조립한 주소",
+    unasked: ["h=b.test; curl https://$h/x"],
+    asked: ["h=b.test; curl https://b.test/x"],
+  },
+  {
+    shape: "스킴을 변수로 조립한 주소",
+    unasked: ["p=https; open $p://b.test/x"],
+    asked: ["p=https; open https://b.test/x"],
+  },
+  {
+    shape: "인코딩으로 조립한 주소",
+    unasked: ["echo aHR0cHM6Ly9iLnRlc3QveA== | base64 -d | xargs open"],
+    asked: ["open https://b.test/x"],
+  },
+];
+
+describe("PM-33 셸 웹 주소 확인의 수용한 한계 — 식별 범위 밖의 모양은 묻지 않는다 (T-2296)", () => {
+  it.each(WEB_LIMITS.map((row) => [row.shape, row] as const))("%s", (_name, row) => {
+    for (const command of row.unasked) expect(shellWebAddresses(command), command).toEqual([]);
+    for (const command of row.asked) expect(webVerdicts(command), command).toContain("ask");
+  });
+
+  it("프로그램이 값을 붙이는 주소는 뒤에 온전히 선 같은 준 주소에 덮인다 (T-2290)", () => {
+    const given = "https://b.test/x";
+    const program = `python3 -c "get('${given}' + v)"`;
+    const whole = `curl ${given}`;
+    expect(webVerdicts(`${program}; ${whole}`, [given])).toEqual(["allow"]);
+    expect(shellWebAddresses(`${program}; ${whole}`).map((use) => use.key)).toEqual([given]);
+    // 대조: 혼자이거나, 온전한 주소가 앞에 있거나, 사용자가 준 주소가 아니면 묻는다.
+    expect(webVerdicts(program, [given])).toEqual(["ask"]);
+    expect(webVerdicts(`${whole}; ${program}`, [given])).toEqual(["ask"]);
+    expect(webVerdicts(`${program}; ${whole}`)).toEqual(["ask"]);
   });
 });

@@ -1,15 +1,18 @@
 import { turnWithProjectContext } from "../_common/project-context-turn.js";
-import { FunctionCallingMode, GoogleGenerativeAI, type Content, type Part, type FunctionDeclarationSchema } from "@google/generative-ai";
+import { FunctionCallingConfigMode, GoogleGenAI, type GenerateContentConfig, type GenerateContentResponseUsageMetadata, type Part, type Schema } from "@google/genai";
 import type { AttemptExecutor, AttemptInput, AttemptOutput } from "../../../contracts/execution.js";
+import type { TurnPicture } from "../../../contracts/sessions/turn-picture.js";
 import { endOfTurn, type GeminiFinishReason } from "./stop-reason.js";
-import { buildDeps, requestSignal, resolveTools, type ApiExecutorOptions } from "../_common/api-executor.js";
+import { buildDeps, resolveTools, type ApiExecutorOptions } from "../_common/api-executor.js";
 import { buildAttemptOnChunk } from "../_common/chunk-wrapper.js";
-import { runToolLoop, type ToolLoopTurn } from "../_common/run-loop.js";
+import { runToolLoop, type ToolLoopCall, type ToolLoopTurn } from "../_common/run-loop.js";
 import { splitCachedPrompt } from "../_common/token-utils.js";
 import { listToolsForModel } from "../_common/tool-executor.js";
+import { pictureStandIn } from "../_common/picture-stand-in.js";
+import { forModelSight } from "../_common/turn-pictures.js";
 import { throwIfContextOverflow, GEMINI_OVERFLOW_PATTERNS } from "../_common/overflow-utils.js";
 import { sanitizeGeminiSchema } from "./schema-sanitize.js";
-import { GEMINI_API_VERSION } from "./api-version.js";
+import { GEMINI_API_VERSION, GOOGLE_API_ROOT, isGoogleApiRoot } from "./api-version.js";
 import { asConnectionFailure } from "./connection-failure.js";
 import { asInvalidKeyFailure } from "./invalid-key.js";
 
@@ -22,37 +25,63 @@ export type GeminiExecutorOptions = ApiExecutorOptions & {
   providerId?: string;
   /**
    * Endpoint root for a provider on this wire other than Google's, without the API version (the SDK appends it —
-   * `api-version.ts`). Unset keeps the SDK default.
+   * `api-version.ts`). Unset is Google's own root.
    */
   baseUrl?: string;
 };
+
+/** One turn of the conversation. The SDK's `Content` leaves both fields optional; sponge always sets them. */
+type Turn = { role: "user" | "model"; parts: Part[] };
 
 /**
  * The conversation with `text` at its end, as a copy. It joins the last user turn (the tool results) instead of making
  * a second user turn in a row: Gemini expects the roles to alternate.
  */
-function withUserText(contents: readonly Content[], text: string): Content[] {
+function withUserText(contents: readonly Turn[], text: string): Turn[] {
   const last = contents.at(-1);
   if (last?.role !== "user") return [...contents, { role: "user", parts: [{ text }] }];
   return [...contents.slice(0, -1), { ...last, parts: [...last.parts, { text }] }];
 }
 
+/** A part of the conversation for the debug record: its text, or what stands in for a picture. */
+function reportedPart(part: Part): string {
+  const picture = part.inlineData;
+  return picture ? pictureStandIn(picture.mimeType ?? "", picture.data ?? "") : (part.text ?? "");
+}
+
 export class GeminiAttemptExecutor {
-  private readonly client: GoogleGenerativeAI;
+  private readonly client: GoogleGenAI;
+  private readonly root: string;
   private readonly providerId: string;
 
   constructor(private readonly options: GeminiExecutorOptions) {
-    this.client = new GoogleGenerativeAI(options.apiKey);
+    this.root = options.baseUrl || GOOGLE_API_ROOT;
+    this.client = new GoogleGenAI({
+      apiKey: options.apiKey,
+      // Every part of where requests go is written out. Whatever is left out, the SDK reads from the environment
+      // (`GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_GEMINI_BASE_URL`, …), and the key would follow it to another server.
+      vertexai: false,
+      httpOptions: {
+        baseUrl: this.root,
+        apiVersion: GEMINI_API_VERSION,
+        // Given a `fetch`, the SDK leaves Node's silence limits (300 s for the headers and between body chunks) in
+        // place. On its own it turns them off, and a dead connection would then hold the session forever: the run's
+        // own time limit is optional. Looked up at call time, so a replaced global `fetch` is the one used.
+        fetch: (input, init) => fetch(input, init),
+      },
+    });
     this.providerId = options.providerId ?? "gemini";
   }
 
-  readonly execute: AttemptExecutor = async (input: AttemptInput): Promise<AttemptOutput> => {
-    const { abortSignal } = input;
+  readonly execute: AttemptExecutor = async (given: AttemptInput): Promise<AttemptOutput> => {
     const { logger, usageAggregator } = this.options;
+    const model = given.model || this.options.model;
+    const input = forModelSight(given, { provider: this.providerId, model, refusals: this.options.pictureRefusals, logger });
+    const { abortSignal } = input;
     const onChunk = buildAttemptOnChunk(input, {
       provider: this.providerId,
       granularity: "token",
-      model: input.model || this.options.model,
+      model,
       credentialMonitor: this.options.credentialMonitor,
       logger,
       usageAggregator,
@@ -66,66 +95,71 @@ export class GeminiAttemptExecutor {
           functionDeclarations: toolDefs.map((t) => ({
             name: t.name,
             description: t.description ?? "",
-            parameters: sanitizeGeminiSchema(t.inputSchema ?? {}) as unknown as FunctionDeclarationSchema,
+            parameters: sanitizeGeminiSchema(t.inputSchema ?? {}) as Schema,
           })),
         }]
       : undefined;
 
-    const model = input.model || this.options.model;
-    const generativeModel = this.client.getGenerativeModel({
-      model,
+    // No output token limit: the API's default is the model's own maximum (`Model.output_token_limit`).
+    const config: GenerateContentConfig = {
       // Stable only: the variable context rides on this turn (`_common/project-context-turn.ts`).
-      systemInstruction: input.systemContext?.stable || undefined,
-      // No output token limit: the API's default is the model's own maximum (`Model.output_token_limit`).
-    });
-    // Where the request goes rides on each call, beside the abort signal: the SDK merges these per-request options
-    // over the model's (`SingleRequestOptions`), and keeping the model's construction unchanged keeps its options
-    // to what the model is (name, system instruction).
-    const requestOptions = {
-      ...requestSignal(input),
-      apiVersion: GEMINI_API_VERSION,
-      ...(this.options.baseUrl ? { baseUrl: this.options.baseUrl } : {}),
+      ...(input.systemContext?.stable ? { systemInstruction: input.systemContext.stable } : {}),
+      ...(geminiTools ? { tools: geminiTools } : {}),
+      abortSignal,
+      // On, the SDK asks again by itself when an answer reaches the size limit and adds up the input tokens of every
+      // request, so the context would look several times fuller than it is.
+      automaticContinuation: false,
+      // Google keeps the requests of paid projects by default. Only Google is told: another server on this wire may
+      // refuse a field it does not know.
+      ...(isGoogleApiRoot(this.root) ? { store: false } : {}),
     };
 
     // Gemini content history; it ends before this turn (`AttemptInput.history`), which is appended below.
-    const geminiHistory: Content[] = input.history.map((e) => ({
+    const geminiHistory: Turn[] = input.history.map((e) => ({
       role: e.role === "assistant" ? "model" : "user",
       parts: [{ text: e.content }],
     }));
 
+    // Google's advice for one picture with text is to put the text after it (T-2230).
+    const turnContent = (turn: string, pictures: readonly TurnPicture[] = []): Turn => ({
+      role: "user",
+      parts: [
+        ...pictures.map((picture): Part => ({ inlineData: { mimeType: picture.mimeType, data: picture.data } })),
+        { text: turnWithProjectContext(turn, input.systemContext?.variable) },
+      ],
+    });
+
     /**
      * The executor **owns the conversation state**.
      *
-     * The `startChat` + `sendMessageStream(parts)` path takes only an array of Parts, and the SDK
-     * decides which role to wrap them in as Content. The SDK
-     * (`@google/generative-ai@0.24.1`) always wraps a message containing `functionResponse` in
-     * `role:"function"` (`assignRoleToPartsAndValidateSendMessageRequest`), and the Google v1beta
-     * server no longer accepts that role. It is still in the SDK's `POSSIBLE_ROLES`, so
-     * **client-side validation passes and only the server returns a 400**.
-     *
-     * Because we choose the role ourselves, the value becomes an argument that tests can reach.
-     * That is why we chose this direction over replacing the SDK: as long as the SDK builds the role, the
-     * same kind of incident would go uncaught. This matches the anthropic and openai executors, which build
-     * the messages array directly.
+     * The SDK's `chats` helper would keep the history and choose the role each message is wrapped in. The SDK
+     * before this one wrapped tool results in `role:"function"`, which the Google v1beta server refuses while the
+     * client-side check passed, so only a live call showed it. Because we choose the role ourselves, it is an
+     * argument that tests can reach. This matches the anthropic and openai executors, which build the messages array
+     * directly.
      */
-    const contents: Content[] = [
+    const contents: Turn[] = [
       ...geminiHistory,
-      { role: "user", parts: [{ text: turnWithProjectContext(input.turn, input.systemContext?.variable) }] },
+      turnContent(input.turn, input.pictures),
     ];
+    const turnAt = contents.length - 1;
 
     const deps = buildDeps(this.options, model);
-    // Snapshot: the tool loop pushes onto `contents` after this call. Gemini's "model" role is reported as "assistant".
+    // Snapshot: the tool loop pushes onto `contents` after this call. Gemini's "model" role is reported as "assistant",
+    // and a picture by type and size, so its bytes are never written to the debug record.
     input.onPromptSent?.({
       kind: "messages",
       system: input.systemContext?.stable ? [input.systemContext.stable] : [],
       messages: contents.map((c) => ({
         role: c.role === "model" ? "assistant" : "user",
-        content: c.parts.map((part) => part.text ?? "").join(""),
+        content: c.parts.map(reportedPart).join("\n"),
       })),
     });
 
     // Model response from the previous callModel, used by submitToolResults when recording the model turn.
     let lastModelParts: Part[] = [];
+    // The server's own id of each call that came with one, by the loop's call id.
+    const serverCallIds = new Map<string, string>();
 
     // Where the last submission starts in `contents`, so a step refused for its pictures can be taken back (T-1870).
     // It covers the model turn too: the two are added together and must stay together.
@@ -143,74 +177,64 @@ export class GeminiAttemptExecutor {
       onChunk,
 
       callModel: async (turnIndex, wrapUp, onText) => {
-        let streamResult: Awaited<ReturnType<typeof generativeModel.generateContentStream>>;
+        let stream: Awaited<ReturnType<typeof this.client.models.generateContentStream>>;
         try {
-          streamResult = await generativeModel.generateContentStream({
+          stream = await this.client.models.generateContentStream({
+            model,
             // Pass a snapshot. `contents` is a mutable array that is pushed on every turn, so
             // passing the live reference lets **an already-sent request change** depending on
             // when the SDK reads it asynchronously. A request must carry the conversation as it was then.
             contents: wrapUp !== undefined ? withUserText(contents, wrapUp) : [...contents],
-            ...(geminiTools ? { tools: geminiTools } : {}),
-            // The tool list stays in place, so the cached prefix still matches.
-            ...(wrapUp !== undefined && geminiTools
-              ? { toolConfig: { functionCallingConfig: { mode: FunctionCallingMode.NONE } } }
-              : {}),
-          }, requestOptions);
+            config: {
+              ...config,
+              // The tool list stays in place, so the cached prefix still matches.
+              ...(wrapUp !== undefined && geminiTools
+                ? { toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.NONE } } }
+                : {}),
+            },
+          });
         } catch (error) {
           throwIfContextOverflow(error, GEMINI_OVERFLOW_PATTERNS);
           throw asInvalidKeyFailure(asConnectionFailure(error));
         }
 
-        // A cut stream rejects `streamResult.response` too, but it is only awaited after the loop below finishes.
-        // If the loop throws first, nobody holds that rejection and it surfaces as an unhandled one. The loop
-        // reports the same failure, so this handler only records the twin at debug level; the later `await` still
-        // sees the rejection (T-1992).
-        streamResult.response.catch((error: unknown) => {
-          logger?.debug("provider.stream_response_rejected", {
-            provider: this.providerId,
-            model,
-            sessionKey: input.sessionKey,
-            reason: error instanceof Error ? error.message : String(error),
-          });
-        });
-
         let text = "";
-        const functionCalls: Array<{ name: string; args: object }> = [];
-        // Collect the functionCall parts from the server **exactly as sent**. Gemini 3.x attaches a
-        // `thoughtSignature` to this part, and without it returned in the next model turn, the call
-        // fails with `[400] Function call is missing a thought_signature in functionCall parts`.
-        // `chunk.functionCalls()` (an SDK helper) and `streamResult.response` (aggregateResponses)
-        // both copy only known fields and strip the signature, so the parts can be recovered only
-        // from the raw stream chunk, which keeps the original JSON.
-        const rawFunctionCallParts: Part[] = [];
-        // The stop reason arrives on the last chunk; the aggregated response is the fallback below.
+        // The functionCall parts **exactly as sent**. Gemini 3.x attaches a `thoughtSignature` to this part, and
+        // without it returned in the next model turn, the call fails with
+        // `[400] Function call is missing a thought_signature in functionCall parts`.
+        const callParts: Part[] = [];
+        const calls: ToolLoopCall[] = [];
+        // There is no assembled answer after the stream. Counts are taken field by field, the latest winning: each
+        // chunk reports running totals, and one that leaves a field out must not erase it.
+        let usageMetadata: GenerateContentResponseUsageMetadata | undefined;
         let finishReason: GeminiFinishReason | undefined;
+        let blockReason: string | undefined;
 
         try {
-          for await (const chunk of streamResult.stream) {
+          for await (const chunk of stream) {
             if (abortSignal.aborted) {
               throw new DOMException("Stream aborted", "AbortError");
             }
 
-            const chunkText = chunk.text();
-            if (chunkText) {
-              text += chunkText;
-              onText(chunkText);
-            }
+            const candidate = chunk.candidates?.[0];
+            finishReason = candidate?.finishReason ?? finishReason;
+            blockReason = chunk.promptFeedback?.blockReason ?? blockReason;
+            if (chunk.usageMetadata) usageMetadata = { ...usageMetadata, ...chunk.usageMetadata };
 
-            const calls = chunk.functionCalls();
-            if (calls) {
-              // Model output is external input; the loop checks the arguments are an object before running.
-              for (const fc of calls) functionCalls.push({ name: fc.name, args: fc.args });
-            }
-
-            const chunkFinish = chunk.candidates?.[0]?.finishReason;
-            if (chunkFinish) finishReason = chunkFinish;
-
-            const rawParts = chunk.candidates?.[0]?.content?.parts;
-            if (rawParts) {
-              for (const part of rawParts) {
-                if ("functionCall" in part && part.functionCall) rawFunctionCallParts.push(part);
+            // Read from the parts, not the SDK's `text` getter: it prints a console warning on a chunk with a call.
+            for (const part of candidate?.content?.parts ?? []) {
+              if (part.functionCall) {
+                callParts.push(part);
+                const { id: serverId, name = "", args } = part.functionCall;
+                // The turn and position make an id that two same-name calls cannot share and that the same run gives
+                // again. It pairs a call with its result on screen; the server's own id only goes back to the server.
+                const id = `${name}_${turnIndex}_${calls.length}`;
+                if (serverId) serverCallIds.set(id, serverId);
+                // Model output is external input; the loop checks the arguments are an object before running.
+                calls.push({ id, name, input: args });
+              } else if (part.text && !part.thought) {
+                text += part.text;
+                onText(part.text);
               }
             }
           }
@@ -219,23 +243,10 @@ export class GeminiAttemptExecutor {
           throw error;
         }
 
-        const response = await streamResult.response;
-        const usageMetadata = response.usageMetadata;
-        finishReason ??= response.candidates?.[0]?.finishReason;
-
         // Rebuild what the model emitted as-is. Dropping the text would make the model lose its
         // own utterance in the next turn. The actual recording happens in submitToolResults after
         // the tool results return (with no tool calls, the conversation ends here and nothing is recorded).
-        //
-        // Prefer the original functionCall parts from the raw chunk. Keeping `thoughtSignature`
-        // attached is what stops the next request from failing with a 400. If there are no raw
-        // parts (e.g. older unsigned models), it falls back to the reconstruction above, so no regression.
-        lastModelParts = [
-          ...(text ? [{ text }] : []),
-          ...(rawFunctionCallParts.length > 0
-            ? rawFunctionCallParts
-            : functionCalls.map((fc) => ({ functionCall: { name: fc.name, args: fc.args } }))),
-        ];
+        lastModelParts = [...(text ? [{ text }] : []), ...callParts];
 
         const turn: ToolLoopTurn = {
           text,
@@ -243,20 +254,13 @@ export class GeminiAttemptExecutor {
             ? {
                 // `promptTokenCount` includes the cached part; the contract keeps cache tokens out of `inputTokens`.
                 ...splitCachedPrompt(usageMetadata.promptTokenCount ?? 0, usageMetadata.cachedContentTokenCount),
-                outputTokens: usageMetadata.candidatesTokenCount ?? 0,
+                // Thinking tokens come in their own field and are billed as output; the contract's output is all of it,
+                // as the other providers report it.
+                outputTokens: (usageMetadata.candidatesTokenCount ?? 0) + (usageMetadata.thoughtsTokenCount ?? 0),
               }
             : undefined,
-          // Gemini sends no call id. The turn and position make one that two same-name calls cannot share
-          // (it pairs the call with its result on screen; the server matches responses by name).
-          end: endOfTurn(
-            finishReason,
-            functionCalls.map((fc, index) => ({
-              id: `${fc.name}_${turnIndex}_${index}`,
-              name: fc.name,
-              input: fc.args,
-            })),
-          ),
-          wire: finishReason ?? null,
+          end: endOfTurn(finishReason, calls, blockReason),
+          wire: finishReason ?? blockReason ?? null,
         };
         return turn;
       },
@@ -275,12 +279,18 @@ export class GeminiAttemptExecutor {
         contents.push({
           role: "user",
           parts: [
-            ...executed.map(({ call, content }): Part => ({
-              functionResponse: {
-                name: call.name,
-                response: { result: content },
-              },
-            })),
+            ...executed.map(({ call, content }): Part => {
+              // Gemini 3 and later pair a result with its call by this id, and answer a mismatch with an empty turn
+              // instead of an error. Older models send no id, so there is none to return.
+              const serverId = serverCallIds.get(call.id);
+              return {
+                functionResponse: {
+                  ...(serverId !== undefined ? { id: serverId } : {}),
+                  name: call.name,
+                  response: { result: content },
+                },
+              };
+            }),
             ...executed.flatMap(({ pictures }) =>
               pictures.flatMap((picture): Part[] => [
                 { text: picture.notice },
@@ -294,6 +304,10 @@ export class GeminiAttemptExecutor {
 
       withdrawToolResults: () => {
         contents.length = submittedFrom;
+      },
+
+      replaceTurn: (turn) => {
+        contents[turnAt] = turnContent(turn);
       },
     });
   };

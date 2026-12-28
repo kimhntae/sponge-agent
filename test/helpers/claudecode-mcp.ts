@@ -1,4 +1,8 @@
+import { tmpdir } from "node:os";
 import type { ClaudeCodeMcpOptions } from "../../src/adapters/providers/claudecode/executor.js";
+
+/** Where executor tests let the CLI files go: any folder that exists. Which folder it is in production is the assembly's choice. */
+export const CHILD_FILES_DIR = tmpdir();
 
 /** A stand-in MCP endpoint for claudecode executor tests: issues a fixed token and records revocations. */
 export function stubMcp(): ClaudeCodeMcpOptions & { readonly revoked: string[] } {

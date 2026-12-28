@@ -1,4 +1,9 @@
-import type { SecurityAuditReport, SecurityFinding } from "../../contracts/security/audit.js";
+import {
+  CONFIG_EXPOSED_CHECK_ID,
+  UNCHECKED_CHECK_ID,
+  type SecurityAuditReport,
+  type SecurityFinding,
+} from "../../contracts/security/audit.js";
 import type { Locale } from "../../contracts/config/locale.js";
 import { parseGatewayAccessConfig } from "../../contracts/config/gateway-config.js";
 import { checkConfigSecrets } from "../../core/security/config-audit.js";
@@ -14,9 +19,9 @@ import {
   getDefaultStatDir,
   getDefaultUserHooksDir,
 } from "../config/security-config-paths.js";
-import { getDefaultConfigPath } from "../config/default-paths.js";
+import { getDefaultConfigPath, getDefaultDataLayout } from "../config/default-paths.js";
 import { resolveGatewayAccess } from "../config/env.js";
-import { checkFsPermissions } from "./fs-audit.js";
+import { checkDataDirPermissions, checkFsPermissions } from "./fs-audit.js";
 import { checkHookFiles } from "./hook-audit.js";
 
 export interface AuditOptions {
@@ -44,17 +49,20 @@ function gatewayAccessShape(
   };
 }
 
+const CONFIG_EXPOSED: ReadonlySet<string> = new Set(Object.values(CONFIG_EXPOSED_CHECK_ID));
+
 /** The checks that judge what the config says: plain-text secrets, and the gateway settings it resolves to. */
 function checkConfigContent(
   config: Record<string, unknown>,
   configPath: string,
+  exposed: boolean,
   opts: AuditOptions,
 ): SecurityFinding[] {
   return [
-    ...checkConfigSecrets(config, configPath, opts.locale),
+    ...checkConfigSecrets(config, configPath, opts.locale, exposed),
     // Reflects the actual gateway settings, env overrides included.
     ...checkGatewayConfig(
-      { port: opts.gatewayPort ?? 3000, hasRateLimit: false, ...gatewayAccessShape(opts.gatewayEnv, config) },
+      { port: opts.gatewayPort ?? 3000, ...gatewayAccessShape(opts.gatewayEnv, config) },
       opts.locale,
     ),
   ];
@@ -67,7 +75,7 @@ function checkConfigContent(
  */
 function configContentUnchecked(reason: ConfigCorruptReason, configPath: string, locale: Locale): SecurityFinding {
   return {
-    checkId: "config.unreadable",
+    checkId: UNCHECKED_CHECK_ID.config,
     severity: "warning",
     message: securityAuditText(locale).configContentUnchecked(describeCorruptReason(reason, locale), configPath),
     path: configPath,
@@ -78,6 +86,14 @@ export async function runSecurityAudit(opts: AuditOptions): Promise<SecurityAudi
   const configPath = opts.configPath ?? getDefaultConfigPath();
 
   const read = await readConfigFile(configPath);
+  // Judged before the content: whether other users can reach the file decides how serious a secret in it is.
+  const fsFindings = await checkFsPermissions(
+    { stateDir: getDefaultStatDir(), configPath, sessionsDir: getDefaultSessionsDir() },
+    opts.locale,
+  );
+  const { root, configDir, projectsDir, sharedDir } = getDefaultDataLayout();
+  const dataDirFindings = await checkDataDirPermissions([root, configDir, projectsDir, sharedDir], opts.locale);
+  const exposed = fsFindings.some((f) => CONFIG_EXPOSED.has(f.checkId));
 
   const allFindings: SecurityFinding[] = [
     // A missing config is normal and is judged as empty (`fs.path-not-found` says it is missing).
@@ -86,11 +102,9 @@ export async function runSecurityAudit(opts: AuditOptions): Promise<SecurityAudi
           configContentUnchecked(read.reason, configPath, opts.locale),
           ...checkUnreadConfigExposure(gatewayAccessShape(opts.gatewayEnv, {}), opts.locale),
         ]
-      : checkConfigContent(read.kind === "ok" ? read.config : {}, configPath, opts)),
-    ...(await checkFsPermissions(
-      { stateDir: getDefaultStatDir(), configPath, sessionsDir: getDefaultSessionsDir() },
-      opts.locale,
-    )),
+      : checkConfigContent(read.kind === "ok" ? read.config : {}, configPath, exposed, opts)),
+    ...fsFindings,
+    ...dataDirFindings,
     ...(await checkHookFiles(getDefaultUserHooksDir(), opts.locale)),
   ];
 

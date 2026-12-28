@@ -15,6 +15,8 @@ import { makeSandboxSpec } from "../../../helpers/sandbox-spec.js";
 
 const signal = new AbortController().signal;
 const ROOT = "/h/u/.sponge/projects/daily";
+const SEALED_HINT =
+  " It cannot be read, and it cannot be copied into the work folder either. When something is refused, do not work around it another way — tell the user what was blocked and why.";
 const HINT_PHRASE = "creating or copying the files you need inside it";
 
 const grants: PathGrantView = {
@@ -34,6 +36,8 @@ function run(result: PermissionResult, ctxOverrides: Partial<ChannelContext> = {
       throw new Error("a denied command must not reach the shell");
     },
     consumeBoundaryRestart: () => false,
+    consumeEndedRestart: () => false,
+    consumeClosedRestart: () => false,
     runOnce: async () => {
       throw new Error("a denied command must not reach the shell");
     },
@@ -92,5 +96,28 @@ describe("PersistentBashToolRegistry — 사용자의 답 뒤에는 작업 폴�
     const policy: PermissionResult = { verdict: "deny", reason: APPROVAL_DENY_REASON.hard };
     expect(await run(policy, { isOwner: false })).not.toContain(ROOT);
     expect(await run(policy, { pathGrants: { ...grants, outsideAskable: false } })).not.toContain(ROOT);
+  });
+});
+
+describe("PersistentBashToolRegistry — 읽을 수 없는 경로의 거부에는 복사 대안을 싣지 않는다 (T-2216 · T-2263)", () => {
+  it.each(["read-denied", "write-sealed", "read-personal", "write-personal"] as const)("B6·B7 %s — 거부 이유 뒤에 읽을 수 없다는 안내만", async (rule) => {
+    const out = await run({ verdict: "deny", reason: APPROVAL_DENY_REASON.hard, rule });
+    expect(out).toContain(APPROVAL_DENY_REASON.hard + SEALED_HINT);
+    expect(out).not.toContain(ROOT);
+    expect(out).not.toContain(HINT_PHRASE);
+  });
+
+  it("B8 봉인 항목을 품은 폴더(write-covers-sealed) — 지금처럼 작업 폴더와 대안", async () => {
+    const out = await run({ verdict: "deny", reason: APPROVAL_DENY_REASON.coversSealedWrite, rule: "write-covers-sealed" });
+    expect(out).toContain(ROOT);
+    expect(out).toContain(HINT_PHRASE);
+    expect(out).not.toContain("cannot be copied");
+  });
+
+  it.each(["read-denied", "read-personal"] as const)("B10 소유자가 아니거나 밖 경로를 물을 수 없는 세션의 %s — 읽을 수 없다는 안내도 없다", async (rule) => {
+    const sealed: PermissionResult = { verdict: "deny", reason: APPROVAL_DENY_REASON.hard, rule };
+    for (const overrides of [{ isOwner: false }, { pathGrants: { ...grants, outsideAskable: false } }]) {
+      expect(await run(sealed, overrides)).toBe(`[DENIED by permission mode: ${APPROVAL_DENY_REASON.hard}]`);
+    }
   });
 });

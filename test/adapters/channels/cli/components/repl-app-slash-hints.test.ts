@@ -13,6 +13,7 @@ import { cliText } from "../../../../../src/adapters/channels/cli/cli-text.js";
 import { SlashCommandHandler } from "../../../../../src/adapters/channels/cli/slash-handler.js";
 import { displayWidth } from "../../../../../src/adapters/channels/cli/usage-screen.js";
 import { ownerCommandText } from "../../../../../src/core/commands/owner-command-text.js";
+import { lastScreen } from "../../../../helpers/ink-screen.js";
 
 const TEXT = cliText("ko");
 const HINT = ownerCommandText("ko").project.pickHint;
@@ -31,11 +32,10 @@ function mount(options: { columns?: number; rows?: number; debug?: boolean } = {
   stdout.columns = options.columns ?? 120;
   stdout.rows = options.rows ?? 60;
   stdout.isTTY = true;
-  let last = "";
+  const last = lastScreen(stdout);
   let written = "";
   stdout.on("data", (chunk: Buffer) => {
-    last = chunk.toString();
-    written += last;
+    written += chunk.toString();
   });
   const stdin = new PassThrough() as PassThrough & { isTTY: boolean; setRawMode: (on: boolean) => void; ref: () => void; unref: () => void };
   stdin.isTTY = true;
@@ -54,7 +54,7 @@ function mount(options: { columns?: number; rows?: number; debug?: boolean } = {
     { stdout: stdout as never, stdin: stdin as never, exitOnCtrlC: false, patchConsole: false, interactive: true, debug: options.debug ?? true },
   );
   // eslint-disable-next-line no-control-regex
-  const lines = () => last.replace(/\u001B\[[0-9;?]*[A-Za-z]/g, "").split("\n");
+  const lines = () => last().replace(/\u001B\[[0-9;?]*[A-Za-z]/g, "").split("\n");
   const press = async (...keys: string[]) => {
     for (const key of keys) {
       stdin.write(key);
@@ -85,6 +85,17 @@ afterEach(() => {
   current?.app.unmount();
   current = null;
 });
+
+/** Closes the open list with ESC and returns once its rows are gone. */
+async function closeList(m: ReturnType<typeof mount>, row: string): Promise<void> {
+  expect(m.linesWith(row)).toHaveLength(1);
+  // A list subscribes to keys after its frame is written, so an ESC sent right away can be dropped (T-2318): send
+  // it until the list is gone.
+  await vi.waitFor(async () => {
+    await m.press(ESC);
+    expect(m.linesWith(row)).toHaveLength(0);
+  });
+}
 
 describe("오타 안내 (T-2104)", () => {
   it("A1 안내하고 바로잡은 줄을 채우며, 다음 Enter 에서만 실행한다", async () => {
@@ -174,12 +185,10 @@ describe("형식 안내 (T-2104)", () => {
     m.emitter.emit("skillsReceived", entries);
     await vi.waitFor(() => expect(m.linesWith("> alpha")).toHaveLength(1));
     expect(m.linesWith(HINT)).toHaveLength(0);
-    await m.press(ESC);
-    await sleep(100);
+    await closeList(m, "> alpha");
     m.emitter.emit("projectPrompt", { kind: "pick", mode: "use", title: "전환", hint: HINT, entries });
     await vi.waitFor(() => expect(m.linesWith(HINT)).toHaveLength(1));
-    await m.press(ESC);
-    await sleep(100);
+    await closeList(m, "> alpha");
     m.emitter.emit("projectPrompt", { kind: "pick", mode: "delete", title: "삭제 목록", entries });
     await vi.waitFor(() => expect(m.linesWith("삭제 목록")).toHaveLength(1));
     expect(m.linesWith(HINT)).toHaveLength(0);

@@ -12,6 +12,7 @@
  * via `KernelSandbox`. Before 2026-09-18 both were one value, so on non-macOS platforms path
  * decisions were dropped entirely.
  */
+import path from "node:path";
 import { dataLayout, isReservedProjectName } from "../../core/config/data-layout.js";
 import { projectIdOfSessionKey } from "../../core/routing/session-key.js";
 import { personalLayerPaths, personalLayerReadDenyPaths } from "../../core/projects/personal-layer.js";
@@ -26,11 +27,19 @@ import {
   tmpdirZoneRoot,
   zoneRootsNotGranted,
 } from "../../core/security/sandbox-defaults.js";
+import { approvedPathKey, foldedPath, foldPathName } from "../../core/security/folded-path.js";
 import { criticalPathRoots } from "../../core/security/delete-guard.js";
 import { isWithin } from "../../core/security/path-boundary.js";
 import { isWriteRootAllowed } from "../../core/security/path-tier.js";
 import { buildPersistenceRoots, PERSISTENCE_SEGMENTS } from "../../core/security/persistence-paths.js";
-import { normalizeSandboxSpec, realpathOrSelf, resolveShellPath, unnamedRoots } from "../../platform/sandbox/normalize.js";
+import {
+  everyLetterCaseOpens,
+  ignoresLetterCase,
+  normalizeSandboxSpec,
+  realpathOrSelf,
+  resolveShellPath,
+  unnamedRoots,
+} from "../../platform/sandbox/normalize.js";
 import type { PathBoundary, PathGrant } from "../../contracts/security/path-tier.js";
 import type { NotAppliedGrant } from "../../contracts/security/path-grants.js";
 import type { SandboxBackend } from "../../contracts/security/sandbox.js";
@@ -133,12 +142,36 @@ export type ResolveSandboxParams = {
    */
   readonly tempZoneRoots?: readonly string[];
   /**
+   * The macOS developer tool cache (`DeveloperTools.cacheFile`), refused to every session ("developer tool cache" in
+   * `resolvePathBoundary`). `null` or unset where there is none. Optional here for the callers that only judge paths,
+   * like `browserControlPorts`; the session executor's sandbox options require it, so the assembly that opens the
+   * temporary zone cannot forget it.
+   */
+  readonly developerCacheFile?: string | null;
+  /**
+   * Folder names refused to every session under **each** of `tempZoneRoots`: the code caches other programs run
+   * (`tempCodeCacheNames`, "code caches" in `resolvePathBoundary`). Names, not paths, so a root added to the zone is
+   * covered without a second list. Optional here and required by the session executor, like `developerCacheFile`.
+   */
+  readonly tempCodeCacheNames?: readonly string[];
+  /**
+   * What `$TMPDIR` is in this session's shell when it is not the zone root itself: the agents' own folder
+   * (`AgentTempDir.ensure`), or `null` when it cannot be used. Unset and `null` keep the zone root ("agents' own temp
+   * folder" in `resolvePathBoundary`).
+   */
+  readonly agentTempDir?: string | null;
+  /**
    * The skeleton names a project's user holds (`SkeletonNames.held`), or `undefined` when the record cannot be
    * used or written (logged there). Carried to the guards as `grants.heldSkeletonNames` (T-1431). **Optional on
    * purpose**, like `tempZoneRoots`: unset, `undefined` and an empty list all mean no held name — every skeleton
    * name stays protected, the closed side. An IO error is not one of these: it is thrown and no view is built.
    */
   readonly heldSkeletonNames?: (projectId: string) => readonly string[] | undefined;
+  /**
+   * Whether every letter-case spelling of a granted path opens that path (T-2347). Unset asks the file system
+   * (`everyLetterCaseOpens`); tests pass an answer for volumes this machine does not have.
+   */
+  readonly everyLetterCaseOpens?: (target: string) => boolean;
 };
 
 export type ResolvedPathBoundary = PathBoundary & {
@@ -242,7 +275,27 @@ export type ResolvedPathBoundary = PathBoundary & {
  *   under `/tmp`): putting it on the kernel write allowlist would cover sealed paths (PM-06). It goes
  *   through the same `isWriteRootAllowed` filter as recorded grants.
  * - Also passed as `grants.tempZones`, only for the roots that it was put on the write list, so the tier rule logs
- *   `temp-zone` instead of `grant` (the label an approved path gets).
+ *   `temp-zone` instead of `grant` (the label an approved path gets), and the delete guard does not take a zone root
+ *   for a work root whose direct children have protected names (T-2362).
+ *
+ * **Developer tool cache** (macOS, T-2331) — one file inside the temporary zone that decides what the user's own `git`
+ * runs (`platform/process/developer-tools.ts`):
+ * - Writes go into `denyWritePaths` **unconditionally**, regardless of trust, bypass, or grants, like the guide. Every
+ *   other file of that folder stays writable, and the cache itself stays readable.
+ * - The folder holding it can no longer be removed or moved with an approval either: a folder that holds a write
+ *   carve-out never can (`write-covers-carved-out`).
+ *
+ * **Code caches** (T-2345) — the folders of the temporary zone whose content the user's own node tools run instead of
+ * the source (`core/security/temp-code-caches.ts`). The same rule as the developer tool cache, under every zone root
+ * given, the ones this session does not open included. `/tmp` is one of them, so `/tmp` itself can no longer be removed
+ * with an approval, on Linux too. Where these names are refused, the guards and the macOS profile also refuse the native
+ * modules of bun executables, by the shape of the name (T-2373).
+ *
+ * **Agents' own temp folder** (T-2345, `platform/sandbox/agent-temp-dir.ts`) — only when it lies in a zone root this
+ * session opened; it needs no write rule of its own there:
+ * - It is what the bash gate expands `$TMPDIR` to (`grants.tmpdirZone`), because it is what the shell has.
+ * - The folder itself is removed or moved only with an approval, like a zone root (`denyUnlinkPaths`, spec PM-07), or
+ *   later commands would have no temp folder.
  *
  * The personal layer lies **inside** the project directory, so for sessions that are not
  * `live-owner`, it is carved out of write allowance. Reads stay open except `memory.md` (spec PM-15): a
@@ -324,6 +377,12 @@ export function resolvePathBoundary(params: ResolveSandboxParams): ResolvedPathB
   if (params.bundledSkillsDir !== null) protectedWritePaths.push(params.bundledSkillsDir);
   // User profile — written only by its dedicated tool (PM-20). No conditions, for the same reason.
   protectedWritePaths.push(layout.userProfileFile);
+  // Developer tool cache — what it says, the user's own `git` runs. No conditions, for the same reason.
+  if (params.developerCacheFile) protectedWritePaths.push(params.developerCacheFile);
+  // Code caches — what they say, the user's own node tools run. No conditions, for the same reason.
+  for (const root of params.tempZoneRoots ?? []) {
+    protectedWritePaths.push(...(params.tempCodeCacheNames ?? []).map((name) => path.join(root, name)));
+  }
 
   const denyWritePaths = dedupe([
     ...personalDenyWritePaths,
@@ -408,28 +467,43 @@ export function resolvePathBoundary(params: ResolveSandboxParams): ResolvedPathB
     outsideAskable && tmpdirRoot !== undefined && tempZoneWritePaths.includes(realpathOrSelf(tmpdirRoot))
       ? realpathOrSelf(tmpdirRoot)
       : undefined;
+  // The agents' own temp folder, only inside an opened root — see "agents' own temp folder" above.
+  const ownTempDir = params.agentTempDir ? realpathOrSelf(params.agentTempDir) : undefined;
+  const agentTempDir =
+    ownTempDir !== undefined && tempZoneWritePaths.some((root) => isWithin(ownTempDir, root)) ? ownTempDir : undefined;
+  const shellTmpdir = agentTempDir ?? tmpdirZone;
   const writeGrantsApply = trustCapabilities(params.trust).writeGrantsApply;
   const writeGrants: string[] = [];
   const readGrants: string[] = [];
   const notApplied: NotAppliedGrant[] = [];
+  const anySpellingOpens = params.everyLetterCaseOpens ?? ((target: string) => everyLetterCaseOpens(target));
+  // Another spelling of an approved file is the same approval, and of nothing else (spec PM-07, PM-09, T-2347).
+  const spellingsOf = (granted: readonly string[]): string[] =>
+    dedupe(granted.filter((target) => anySpellingOpens(target)).map(approvedPathKey));
   for (const grant of outsideAskable ? recorded : []) {
     // Same shape the grant was recorded in (`resolveShellPath`) — a `/proc` grant is kept as written (T-316).
-    if (resolveShellPath(grant.path, "full") !== grant.path) {
+    // A file approved before it existed may have been created under another letter case: still the approved file, so the
+    // grant applies under its spelling on disk. The record keeps the spelling the user approved.
+    const current = resolveShellPath(grant.path, "full");
+    const sameFile =
+      current === grant.path ||
+      (approvedPathKey(current) === approvedPathKey(grant.path) && anySpellingOpens(current));
+    if (!sameFile) {
       // Path not logged — only that the symlink changed after recording.
       params.logger?.warn("path_grant.stale", { sessionKey: params.sessionKey });
       notApplied.push({ path: grant.path, mode: grant.mode, reason: "stale" });
       continue;
     }
     if (grant.mode === "write" && writeGrantsApply) {
-      if (isWriteRootAllowed(grant.path, base)) {
-        writeGrants.push(grant.path);
+      if (isWriteRootAllowed(current, base)) {
+        writeGrants.push(current);
       } else {
         params.logger?.warn("sandbox.write_root_dropped", { sessionKey: params.sessionKey });
         notApplied.push({ path: grant.path, mode: grant.mode, reason: "sealed" });
       }
       continue;
     }
-    readGrants.push(grant.path);
+    readGrants.push(current);
   }
 
   // Narrowed reads — see "narrowed reads" above. Paths are realpath'd like the rest of the spec; a reopening at
@@ -460,7 +534,7 @@ export function resolvePathBoundary(params: ResolveSandboxParams): ResolvedPathB
       // The project folders are never covered by a grant (the seal keeps grants out of the data directory), so only
       // the temporary zone roots go through the grant filter.
       denyUnlinkPaths: dedupe([
-        ...zoneRootsNotGranted(tempZoneWritePaths, writeGrants),
+        ...zoneRootsNotGranted(agentTempDir === undefined ? tempZoneWritePaths : [...tempZoneWritePaths, agentTempDir], writeGrants),
         ...homePinnedFolders(currentProjectDir).map((p) => realpathOrSelf(p)),
       ]),
       narrowRead,
@@ -475,14 +549,29 @@ export function resolvePathBoundary(params: ResolveSandboxParams): ResolvedPathB
         userSkillsDir: realpathOrSelf(layout.userSkillsDir),
       },
       readGrants: dedupe(readGrants),
+      foldedGrants: { write: spellingsOf(writeGrants), read: spellingsOf(readGrants) },
       ...(heldSkeletonNames.length > 0 ? { heldSkeletonNames } : {}),
       degraded,
       outsideAskable,
       // Kept even when degraded: bypass is in-memory state, not a "decision input failed to resolve" case.
-      bypass: base.broadWrite === null ? null : { persistenceRoots: base.broadWrite.denyWrite },
+      bypass:
+        base.broadWrite === null
+          ? null
+          : {
+              persistenceRoots: base.broadWrite.denyWrite,
+              folded: {
+                roots: base.broadWrite.denyWrite.filter((root) => ignoresLetterCase(root)).map(foldPathName),
+                // No volume to ask about: the answer for the root folder is "yes" wherever a volume can ignore case.
+                segments: ignoresLetterCase(path.parse(params.homeDir).root),
+              },
+            },
       tempZones: tempZoneWritePaths,
-      ...(tmpdirZone === undefined ? {} : { tmpdirZone }),
+      ...(shellTmpdir === undefined ? {} : { tmpdirZone: shellTmpdir }),
       unnamedRoots: unnamedRoots(),
+      // Every refused path, from the realpath'd lists the kernel gets too, so no refusal depends on the spelling.
+      foldedPaths: dedupe([...base.denyWritePaths, ...base.denyReadPaths])
+        .filter((refused) => ignoresLetterCase(refused))
+        .map(foldedPath),
       // The same paths the spec refuses above, realpath'd like the spec, so the tier can name the reason
       // (spec PM-25) or the label (`write-personal`). Only those depend on them — the spec already makes them hard.
       carveOuts: {

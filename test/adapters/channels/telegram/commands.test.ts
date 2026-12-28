@@ -95,8 +95,8 @@ describe("Telegram 명령 형식 — 실제로 받는 것만 (T-2104)", () => {
     }
   });
 
-  it("G2 /skills 는 Telegram 이 받는 목록·조회·승인만", () => {
-    expect(argsOf("skills")).toBe("[list|show <name>|approve <name>]");
+  it("G2 /skills 는 Telegram 이 받는 목록·조회·승인·켜고 끄기만", () => {
+    expect(argsOf("skills")).toBe("[list|show <name>|approve <name>|on <name>|off <name>]");
   });
 
   it("G3 서비스 명령에는 영어 형식이 있고 stop·resume 에는 없다", () => {

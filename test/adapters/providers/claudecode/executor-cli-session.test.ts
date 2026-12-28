@@ -17,7 +17,7 @@ vi.mock("node:fs/promises", () => ({
 
 import { spawn } from "node:child_process";
 import { CATALOGS } from "../../../../src/contracts/copy/catalogs.js";
-import { claudeInitLine, MALFORMED_INIT_TOOLS, stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, MALFORMED_INIT_TOOLS, stubMcp } from "../../../helpers/claudecode-mcp.js";
 
 const mockSpawn = vi.mocked(spawn);
 
@@ -154,7 +154,7 @@ const sessionIdOf = (i: number) => argAfter(spawned[i]!.args, "--session-id");
 const resumeOf = (i: number) => argAfter(spawned[i]!.args, "--resume");
 
 const newExecutor = (logger?: InMemoryStructuredLogger, usageAggregator?: UsageAggregator) =>
-  new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger, usageAggregator });
+  new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger, usageAggregator });
 
 const warnsNamed = (logger: InMemoryStructuredLogger, event: string) =>
   logger.snapshot().filter((e) => e.event === event);
@@ -169,6 +169,16 @@ describe("ClaudeCodeAttemptExecutor — CLI 세션 이어 쓰기 (T-093)", () =>
     await ex.execute(input({ turn: "t2", history: turnPair("t1", "answer-1") }));
     expect(resumeOf(1)).toBe(first);
     expect(spawned[1]!.args).not.toContain("--session-id");
+  });
+
+  it("T-2314 작업 폴더가 없어 거부한 턴은 세션 기록을 지우지 않는다 — 다음 턴이 --resume", async () => {
+    const ex = newExecutor();
+    await ex.execute(input({ turn: "t1" }));
+    const history = turnPair("t1", "answer-1");
+    await expect(ex.execute(input({ turn: "t2", history, workingDir: undefined }))).rejects.toThrow(/no working folder/);
+    expect(spawned).toHaveLength(1);
+    await ex.execute(input({ turn: "t2", history }));
+    expect(resumeOf(1)).toBe(sessionIdOf(0));
   });
 
   it("C10 resume 이 init 전 오류면 flat + 새 --session-id 로 한 번 다시 돌린다 — 성공·경고 1회·usage 1회", async () => {
@@ -355,6 +365,7 @@ describe("ClaudeCodeAttemptExecutor — CLI 세션 이어 쓰기 (T-093)", () =>
       const usage = new UsageAggregator();
       const onContextWindow = vi.fn();
       const ex = new ClaudeCodeAttemptExecutor({
+        childFilesDir: CHILD_FILES_DIR,
         mcp: stubMcp(), locale: "ko", logger, usageAggregator: usage, onContextWindow,
       });
       await ex.execute(input({ turn: "t1" }));

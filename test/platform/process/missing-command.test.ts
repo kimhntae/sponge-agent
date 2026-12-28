@@ -21,11 +21,13 @@ afterEach(() => {
 
 describe("명령이 PATH 에 없을 때 (T-1965)", () => {
   it("서비스 관리 명령은 ENOENT 로 거부한다", async () => {
-    await expect(defaultRunCommand("launchctl", ["list"])).rejects.toMatchObject({ code: "ENOENT", path: "launchctl" });
+    await expect(defaultRunCommand("launchctl", ["list"])).rejects.toMatchObject({ code: "ENOENT", path: "/nonexistent/launchctl" });
   });
 
   it.skipIf(process.platform === "linux")("ps 가 없으면 프로세스 명령줄은 알 수 없음이다", () => {
-    expect(readProcessCommand(process.pid)).toBeUndefined();
+    const onUnreadable = vi.fn();
+    expect(readProcessCommand(process.pid, onUnreadable)).toBeUndefined();
+    expect(onUnreadable).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("ENOENT"));
   });
 
   it("git 이 없으면 빌드 식별은 알 수 없음이고 경고를 남긴다", async () => {
@@ -34,13 +36,13 @@ describe("명령이 PATH 에 없을 때 (T-1965)", () => {
     const logger = { warn } as unknown as NonNullable<Parameters<typeof readBuildIdentity>[0]["logger"]>;
     expect(await readBuildIdentity({ packageRoot: root, version: "1.0.0", logger })).toBeUndefined();
     expect(warn).toHaveBeenCalledOnce();
-    expect(JSON.stringify(warn.mock.calls[0])).toContain("spawn git ENOENT");
+    expect(JSON.stringify(warn.mock.calls[0])).toContain("spawn /nonexistent/git ENOENT");
   });
 
   it("defaults 가 없으면 OS 로캘은 없음이고 경고를 남긴다", async () => {
     const warn = vi.fn();
     const logger = { warn } as unknown as NonNullable<Parameters<typeof readOsLocaleTag>[0]>["logger"];
     expect(await readOsLocaleTag({ env: {}, platform: "darwin", logger })).toBeUndefined();
-    expect(JSON.stringify(warn.mock.calls[0])).toContain("spawn defaults ENOENT");
+    expect(JSON.stringify(warn.mock.calls[0])).toContain("spawn /nonexistent/defaults ENOENT");
   });
 });

@@ -27,6 +27,13 @@ function _ty1b_withSandbox(): SessionExecutorOptions {
   return { ...(stub() as WithoutSandbox), sandbox: makeSandboxOptions("/base") };
 }
 
+function _ty1c_withoutCodeCacheNames(): SessionExecutorOptions["sandbox"] {
+  const { tempCodeCacheNames: _names, ...rest } = makeSandboxOptions("/base");
+  // @ts-expect-error TY-1c 코드 캐시 이름은 필수다(T-2345) — 빠지면 임시 구역의 캐시가 열린 채 조립된다
+  return rest;
+}
+
+void _ty1c_withoutCodeCacheNames;
 void _ty1_withoutSandbox;
 void _ty1b_withSandbox;
 

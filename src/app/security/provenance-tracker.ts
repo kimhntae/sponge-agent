@@ -9,6 +9,7 @@
  *
  * - Ingestion means a **low** finding in the result the model received. A high finding has already
  *   been replaced by the funnel's blocked-result text, so the model never saw it and it does not count.
+ *   Text given in place of a picture counts too: its verdict comes as a second event of that call (T-2048).
  * - Kept per conversation, not per run: "write down what the calendar said" usually arrives a turn after
  *   the calendar was read. Only the signature IDs and the tool name are kept, never the text.
  * - In memory, at most `INGESTIONS_PER_SESSION` per conversation; a Gateway restart forgets them (accepted).

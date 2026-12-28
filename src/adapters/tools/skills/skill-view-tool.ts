@@ -23,7 +23,7 @@ import type { SkillLoader } from "../../../platform/skills/loader.js";
 import type { SkillEntry } from "../../../contracts/skills/types.js";
 import { fillTemplate } from "../../../core/text/template.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
-import { unlistedSkillNotice, type SkillApprovalStore } from "./unlisted-skill.js";
+import { turnedOffNotice, unlistedSkillNotice, type SkillApprovalStore } from "./unlisted-skill.js";
 
 export const SKILL_VIEW_TOOL = defineTool("skill_view", MODEL_COPY.tools.skill_view, SkillViewInputSchema, {
   mutates: false,
@@ -60,8 +60,11 @@ export function createSkillViewTool(
       // Missing and gated-out are **not distinguished in the response** — distinguishing them would expose
       // whether the skill exists at all. Only the log records the distinction needed for diagnosis.
       // An unapproved folder or a pending draft is the owner's own file and the owner can act on it, so it
-      // gets `skill_status`'s sentence — as a failure, since there is no body (T-1303).
+      // gets `skill_status`'s sentence — as a failure, since there is no body (T-1303). So does a bundled skill the
+      // owner turned off.
       logger?.info("tool.skill_view.not_found", { requested: parsed.name });
+      const off = await turnedOffNotice(skillLoader, skillsRoot, parsed.name);
+      if (off !== undefined) throw toolFailure(off);
       if (approvalStore && skillsRoot) {
         const { sentence } = unlistedSkillNotice(approvalStore, skillsRoot, parsed.name);
         if (sentence !== undefined) throw toolFailure(sentence);

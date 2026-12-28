@@ -17,7 +17,7 @@ import {
   mayBeWritingOption,
   OPERAND_WRITING_COMMANDS,
   readCommandPosition,
-  writesOperands,
+  readWrittenOperands,
 } from "./shell-command-reading.js";
 import { readShellPieces, type ShellWord } from "./shell-write-targets.js";
 
@@ -107,10 +107,10 @@ export function privateFileLooksWritten(command: string): boolean {
 /**
  * Whether `tee` in command position — also behind a wrapper or keyword (`sudo tee memory.md`, which the lexer's
  * write targets miss: it reads `tee` operands only as a first word) — writes a personal-layer file (T-1584).
+ * Dash words count too: this only picks the reason of a refusal, so it reads broadly.
  */
 function teeTargetIsPrivate(words: readonly ShellWord[]): boolean {
-  const reading = readCommandPosition(words);
-  return writesOperands(reading.name) && reading.operands.some((word) => touchesPrivateFilePath(word.text));
+  return readWrittenOperands(readCommandPosition(words)).some(({ word }) => touchesPrivateFilePath(word.text));
 }
 
 /**

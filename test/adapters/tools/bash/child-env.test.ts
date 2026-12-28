@@ -15,6 +15,7 @@ import { createBashTool } from "../../../../src/adapters/tools/bash/persistent-r
 import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
 import { PersistentShellManager } from "../../../../src/adapters/tools/bash/persistent-shell-manager.js";
 import { SPONGE_SECRET_ENV_NAMES } from "../../../../src/platform/config/env.js";
+import { LOADER_PIN_ENV_NAMES } from "../../../../src/platform/process/ts-launch.js";
 import type { KernelSandbox } from "../../../../src/contracts/security/sandbox.js";
 import type { PermissionGate } from "../../../../src/contracts/permission/types.js";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
@@ -56,6 +57,18 @@ describe("상시 셸 — 자식 env", () => {
     expect((await shell.execute(`printf '%s' "$GIT_EDITOR"`, 5000, never)).stdout).toBe("true");
   });
 
+  it("PM-35 TL-13 sponge 를 띄운 로더 설정이 없고, 사용자가 프로필에 적은 값은 남는다 (T-2283)", async () => {
+    for (const name of LOADER_PIN_ENV_NAMES) vi.stubEnv(name, "pinned");
+    const print = LOADER_PIN_ENV_NAMES.map((name) => `echo "${name}=\${${name}-unset}"`).join("; ");
+    shell = new PersistentShell({ ...fakeShellSandbox(), workingDir: tmpdir() });
+    expect((await shell.execute(print, 10_000, never)).stdout).toBe(LOADER_PIN_ENV_NAMES.map((name) => `${name}=unset\n`).join(""));
+    await shell.dispose();
+
+    writeFileSync(join(home, ".bash_profile"), "export TSX_TSCONFIG_PATH=/user/own\n");
+    shell = new PersistentShell({ ...fakeShellSandbox(), workingDir: tmpdir() });
+    expect((await shell.execute(`printf '%s' "$TSX_TSCONFIG_PATH"`, 10_000, never)).stdout).toBe("/user/own");
+  });
+
   it("C9 넘긴 env 가 전체다 — process.env 를 밑에 깔지 않고, GIT_EDITOR 는 true 로 덮는다", async () => {
     vi.stubEnv("SPONGE_T097_MARK", "m");
     shell = new PersistentShell({
@@ -95,6 +108,14 @@ describe.runIf(process.platform === "darwin")("한 번 실행 — 자식 env (ma
     expect(SECRETS.filter((name) => out.stdout.includes(`${name}=`))).toEqual([]);
     expect(out.stdout.includes("GH_TOKEN=fake-gh")).toBe(true);
     expect(/^GIT_EDITOR=true$/m.test(out.stdout)).toBe(true);
+  });
+
+  it("PM-35 TL-13 sponge 를 띄운 로더 설정이 없다 (T-2283)", async () => {
+    for (const name of LOADER_PIN_ENV_NAMES) vi.stubEnv(name, "pinned");
+    const k = kernel();
+    const out = await runOneShot(k.kernel, "env", { cwd: k.cwd, timeoutMs: 10_000, signal: never });
+    expect(out.exitCode).toBe(0);
+    expect(LOADER_PIN_ENV_NAMES.filter((name) => out.stdout.includes(`${name}=`))).toEqual([]);
   });
 
   it("C11 넘긴 env 가 전체다", async () => {
@@ -139,6 +160,8 @@ describe("레지스트리 — 스킬이 요구한 키만 남긴 env 를 셸에 �
         };
       },
       consumeBoundaryRestart: () => false,
+      consumeEndedRestart: () => false,
+      consumeClosedRestart: () => false,
       runOnce: async (_k: KernelSandbox, _c: string, o: { cwd: string; env?: NodeJS.ProcessEnv }) => {
         rec.onceEnvs.push(o.env);
         return { stdout: "once", stderr: "", exitCode: 0, cwd: o.cwd };
@@ -420,6 +443,8 @@ describe("레지스트리 — env 와 지울 목록이 같은 keep 에서 나온
         return { cwd: tmpdir(), execute: async () => ({ stdout: "ok", stderr: "", exitCode: 0, cwd: tmpdir() }) };
       },
       consumeBoundaryRestart: () => false,
+      consumeEndedRestart: () => false,
+      consumeClosedRestart: () => false,
       runOnce: async () => ({ stdout: "once", stderr: "", exitCode: 0, cwd: tmpdir() }),
     } as unknown as PersistentShellManager;
     const logger = new InMemoryStructuredLogger();

@@ -7,7 +7,7 @@
  */
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createTcpServer, type AddressInfo, type Server as TcpServer } from "node:net";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,6 +23,7 @@ vi.mock("node:dns/promises", async (importOriginal) => {
 
 import { dataLayout } from "../../src/core/config/data-layout.js";
 import { PERMISSION_CHALLENGE_METHOD } from "../../src/contracts/gateway/payloads.js";
+import { markForwarded } from "../../src/core/sessions/forwarded-message.js";
 import { boot, connectClient, failureOf, type Booted, type Frame } from "../helpers/gateway-boot.js";
 import { cleanupDir, makeTempDir } from "../helpers/temp-dir.js";
 import { OWNER_KEY, toolResultOf, useScriptedGateway, type RunOptions, type ScriptedClient, type ToolCall } from "../helpers/scripted-gateway.js";
@@ -74,8 +75,22 @@ const DENY: Answer = { allowed: false };
 
 type Asked = { readonly kind: string; readonly params: Frame };
 
+/**
+ * `scripted.run` 이 보내는 RPC `agent` 를 바꿔 보낸다. `cli` 는 CLI 가 쓰는 `chat.send` 로 — 그래야 글이 사용자가 친 말로 적힌다.
+ * `rpc` 는 채널을 모르는 `agent` 그대로, 호출자가 "직접 친 글"이라고 우기는 칸을 더해서 (T-2289).
+ */
+function sendingAs(client: ScriptedClient, way: "cli" | "rpc"): ScriptedClient {
+  return {
+    ...client,
+    request: (method, params) => {
+      if (method !== "agent") return client.request(method, params);
+      return way === "cli" ? client.request("chat.send", params) : client.request("agent", { ...params, typed: true });
+    },
+  };
+}
+
 /** run 하나를 돌리며 뜨는 승인 창마다 답한다. 이 run 에서 뜬 창을 돌려준다. */
-async function runAnswering(client: ScriptedClient, script: ToolCall[], options: RunOptions & { answer?: Answer; key?: string } = {}) {
+async function runAnswering(client: ScriptedClient, script: ToolCall[], options: RunOptions & { answer?: Answer; key?: string; way?: "cli" | "rpc" } = {}) {
   let seen = client.frames.length;
   const asked: Asked[] = [];
   const answerNew = (): void => {
@@ -89,7 +104,7 @@ async function runAnswering(client: ScriptedClient, script: ToolCall[], options:
   };
   const timer = setInterval(answerNew, 10);
   try {
-    const requests = await scripted.run(client, options.key ?? OWNER_KEY, script, options);
+    const requests = await scripted.run(sendingAs(client, options.way ?? "cli"), options.key ?? OWNER_KEY, script, options);
     return { asked, web: asked.filter((a) => a.kind === "web-address"), requests };
   } finally {
     clearInterval(timer);
@@ -188,6 +203,33 @@ describe("PM-33 실제 조립 — web_fetch", () => {
   });
 });
 
+describe("PM-33 실제 조립 — 전달된 글 (T-2269)", () => {
+  it("PM-33 E1·E2 전달된 글 속 주소는 묻고, 거부하면 요청 0건 — 다시 띄운 뒤에도 묻는다", async () => {
+    const { app, client } = await launchOwner();
+    await readA(client);
+    const url = at("c.test", "/fwd");
+    const { web } = await runAnswering(client, [fetchOf(url)], { message: markForwarded(`${url} 좋은 글이에요`) });
+    expect(web).toHaveLength(1);
+    expect(web[0]!.params["webAddress"]).toMatchObject({ site: "c.test", addresses: [url], from: "page" });
+    expect(hitsOn("c.test")).toHaveLength(0);
+
+    const next = await restart(app);
+    expect((await runAnswering(next.client, [fetchOf(url)])).web).toHaveLength(1);
+    expect(hitsOn("c.test")).toHaveLength(0);
+  });
+});
+
+describe("PM-33 실제 조립 — 누가 쳤는지 모르는 글 (T-2289)", () => {
+  it("PM-33 E3 RPC `agent` 로 온 글의 주소는 직접 친 글이라고 우겨도 묻고, 거부하면 요청 0건", async () => {
+    const { client } = await launchOwner();
+    await readA(client);
+    const url = at("c.test", "/rpc");
+    const { web } = await runAnswering(client, [fetchOf(url)], { message: `${url} 열어줘`, way: "rpc" });
+    expect(web).toHaveLength(1);
+    expect(hitsOn("c.test")).toHaveLength(0);
+  });
+});
+
 describe("PM-33 실제 조립 — 새 대화에서 읽은 파일", () => {
   it("PM-33 O10 예전에 저장한 웹 글을 새 대화에서 파일로만 읽어도 그 안의 주소를 묻는다", async () => {
     const { app, client } = await launchOwner();
@@ -208,6 +250,78 @@ describe("PM-33 실제 조립 — 셸", () => {
     expect(denied.web).toHaveLength(1);
     expect(hitsOn("/shell")).toHaveLength(0);
     expect(toolResultOf(denied.requests)).not.toContain("exit");
+  });
+});
+
+// bash 의 /dev/tcp 리다이렉트는 http 요청이 아니므로 TCP 수신기로 따로 센다 (T-2214 §5 T10~T12).
+describe("PM-33 실제 조립 — 셸의 /dev/tcp 리다이렉트", () => {
+  let tcp: TcpServer;
+  let target = "";
+  let connections = 0;
+  let received = "";
+  beforeAll(async () => {
+    tcp = createTcpServer((socket) => {
+      connections += 1;
+      socket.on("data", (chunk) => void (received += chunk.toString("utf-8")));
+      socket.on("error", () => undefined);
+    });
+    await new Promise<void>((resolve) => tcp.listen(0, "127.0.0.1", resolve));
+    target = `/dev/tcp/127.0.0.1/${String((tcp.address() as AddressInfo).port)}`;
+  });
+  afterAll(() => new Promise<void>((resolve) => void tcp.close(() => resolve())));
+  beforeEach(() => {
+    connections = 0;
+    received = "";
+  });
+
+  const send = (): ToolCall => bash(`echo hi > ${target}; echo ran`);
+  const bypassOn = async (client: ScriptedClient): Promise<void> => {
+    expect(failureOf(await client.request("bypass.set", { sessionKey: OWNER_KEY, on: true }))).toBeUndefined();
+  };
+  /** 웹 주소 창 하나만 뜨고, 거부했으니 셸이 돌지도 연결하지도 않았다. */
+  const expectRefused = ({ asked, web, requests }: Awaited<ReturnType<typeof runAnswering>>): void => {
+    expect(web).toHaveLength(1);
+    expect(asked).toHaveLength(1);
+    expect(web[0]!.params["webAddress"]).toMatchObject({ site: "127.0.0.1", addresses: [target] });
+    expect(connections).toBe(0);
+    expect(toolResultOf(requests)).not.toContain("exit");
+  };
+  // Linux 의 bypass 대화는 셸을 돌리지 않는다(PM-14 의 한계).
+  const onMac = it.skipIf(process.platform !== "darwin");
+
+  it("PM-33 T10 묻고, 거부하면 연결 0건", async () => {
+    const { client } = await launchOwner();
+    await readA(client);
+    expectRefused(await runAnswering(client, [send()]));
+  });
+
+  onMac("PM-33 T10·T11 bypass 를 켜도 묻고, 거부하면 0건 · 승인하면 닿는다", async () => {
+    const { client } = await launchOwner();
+    await readA(client);
+    await bypassOn(client);
+    expectRefused(await runAnswering(client, [send()]));
+    expectRefused(await runAnswering(client, [bash(`bash -c 'echo hi > ${target}'`)]));
+
+    const once = await runAnswering(client, [send()], { answer: { allowed: true, scope: "once" } });
+    expect(once.web).toHaveLength(1);
+    await vi.waitFor(() => expect(received).toBe("hi\n"));
+  });
+
+  it("PM-33 T12 사용자가 그 사이트의 웹 주소를 쳤어도 묻는다", async () => {
+    const { client } = await launchOwner();
+    await readA(client);
+    const { web } = await runAnswering(client, [send()], { message: `http://127.0.0.1:${target.split("/").at(-1)!}/ 봐줘` });
+    expect(web).toHaveLength(1);
+    expect(connections).toBe(0);
+  });
+
+  onMac("PM-33 T12 이 세션 동안 승인한 사이트는 다시 묻지 않는다", async () => {
+    const { client } = await launchOwner();
+    await readA(client);
+    await bypassOn(client);
+    expect((await runAnswering(client, [send()], { answer: { allowed: true, scope: "session" } })).web).toHaveLength(1);
+    expect((await runAnswering(client, [send()])).asked).toHaveLength(0);
+    await vi.waitFor(() => expect(received).toBe("hi\nhi\n"));
   });
 });
 

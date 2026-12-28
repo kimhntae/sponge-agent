@@ -26,6 +26,8 @@ const BASELINE_THIRD_PARTY_DENIED: readonly string[] = [
   "delete_file",
   "edit_file",
   "move_file",
+  // T-2231: a new tool — the pictures the owner sent open only in the owner's own conversation (readsOwnerRecords).
+  "picture_view",
   "project_create",
   "project_delete",
   "project_distill",

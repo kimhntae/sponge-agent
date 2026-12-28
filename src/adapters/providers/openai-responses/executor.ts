@@ -22,17 +22,31 @@ import OpenAI from "openai";
 import type { AttemptExecutor, AttemptInput, AttemptOutput } from "../../../contracts/execution.js";
 import { ContextOverflowError } from "../../../contracts/compaction/context-overflow.js";
 import { errorMessage, hasErrorCode } from "../../../contracts/errors.js";
+import type { TurnPicture } from "../../../contracts/sessions/turn-picture.js";
+import type { ToolPicture } from "../../../contracts/tools/tool-picture.js";
 import { buildDeps, requestSignal, resolveTools, type ApiExecutorOptions } from "../_common/api-executor.js";
 import { buildAttemptOnChunk } from "../_common/chunk-wrapper.js";
 import { OPENAI_OVERFLOW_PATTERNS, throwIfContextOverflow } from "../_common/overflow-utils.js";
+import { pictureStandIn } from "../_common/picture-stand-in.js";
 import { turnWithProjectContext } from "../_common/project-context-turn.js";
 import { runToolLoop, type ToolLoopCall } from "../_common/run-loop.js";
 import { hasReportedUsage, splitCachedPrompt } from "../_common/token-utils.js";
 import { listToolsForModel } from "../_common/tool-executor.js";
+import { forModelSight } from "../_common/turn-pictures.js";
 import { endOfTurn, wireOf, type ResponseEnd } from "./stop-reason.js";
 
 type InputItem = OpenAI.Responses.ResponseInputItem;
 type OutputItem = OpenAI.Responses.ResponseOutputItem;
+
+/** This turn's content: the plain string, or the text followed by the user's pictures (T-2230), as in OpenAI's examples. */
+function turnContent(text: string, pictures: readonly TurnPicture[] | undefined): OpenAI.Responses.EasyInputMessage["content"] {
+  if (pictures === undefined || pictures.length === 0) return text;
+  return [{ type: "input_text", text }, ...pictures.map(imagePart)];
+}
+
+function imagePart(picture: ToolPicture): OpenAI.Responses.ResponseInputImage {
+  return { type: "input_image", image_url: `data:${picture.mimeType};base64,${picture.data}`, detail: "auto" };
+}
 
 export type OpenAIResponsesExecutorOptions = ApiExecutorOptions & {
   /** The label on usage, chunks and failures. Defaults to `"openai"`. */
@@ -93,12 +107,13 @@ export class OpenAIResponsesAttemptExecutor {
     this.providerId = options.providerId ?? "openai";
   }
 
-  readonly execute: AttemptExecutor = async (input: AttemptInput): Promise<AttemptOutput> => {
-    const { abortSignal } = input;
+  readonly execute: AttemptExecutor = async (given: AttemptInput): Promise<AttemptOutput> => {
     const { logger, usageAggregator } = this.options;
-    const model = input.model || this.options.model;
+    const model = given.model || this.options.model;
     // Sending no model would end in a server error that does not say why; say it here, before any request.
     if (!model) throw new Error(`Provider ${this.providerId} needs a model name: pick a model for this request.`);
+    const input = forModelSight(given, { provider: this.providerId, model, refusals: this.options.pictureRefusals, logger });
+    const { abortSignal } = input;
     const onChunk = buildAttemptOnChunk(input, {
       provider: this.providerId,
       granularity: "token",
@@ -112,11 +127,10 @@ export class OpenAIResponsesAttemptExecutor {
     // cache (`_common/project-context-turn.ts`).
     const instructions = input.systemContext?.stable || undefined;
     // The history ends before this turn (`AttemptInput.history`), so the turn is appended exactly once.
-    const messages = [
-      ...input.history.map((e) => ({ role: e.role, content: e.content })),
-      { role: "user" as const, content: turnWithProjectContext(input.turn, input.systemContext?.variable) },
-    ];
-    const items: InputItem[] = [...messages];
+    const history = input.history.map((e) => ({ role: e.role, content: e.content }));
+    const turnText = turnWithProjectContext(input.turn, input.systemContext?.variable);
+    const items: InputItem[] = [...history, { role: "user", content: turnContent(turnText, input.pictures) }];
+    const turnAt = items.length - 1;
 
     const toolDefs = await listToolsForModel(resolveTools(input, this.options));
     const tools = toolDefs.map((t): OpenAI.Responses.FunctionTool => ({
@@ -128,7 +142,13 @@ export class OpenAIResponsesAttemptExecutor {
       strict: false,
     }));
 
-    input.onPromptSent?.({ kind: "messages", system: instructions ? [instructions] : [], messages });
+    // A picture is reported by type and size, so its bytes are never written to the debug record.
+    const reportedTurn = [turnText, ...(input.pictures ?? []).map((picture) => pictureStandIn(picture.mimeType, picture.data))].join("\n");
+    input.onPromptSent?.({
+      kind: "messages",
+      system: instructions ? [instructions] : [],
+      messages: [...history, { role: "user", content: reportedTurn }],
+    });
 
     // Where the last tool results start in `items`, so a step refused for its pictures can be taken back (T-1870).
     let submittedFrom = items.length;
@@ -228,7 +248,7 @@ export class OpenAIResponsesAttemptExecutor {
         const pictureParts = executed.flatMap(({ pictures }) =>
           pictures.flatMap((picture): OpenAI.Responses.ResponseInputContent[] => [
             { type: "input_text", text: picture.notice },
-            { type: "input_image", image_url: `data:${picture.mimeType};base64,${picture.data}`, detail: "auto" },
+            imagePart(picture),
           ]),
         );
         if (pictureParts.length > 0) {
@@ -241,6 +261,10 @@ export class OpenAIResponsesAttemptExecutor {
 
       withdrawToolResults: () => {
         items.length = submittedFrom;
+      },
+
+      replaceTurn: (turn) => {
+        items[turnAt] = { role: "user", content: turnWithProjectContext(turn, input.systemContext?.variable) };
       },
     });
   };

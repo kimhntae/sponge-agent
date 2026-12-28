@@ -72,6 +72,7 @@ function deps(extra: Record<string, unknown> = {}) {
     mcp,
     onContextWindow,
     pictureRefusals,
+    claudeCodeFilesDir: "/x/state/cli-files",
     maxOutputTokens: () => undefined,
     ...extra,
   };
@@ -103,9 +104,9 @@ describe("T-115 provider 등록 — executor 생성자 인자", () => {
     expect(optionsOf("openai")!["toolPolicy"]).toBe(toolPolicy);
   });
 
-  it("F3 google — 키 · 기본 모델 gemini-2.5-flash-lite · 도구 의존 그대로", () => {
+  it("F3 google — 키 · 기본 모델 gemini-3.5-flash-lite · 도구 의존 그대로", () => {
     createProviderRouter({ google: "g-k" }, deps());
-    expect(optionsOf("google")).toMatchObject({ apiKey: "g-k", model: "gemini-2.5-flash-lite" });
+    expect(optionsOf("google")).toMatchObject({ apiKey: "g-k", model: "gemini-3.5-flash-lite" });
     expect(optionsOf("google")!["toolRegistry"]).toBe(toolRegistry);
     expect(optionsOf("google")!["toolPolicy"]).toBe(toolPolicy);
   });
@@ -114,7 +115,7 @@ describe("T-115 provider 등록 — executor 생성자 인자", () => {
     const logger = new InMemoryStructuredLogger();
     createProviderRouter({ google: "g-k" }, deps({ logger }));
     const options = optionsOf("google")!;
-    expect(options).toMatchObject({ apiKey: "g-k", model: "gemini-2.5-flash-lite", providerId: "google" });
+    expect(options).toMatchObject({ apiKey: "g-k", model: "gemini-3.5-flash-lite", providerId: "google" });
     expect("baseUrl" in options).toBe(false);
     (options["logger"] as InMemoryStructuredLogger).info("probe");
     expect(JSON.stringify(logger.snapshot().find((e) => e.event === "probe"))).toContain('"component":"gemini"');
@@ -152,6 +153,19 @@ describe("T-115 provider 등록 — executor 생성자 인자", () => {
     expect(optionsOf("claudecode")!["cliProjectsDir"]).toBe("/x/.claude/projects");
   });
 
+  it("W1 T-2232 claudecode — claudeCodeTempDir 가 executor 의 cliTempDir 로 그대로 가고, 없으면 키가 없다", () => {
+    createProviderRouter({ claudecode: true }, deps({ claudeCodeTempDir: "/x/claude-501" }));
+    expect(optionsOf("claudecode")!["cliTempDir"]).toBe("/x/claude-501");
+    constructed.length = 0;
+    createProviderRouter({ claudecode: true }, deps());
+    expect(optionsOf("claudecode")!).not.toHaveProperty("cliTempDir");
+  });
+
+  it("PM-35 T-2366 claudecode — claudeCodeFilesDir 가 executor 의 childFilesDir 로 그대로 간다", () => {
+    createProviderRouter({ claudecode: true }, deps({ claudeCodeFilesDir: "/y/cli-files" }));
+    expect(optionsOf("claudecode")!["childFilesDir"]).toBe("/y/cli-files");
+  });
+
   it("OW-17 T-1884 claudecode — claudeCodeOneshotFolder 가 executor 의 oneshotWorkFolder 로 그대로(같은 객체) 가고, 없으면 키가 없다", () => {
     const folder = oneshotFolder("/x/oneshot");
     createProviderRouter({ claudecode: true }, deps({ claudeCodeOneshotFolder: folder }));
@@ -186,7 +200,7 @@ describe("T-115 provider 등록 — executor 생성자 인자", () => {
     expect(keys("openai")).toEqual([...keyed, "providerId"].sort());
     expect(keys("google")).toEqual([...keyed, "providerId"].sort());
     expect(keys("claudecode")).toEqual(
-      ["credentialMonitor", "locale", "logger", "mcp", "onContextWindow", "usageAggregator"],
+      ["childFilesDir", "credentialMonitor", "locale", "logger", "mcp", "onContextWindow", "usageAggregator"],
     );
   });
 });
@@ -213,10 +227,10 @@ describe("T-130 provider 층 — 등록 (C-21, C-23)", () => {
     expect(constructed.map((c) => c.provider)).toEqual(["claudecode", "anthropic", "openai", "google"]);
   });
 
-  it("C-23 기본 모델 — openai gpt-6-luna · google gemini-2.5-flash-lite · defaultModels 주입 · 없으면 claude-sonnet-5-6", () => {
+  it("C-23 기본 모델 — openai gpt-6-luna · google gemini-3.5-flash-lite · defaultModels 주입 · 없으면 claude-sonnet-5-6", () => {
     createProviderRouter({ openai: "o", google: "g" }, deps());
     expect(optionsOf("openai")!["model"]).toBe("gpt-6-luna");
-    expect(optionsOf("google")!["model"]).toBe("gemini-2.5-flash-lite");
+    expect(optionsOf("google")!["model"]).toBe("gemini-3.5-flash-lite");
 
     constructed.length = 0;
     createProviderRouter({ anthropic: "a" }, deps({ defaultModels: { anthropic: "claude-x" } }));

@@ -16,7 +16,7 @@ vi.mock("node:fs/promises", () => ({
 }));
 
 import { spawn } from "node:child_process";
-import { claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
+import { CHILD_FILES_DIR, claudeInitLine, stubMcp } from "../../../helpers/claudecode-mcp.js";
 const mockSpawn = vi.mocked(spawn);
 
 type Child = EventEmitter & {
@@ -61,7 +61,7 @@ function makeInput(overrides: Partial<AttemptInput> = {}): AttemptInput {
     model: "cc-claude-sonnet-4-5",
     history: [], turn: "hello",
     sessionKey,
-    abortSignal: new AbortController().signal,
+    abortSignal: new AbortController().signal, workingDir: "/tmp",
     ...overrides,
   };
 }
@@ -78,7 +78,7 @@ describe("ClaudeCodeAttemptExecutor — 결과 없이 끝난 도구 호출 (T-12
     mockSpawn.mockReturnValue(childEmitting([claudeInitLine(), toolUse("bash", { command: "sleep 100" }, "tu_1"), success]));
     const onToolCall = vi.fn();
     const onToolResult = vi.fn();
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" });
     await executor.execute(makeInput({ onToolCall, onToolResult }));
     expect(onToolCall).toHaveBeenCalledTimes(1);
     expect(onToolCall).toHaveBeenCalledWith("tu_1", "bash", { command: "sleep 100" });
@@ -88,7 +88,7 @@ describe("ClaudeCodeAttemptExecutor — 결과 없이 끝난 도구 호출 (T-12
   it("UT2 result(is_error) 로 reject 될 때도 남은 호출에 onToolResult 를 부르지 않는다", async () => {
     mockSpawn.mockReturnValue(childEmitting([claudeInitLine(), toolUse("bash", { command: "x" }, "tu_1"), failure]));
     const onToolResult = vi.fn();
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" });
     await expect(executor.execute(makeInput({ onToolResult }))).rejects.toThrow();
     expect(onToolResult).not.toHaveBeenCalled();
   });
@@ -102,7 +102,7 @@ describe("ClaudeCodeAttemptExecutor — 결과 없이 끝난 도구 호출 (T-12
       success,
     ]));
     const onToolResult = vi.fn();
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko" });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko" });
     await executor.execute(makeInput({ onToolResult }));
     expect(onToolResult.mock.calls).toEqual([["tu_1", "hi", false]]);
   });
@@ -115,7 +115,7 @@ describe("ClaudeCodeAttemptExecutor — 결과 없이 끝난 도구 호출 (T-12
       success,
     ]));
     const logger = new InMemoryStructuredLogger();
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger });
     await executor.execute(makeInput());
     const warns = unfinishedWarns(logger);
     expect(warns).toHaveLength(1);
@@ -125,7 +125,7 @@ describe("ClaudeCodeAttemptExecutor — 결과 없이 끝난 도구 호출 (T-12
   it("UT5 남은 호출이 없으면 tools-unfinished 경고가 없다", async () => {
     mockSpawn.mockReturnValue(childEmitting([claudeInitLine(), toolUse("bash", { command: "a" }, "tu_1"), toolResult("tu_1", "ok"), success]));
     const logger = new InMemoryStructuredLogger();
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger });
     await executor.execute(makeInput());
     expect(unfinishedWarns(logger)).toHaveLength(0);
   });
@@ -139,7 +139,7 @@ describe("ClaudeCodeAttemptExecutor — 결과 없이 끝난 도구 호출 (T-12
       success,
     ]));
     const logger = new InMemoryStructuredLogger();
-    const executor = new ClaudeCodeAttemptExecutor({ mcp: stubMcp(), locale: "ko", logger });
+    const executor = new ClaudeCodeAttemptExecutor({ childFilesDir: CHILD_FILES_DIR, mcp: stubMcp(), locale: "ko", logger });
     await executor.execute(makeInput());
     const warns = unfinishedWarns(logger);
     expect(warns).toHaveLength(1);

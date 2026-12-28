@@ -12,7 +12,7 @@ import { inspect } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTelegramClaimBot } from "../../../../src/adapters/channels/telegram/claim-bot.js";
 import { startTelegramOwnerClaim } from "../../../../src/adapters/channels/cli/telegram-claim.js";
-import { TelegramApiRootRejectedError, createTelegramBot } from "../../../../src/adapters/channels/telegram/create-bot.js";
+import { TelegramApiRootRejectedError, createTelegramBot, telegramFileRoot } from "../../../../src/adapters/channels/telegram/create-bot.js";
 
 const TOKEN = "123456:FAKE-TOKEN-T1782";
 const ME = { id: 1, is_bot: true, first_name: "fake", username: "fake_bot" };
@@ -82,6 +82,11 @@ describe("주소 판정 (T1·T2)", () => {
     expect(() => createTelegramBot(TOKEN, root)).not.toThrow();
   });
 
+  it("T-2229 파일 주소도 여기서 정한다 — 주소가 없으면 실제 Bot API, 있으면 허용한 주소다", () => {
+    expect(telegramFileRoot(TOKEN)).toBe(`https://api.telegram.org/file/bot${TOKEN}`);
+    expect(telegramFileRoot(TOKEN, "http://127.0.0.1:8080")).toBe(`http://127.0.0.1:8080/file/bot${TOKEN}`);
+  });
+
   it.each([
     "",
     " ",
@@ -114,7 +119,7 @@ describe("주소 판정 (T1·T2)", () => {
     "https://api.telegram.org",
   ])("T2 K1·K3 %j 는 요청 없이 고정 문구로 거부한다", (root) => {
     const requests = [vi.spyOn(http, "request"), vi.spyOn(https, "request")];
-    for (const create of [createTelegramBot, createTelegramClaimBot]) {
+    for (const create of [createTelegramBot, createTelegramClaimBot, telegramFileRoot]) {
       let thrown: unknown;
       try {
         create(TOKEN, root);

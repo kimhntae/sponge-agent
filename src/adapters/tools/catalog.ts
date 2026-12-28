@@ -33,6 +33,7 @@ import { PROJECT_DISTILL_TOOL } from "./projects/distill-tool.js";
 import { PROJECT_ADMIN_TOOLS } from "./projects/project-admin-tools.js";
 import { SYSTEM_JOBS_HISTORY_TOOL } from "./projects/system-jobs-history-tool.js";
 import { USER_PROFILE_UPDATE_TOOL } from "./projects/user-profile-tool.js";
+import { PICTURE_VIEW_TOOL } from "./sessions/picture-view-tool.js";
 import { TOOL_OUTPUT_TOOL } from "./sessions/tool-output-tool.js";
 import { SKILL_STATUS_TOOL } from "./skills/skill-status-tool.js";
 import { SKILL_VIEW_TOOL } from "./skills/skill-view-tool.js";
@@ -77,6 +78,7 @@ export const TOOL_CATALOG: readonly ToolFacts[] = checkedCatalog([
   PROJECT_DISTILL_TOOL,
   SYSTEM_JOBS_HISTORY_TOOL,
   TOOL_OUTPUT_TOOL,
+  PICTURE_VIEW_TOOL,
   USER_PROFILE_UPDATE_TOOL,
   ...PROJECT_ADMIN_TOOLS,
   ...BROWSER_TOOLS,

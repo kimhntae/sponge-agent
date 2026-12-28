@@ -8,6 +8,7 @@
     "apikey": "API Key 입력",
     "model": "모델 선택",
     "tools": "도구 설정",
+    "skills": "스킬 선택",
     "channel": "채널 설정",
     "runmode": "실행 방식",
     "restart": "실행 방식",
@@ -57,6 +58,11 @@
     "keyPrompt": "{{name}} API 키 입력 후 Enter:",
     "keyEnvHint": "(환경 변수 {{envVar}} 로도 줄 수 있음)",
     "keyLabel": "키:"
+  },
+  "skills": {
+    "title": "내장 스킬 선택",
+    "hint": "↑↓ 이동, Space 켜고 끄기, Enter 다음, Esc 이전. 없다는 표시는 셋업을 돌린 이 셸 기준입니다.",
+    "loadFailed": "내장 스킬 목록을 읽지 못했습니다. 지금 설정은 그대로 두며, 나중에 /skills 로 바꿀 수 있습니다."
   },
   "channel": {
     "title": "채널 설정",
@@ -143,6 +149,7 @@
     "defaultModelLabel": "기본 모델:",
     "channelsLabel": "채널:",
     "webSearchLabel": "웹 검색:",
+    "skillsOffLabel": "끈 스킬:",
     "runMode": "실행 방식",
     "willRestart": "재시작합니다",
     "willKeep": "그대로 둡니다 (새 설정은 재시작 후 반영)",

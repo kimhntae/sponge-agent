@@ -591,6 +591,8 @@ describe("TelegramChannelAdapter.openProjectTopic (T-818)", () => {
     await vi.waitFor(() => expect(submitSpy).toHaveBeenCalledOnce());
     expect(JSON.stringify(submitSpy.mock.calls[0])).toContain(chatIdToSessionKey(OWNER_CHAT, "stocks", 900));
     expect(JSON.stringify(submitSpy.mock.calls[0])).toContain("KICKOFF stocks");
+    // 메시지 없이 시작한 실행은 직접 친 글이 아니다 (T-2289).
+    expect(submitSpy.mock.calls[0]![0]).not.toHaveProperty("typed");
   });
 
   it.each([
