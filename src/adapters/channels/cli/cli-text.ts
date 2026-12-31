@@ -18,6 +18,7 @@
  * the pre-check; `skillPicker.pendingMark` marks a draft awaiting approval, appended after the name;
  * `skillPicker.approvalMark` marks an active skill folder with no approval record, which the agent does not see until approved;
  * `skillPicker.newerRecordMark` marks every active skill instead while a newer build's approval record keeps them off (T-1616);
+ * `skillPicker.projectUnmetMark` marks an approved skill that lacks a requirement, which the agent does not see; what it lacks is under the list;
  * `status.memory`/`write` name what a restricted session has switched off, joined into the lock segment;
  * `repl.toolResultMissing` closes a tool block whose result never arrived because the run ended first;
  * `repl.toolResultConnectionLost` closes it when the connection dropped instead, and `repl.runConnectionLost` closes
@@ -51,6 +52,7 @@ import { mapLocales, type Locale } from "../../../contracts/config/locale.js";
 import { CATALOGS } from "../../../contracts/copy/catalogs.js";
 import type { ToolCutOff } from "../../../contracts/execution.js";
 import type { MissedNotificationKind } from "../../../contracts/gateway/missed-notifications.js";
+import { MAX_TURN_PICTURE_BYTES, MAX_TURN_PICTURES } from "../../../contracts/sessions/turn-picture.js";
 import { fillPlural } from "../../../core/text/plural.js";
 import { fillTemplate } from "../../../core/text/template.js";
 
@@ -156,6 +158,8 @@ function build(locale: Locale) {
     input: {
       /** The row under the first row of a draft too long for the screen (T-2183): how many screen rows are left out. */
       more: (above: number, below: number): string => fillTemplate(c.input.more, { above, below }),
+      /** The row under the attached pictures (T-2395). */
+      removePicture: c.input.removePicture,
     },
 
     status: {
@@ -165,6 +169,14 @@ function build(locale: Locale) {
 
     repl: {
       ...repl,
+      /** Why a dropped file was not attached (T-2395). */
+      pictureRejected: {
+        format: (name: string): string => fillTemplate(c.repl.pictureRejected.format, { name }),
+        size: (name: string): string =>
+          fillTemplate(c.repl.pictureRejected.size, { name, max: MAX_TURN_PICTURE_BYTES / (1024 * 1024) }),
+        count: (name: string): string => fillTemplate(c.repl.pictureRejected.count, { name, max: MAX_TURN_PICTURES }),
+        unreadable: (name: string): string => fillTemplate(c.repl.pictureRejected.unreadable, { name }),
+      },
       savedModelUnavailable: (profileId: string): string => fillTemplate(c.repl.savedModelUnavailable, { profileId }),
       compactFailed: (reason: string | undefined): string =>
         reason ? fillTemplate(c.repl.compactFailed, { reason }) : compactFailedNoReason,

@@ -11,6 +11,8 @@
  */
 import { describe, it, expect } from "vitest";
 import type { createSessionAwareExecutor } from "../../../src/app/bootstrap/session-executor.js";
+import type { ResolveSandboxParams } from "../../../src/app/security/sandbox-resolver.js";
+import type { assembleSessionExecutor } from "../../../src/entrypoints/gateway/assembly/session-executor.js";
 import { makeSandboxOptions } from "../../helpers/sandbox-options.js";
 
 type SessionExecutorOptions = Parameters<typeof createSessionAwareExecutor>[0];
@@ -33,6 +35,32 @@ function _ty1c_withoutCodeCacheNames(): SessionExecutorOptions["sandbox"] {
   return rest;
 }
 
+function _ty1d_withoutMcpPort(): SessionExecutorOptions["sandbox"] {
+  const { mcpPort: _port, ...rest } = makeSandboxOptions("/base");
+  // @ts-expect-error TY-1d MCP 서버 포트는 필수다(T-2361) — 빠지면 셸이 그 포트에 연결할 수 있는 채 조립된다
+  return rest;
+}
+
+function _ty1e_nullMcpPort(): SessionExecutorOptions["sandbox"] {
+  // @ts-expect-error TY-1e Gateway 는 MCP 서버를 늘 연다 — 실행기는 "포트 없음"을 받지 않는다
+  return { ...makeSandboxOptions("/base"), mcpPort: null };
+}
+
+function _ty1f_resolverWithoutMcpPort(): ResolveSandboxParams {
+  // @ts-expect-error TY-1f 해석기에서도 필수다 — 실행기가 넘기는 것을 잊으면 컴파일되지 않는다
+  return stub() as Omit<ResolveSandboxParams, "mcpPort">;
+}
+
+type AssemblyInput = Parameters<typeof assembleSessionExecutor>[0];
+function _ty1g_assemblyWithoutMcpPort(): AssemblyInput {
+  // @ts-expect-error TY-1g Gateway 조립의 입력에서도 필수다
+  return stub() as Omit<AssemblyInput, "mcpPort">;
+}
+
+void _ty1d_withoutMcpPort;
+void _ty1e_nullMcpPort;
+void _ty1f_resolverWithoutMcpPort;
+void _ty1g_assemblyWithoutMcpPort;
 void _ty1c_withoutCodeCacheNames;
 void _ty1_withoutSandbox;
 void _ty1b_withSandbox;

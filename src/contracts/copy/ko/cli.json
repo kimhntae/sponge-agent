@@ -118,6 +118,7 @@
     "pendingMark": "✎ 초안",
     "approvalMark": "⚠ 승인 필요",
     "newerRecordMark": "⚠ 꺼짐(더 새 승인 기록)",
+    "projectUnmetMark": "⚠ 설정 필요",
     "builtinHeading": "── 내장 스킬 ──",
     "toggleHint": "Space: 내장 스킬 켜기/끄기",
     "legend": "[x] 켜짐 · [ ] 꺼짐 · [-] 설정 필요",
@@ -136,7 +137,9 @@
       "weekly-review-planning": "지난 한 주 돌아보기와 다음 주 계획"
     },
     "shadowedShared": "같은 이름의 공용 스킬이 대신 쓰임",
-    "shadowedProject": "같은 이름의 프로젝트 스킬이 대신 쓰임"
+    "shadowedProject": "같은 이름의 프로젝트 스킬이 대신 쓰임",
+    "shadowedSharedUnmet": "같은 이름의 공용 스킬에 가려짐 · 그 스킬은 설정이 필요해 쓰이지 않음",
+    "shadowedProjectUnmet": "같은 이름의 프로젝트 스킬에 가려짐 · 그 스킬은 설정이 필요해 쓰이지 않음"
   },
   "sessionPicker": {
     "title": "대화 선택 (↑↓ 탐색, Enter 옮겨 가기, Esc 취소)",
@@ -147,6 +150,7 @@
     "more": "… 위 {{above}}개 · 아래 {{below}}개"
   },
   "input": {
+    "removePicture": "줄 맨 앞에서 Backspace 로 떼기",
     "more": "… 위 {{above}}줄 · 아래 {{below}}줄"
   },
   "status": {
@@ -157,6 +161,12 @@
     "systemJobRunning": "⟳ 시스템 작업 중"
   },
   "repl": {
+    "pictureRejected": {
+      "format": "📎 {{name}} — PNG·JPEG 만 붙일 수 있어 붙이지 않았습니다.",
+      "size": "📎 {{name}} — 한 장은 {{max}}MB 까지라 붙이지 않았습니다.",
+      "count": "📎 {{name}} — 한 번에 {{max}}장까지라 붙이지 않았습니다.",
+      "unreadable": "📎 {{name}} — 파일을 읽지 못해 붙이지 않았습니다."
+    },
     "attemptRestart": "다음 모델로 다시 답합니다",
     "toolResultMissing": "(run이 끝나 결과를 받지 못했습니다)",
     "toolResultAttemptEnded": "(시도가 끝나 결과를 받지 못했습니다)",
@@ -232,6 +242,8 @@
     "passthrough": "등록되지 않은 /command는 그대로 모델에 전달됩니다."
   },
   "connection": {
+    "picturesNotDelivered": "사진이 전해지지 않았습니다 — Gateway 가 이전 버전입니다. sponge 를 다시 시작한 뒤 다시 보내세요.",
+    "picturesOwnerOnly": "직접 입력하는 대화가 아니라 사진은 빼고 글만 실행했습니다.",
     "connectTimeout": "WS 연결 타임아웃: {{url}}",
     "reconnected": "게이트웨이에 다시 연결됐습니다.",
     "lost": "게이트웨이 연결이 끊겼습니다 — 다시 연결하는 중입니다. 그동안 입력한 내용은 전달되지 않습니다.",

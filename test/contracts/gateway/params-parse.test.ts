@@ -4,6 +4,7 @@
  * handlers read but were never checked (`chat.send` models, `agent.identity.get` ids) are now checked.
  */
 import { describe, expect, it } from "vitest";
+import { jpeg, png } from "../../helpers/photo-bytes.js";
 import { parseAgentIdentityGetParams, parseAgentParams, parseAgentsCreateParams, parseAgentsListParams, parseAgentsUpdateParams, parseChatSendParams, parseSkillNewParams, parseConfigPatchParams, parseSessionsListParams, parseSessionsPatchParams } from "../../../src/contracts/gateway/params.js";
 
 describe("parse*Params — 읽은 값을 돌려준다 (T-033)", () => {
@@ -141,5 +142,105 @@ describe("parseSkillNewParams — skill.new (T-1189)", () => {
 
   it.each([[3], [null], [{}], [["a"]]])("T-2321 문자열이 아닌 purpose %j 는 거부한다", (purpose) => {
     expect(parseSkillNewParams({ sessionKey: "k", name: "a", purpose }).ok).toBe(false);
+  });
+});
+
+describe("chat.send 의 사진 (T-2394)", () => {
+  const LIMIT = 5_242_880;
+  const picture = (bytes: Buffer, mimeType = "image/jpeg"): { mimeType: string; data: string } => ({ mimeType, data: bytes.toString("base64") });
+  const good = picture(jpeg("좋은 사진 한 장의 바이트"));
+  const parse = (pictures: unknown, message: unknown = "뭐야?") => parseChatSendParams({ sessionKey: "k", message, pictures });
+
+  /** 거절되고, 이유에 보낸 값이 없다. */
+  function refusedReason(pictures: unknown, sent: readonly string[] = []): string {
+    const parsed = parse(pictures);
+    if (parsed.ok) throw new Error("거절되지 않았다");
+    for (const value of sent) expect(parsed.reason).not.toContain(value.slice(0, 16));
+    return parsed.reason;
+  }
+
+  it("P1 사진이 없거나 빈 배열이면 지금과 같고 pictures 키가 없다", () => {
+    expect(parseChatSendParams({ sessionKey: "k", message: "m" })).toStrictEqual({ ok: true, value: { sessionKey: "k", message: "m" } });
+    expect(parse([], "m")).toStrictEqual({ ok: true, value: { sessionKey: "k", message: "m" } });
+    for (const blank of ["", "  "]) {
+      expect(parseChatSendParams({ sessionKey: "k", message: blank })).toEqual({ ok: false, reason: "chat.send requires message" });
+      expect(parse([], blank)).toEqual({ ok: false, reason: "chat.send requires message" });
+    }
+  });
+
+  it.each(["뭐야?", "", "  "])("P2 사진이 있으면 글이 %j 여도 받고, 종류·바이트·순서를 그대로 돌려준다", (message) => {
+    const pictures = [good, picture(png("둘째"), "image/png")];
+    expect(parse(pictures, message)).toStrictEqual({ ok: true, value: { sessionKey: "k", message, pictures } });
+  });
+
+  it("P3 사진이 있어도 message 가 문자열이 아니면 거절한다", () => {
+    expect(parseChatSendParams({ sessionKey: "k", pictures: [good] }).ok).toBe(false);
+    expect(parse([good], 1).ok).toBe(false);
+  });
+
+  it("P4 10장까지 받고 11장은 거절한다", () => {
+    expect(parse(Array.from({ length: 10 }, () => good)).ok).toBe(true);
+    refusedReason(Array.from({ length: 11 }, () => good), [good.data]);
+  });
+
+  it("P5 디코드한 크기가 5MB 까지 받고 1바이트만 넘어도 거절한다", () => {
+    expect(parse([picture(jpeg("x", LIMIT))]).ok).toBe(true);
+    const over = picture(jpeg("x", LIMIT + 1));
+    expect(refusedReason([over], [over.data])).toContain("at most");
+    const far = picture(jpeg("x", LIMIT + 100));
+    expect(refusedReason([far], [far.data])).toContain("at most");
+  });
+
+  it.each([
+    ["pictures 가 null", null],
+    ["pictures 가 객체", { 0: good }],
+    ["pictures 가 문자열", "사진"],
+    ["원소가 null", [null]],
+    ["원소가 문자열", [good.data]],
+    ["data 없음", [{ mimeType: "image/jpeg" }]],
+    ["data 가 숫자", [{ mimeType: "image/jpeg", data: 1 }]],
+    ["mimeType 없음", [{ data: good.data }]],
+    ["image/gif", [{ ...good, mimeType: "image/gif" }]],
+    ["image/JPEG", [{ ...good, mimeType: "image/JPEG" }]],
+  ])("P6 모양이 틀리면 거절한다 — %s", (_label, pictures) => {
+    refusedReason(pictures, [good.data]);
+  });
+
+  it("C1 끼워 넣은 받은 파일은 넘기지 않는다 (T-2398)", () => {
+    const receivedFile = { id: "2026-12-28-0123456789abcdef", name: "a.pdf", type: "application/pdf", size: 1, shownAsPicture: false };
+    const parsed = parseChatSendParams({ sessionKey: "k", message: "봐", receivedFile });
+    expect(parsed.ok).toBe(true);
+    expect(JSON.stringify(parsed)).not.toContain("a.pdf");
+  });
+
+  it("P7 끼워 넣은 보관소 참조는 넘기지 않는다", () => {
+    const parsed = parse([{ ...good, id: "2026-12-24/01-02-03-004-0123abcd.jpg" }]);
+    expect(parsed.ok && parsed.value.pictures).toStrictEqual([good]);
+  });
+
+  const urlSafe = jpeg("\u00ff\u00fe>>??~~").toString("base64url");
+  it.each([
+    ["빈 글자", ""],
+    ["줄바꿈", `${good.data.slice(0, 8)}\n${good.data.slice(8)}`],
+    ["data: 머리", `data:image/jpeg;base64,${good.data}`],
+    ["URL-safe 글자", urlSafe],
+    ["패딩 빠짐", jpeg("1").toString("base64").replace(/=+$/, "")],
+    ["끝에 !", `${good.data}!`],
+  ])("P8 정확한 base64 가 아니면 거절한다 — %s", (_label, data) => {
+    refusedReason([{ mimeType: "image/jpeg", data }], data === "" ? [] : [data]);
+  });
+
+  it("P8 입력이 실제로 URL-safe 글자·패딩을 담고 있다", () => {
+    expect(urlSafe).toMatch(/[-_]/);
+    expect(jpeg("1").toString("base64")).toMatch(/=$/);
+  });
+
+  it.each([
+    ["png 라고 한 jpeg", picture(jpeg("가"), "image/png")],
+    ["jpeg 라고 한 png", picture(png("가"))],
+    ["둘 다 아닌 바이트", picture(Buffer.from("그림이 아닌 글자들입니다"))],
+    ["모르는 종류", { ...good, mimeType: "image/x-아무거나-적은-종류" }],
+  ])("P9 한 장이라도 틀리면 통째로 거절하고 몇 번째인지만 말한다 — %s", (_label, bad) => {
+    expect(refusedReason([good, bad, good], [good.data, bad.data, "x-아무거나"])).toMatch(/\b2\b/);
   });
 });

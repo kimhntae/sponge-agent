@@ -35,6 +35,10 @@ describe("visit-log 계약", () => {
     expect(isVisitLine(line)).toBe(true);
   });
 
+  it("T-1942 N1 blocked + no-answer 줄은 받는다", () => {
+    expect(isVisitLine({ ...LINE, outcome: "blocked", reason: "no-answer" })).toBe(true);
+  });
+
   it.each([
     ["window", { window: "incognito" }],
     ["run", { run: "cron" }],
@@ -53,15 +57,15 @@ describe("visit-log 계약", () => {
     expect(isVisitLine({ ...LINE, address })).toBe(false);
   });
 
-  it("V-05 다음 판(v:3) 줄은 거절", () => {
-    expect(isVisitLine({ ...LINE, v: 3 })).toBe(false);
+  it("V-05 다음 판(v:4) 줄은 거절", () => {
+    expect(isVisitLine({ ...LINE, v: 4 })).toBe(false);
   });
 
   it("R1 판정 라벨(이동 가드 노트·접근 판정의 거부 사유·주소 거부 사유)이 사유 목록에 모두 든다 — 라벨이 늘면 typecheck 가 깨진다", () => {
     expectTypeOf<GuardNote["kind"]>().toMatchTypeOf<VisitBlockReason>();
     expectTypeOf<Extract<BrowserAccessVerdict, { kind: "deny" }>["reason"]>().toMatchTypeOf<VisitBlockReason>();
     expectTypeOf<BrowserUrlRefusal>().toEqualTypeOf<VisitAddressReason>();
-    for (const reason of ["other-site", "inner", "new-tab-form", "user-denied", "approval-unavailable", "scheduled-page-limit"]) {
+    for (const reason of ["other-site", "inner", "new-tab-form", "user-denied", "no-answer", "approval-unavailable", "scheduled-page-limit"]) {
       expect(VISIT_BLOCK_REASONS).toContain(reason);
     }
   });
@@ -73,7 +77,7 @@ describe("방문 기록 줄 판 (T-1737)", () => {
     expect(isVisitLine(noV)).toBe(true);
   });
 
-  it("T-1737 C5 지금 판(v:2) 줄은 받는다", () => {
+  it("T-1737 C5 지금 판(v:3) 줄은 받는다", () => {
     expect(isVisitLine({ ...LINE, v: VISIT_LOG_VERSION })).toBe(true);
   });
 });
@@ -86,8 +90,8 @@ describe("누르기 줄 (spec PM-29, T-1859 C32–C34)", () => {
     press: { kind: "button", label: "다음", by: "session" },
   } as const;
 
-  it("PM-29 지금 판은 2 — 누르기 줄을 더하며 판을 올렸다", () => {
-    expect(VISIT_LOG_VERSION).toBe(2);
+  it("PM-29 지금 판은 3 — 누르기 줄(2판)과 답 없음(3판, T-1942)을 더하며 판을 올렸다", () => {
+    expect(VISIT_LOG_VERSION).toBe(3);
   });
 
   it("PM-29 누르기 줄은 묻지 않음·승인 둘 다 받는다 (C33)", () => {

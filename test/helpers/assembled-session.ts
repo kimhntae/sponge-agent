@@ -28,7 +28,11 @@ type Answer = Awaited<ReturnType<ApprovalPort["request"]>>;
  * 실행기 하나 — 같은 세션에서 여러 번 부를 수 있다. `call` 은 실행기가 조립한 run 입력으로 공급자가 부르는 그 함수
  * (`executeToolCall`)를, `callByMcp` 는 claudecode 의 길(실행기가 MCP 서버에 내주는 레지스트리)을 지난다.
  */
-export function makeAssembledSession(home: string, options: { answer?: Answer; bypass?: boolean; guideDir?: string; bundledSkillsDir?: string } = {}) {
+export function makeAssembledSession(home: string, options: {
+    answer?: Answer; bypass?: boolean; guideDir?: string; bundledSkillsDir?: string; tempZoneRoots?: readonly string[];
+    /** 소유자가 보낸 파일과 그 대화의 기록 — 있으면 `received_file` 이 등록된다(T-2409). */
+    received?: Pick<Parameters<typeof createSessionAwareExecutor>[0], "conversationRecords" | "receivedFiles">;
+  } = {}) {
   const logger = new InMemoryStructuredLogger();
   const request = vi.fn<ApprovalPort["request"]>(async () => options.answer ?? "once");
   const bypassStore = new SessionBypassStore();
@@ -47,7 +51,7 @@ export function makeAssembledSession(home: string, options: { answer?: Answer; b
       ...base,
       config: { denyRead: [path.join(home, "blocked")] },
       projects: { ...base.projects, projectDir: (project) => path.join(home, ".sponge", "projects", project) },
-      tempZoneRoots: [],
+      tempZoneRoots: options.tempZoneRoots ?? [],
       guideDir: options.guideDir ?? null,
       bundledSkillsDir: options.bundledSkillsDir ?? null,
     },
@@ -65,10 +69,11 @@ export function makeAssembledSession(home: string, options: { answer?: Answer; b
     channelConversationLabel: () => "Telegram",
     channelDrawsTables: () => false,
     ownerCommands: [],
+    ...options.received,
   });
   const deps = { model: "m", toolPolicy, logger };
 
-  const inRun = async (trust: SessionTrust, use: (attempt: AttemptInput) => Promise<ToolOutcome>): Promise<string> => {
+  const inRun = async (trust: SessionTrust, use: (attempt: AttemptInput) => Promise<Pick<ToolOutcome, "text">>, given: Partial<AttemptInput> = {}): Promise<string> => {
     let text = "";
     during = async (attempt) => {
       // 모델이 읽는 글만 본다 — `value` 는 같은 글의 원본이라 함께 세면 두 번이 된다.
@@ -86,6 +91,7 @@ export function makeAssembledSession(home: string, options: { answer?: Answer; b
       abortSignal: new AbortController().signal,
       isOwner: trust.trust === "live-owner",
       sessionTrust: trust,
+      ...given,
     });
     return text;
   };
@@ -94,6 +100,11 @@ export function makeAssembledSession(home: string, options: { answer?: Answer; b
     asked: () => request.mock.calls.length,
     requests: () => request.mock.calls.map(([asked]) => asked),
     shellManager,
+    /** 실행기가 조립해 라우터에 넘기는 입력을 그대로 받아 쓴다. `given` 은 런타임이 채우는 칸이다. */
+    withAttempt: (given: Partial<AttemptInput>, use: (attempt: AttemptInput) => Promise<string>, trust: SessionTrust = OWNER) =>
+      inRun(trust, async (attempt) => ({ text: await use(attempt) }), given),
+    callIn: (attempt: AttemptInput, name: string, input: Record<string, unknown>) =>
+      executeToolCall({ id: "t1", name, input }, attempt, attempt.abortSignal, deps),
     call: (name: string, input: Record<string, unknown>, trust: SessionTrust = OWNER) =>
       inRun(trust, (attempt) => executeToolCall({ id: "t1", name, input }, attempt, attempt.abortSignal, deps)),
     callByMcp: (name: string, input: Record<string, unknown>) =>

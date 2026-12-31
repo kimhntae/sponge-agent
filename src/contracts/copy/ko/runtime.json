@@ -7,8 +7,13 @@
   "sessionChangedDuringCompaction": "세션이 바뀌어 압축 결과를 적용하지 않았습니다",
   "compactWaitedForRun": "이 대화에서 진행 중이던 실행이 끝나기를 기다린 뒤 압축했습니다",
   "failover": "{{model}} 실패({{reason}}) → 다음 후보로",
+  "modelSubstituted": "{{primary}} 대신 {{model}} 모델이 답하고 있습니다 — {{primary}} 실패({{reason}})",
+  "modelSubstitutedNoReason": "{{primary}} 대신 {{model}} 모델이 답하고 있습니다",
+  "modelRestored": "{{model}} 모델이 다시 답합니다",
   "networkUnreachable": "네트워크에 연결하지 못했습니다 — 모델 서버에 닿지 않아 답을 받지 못했습니다",
   "authKeyRefused": "{{provider}} API 키가 맞지 않거나 만료됐습니다 — sponge setup 에서 키를 다시 넣어 주세요",
+  "authStoredKeyRefused": "{{provider}} API 키가 맞지 않거나 만료됐습니다 — 터미널에서 키를 다시 넣어 주세요: sponge secret set {{secret}}",
+  "keyUnreadable": "{{provider}} API 키를 보관한 곳을 읽지 못했습니다 — 키는 그대로 있습니다. 키체인이 잠겨 있으면 풀고 다시 보내 주세요. 자세한 내용은 sponge secret list",
   "authLoginRefused": "{{provider}} 로그인이 되어 있지 않거나 만료됐습니다 — 터미널에서 claude 를 실행해 다시 로그인해 주세요",
   "authServerRefused": "{{provider}} 서버가 인증을 요구하며 요청을 거절했습니다 — 서버의 인증 설정을 확인해 주세요",
   "authUnknownRefused": "모델 공급자가 인증을 거절했습니다 — 쓰는 모델의 공급자 설정을 확인해 주세요",
@@ -19,6 +24,14 @@
   "answerCutOffRefusal": "모델이 안전 판정으로 이 요청에 답하지 않았습니다 — 다른 표현으로 다시 요청해 주세요",
   "answerCutOffEmpty": "모델이 답을 쓰지 않고 끝났습니다 — 다시 요청하거나 \"계속\"이라고 보내세요",
   "answerCutOffIncompleteStream": "답이 끝까지 오지 않고 멈췄습니다 — 이어서 받으려면 \"계속\"이라고 보내세요",
+  "pictureMark": {
+    "other": "[사진 {{count}}장]"
+  },
+  "fileMark": "[파일 1개]",
+  "pdfUnreadable": "보관한 PDF 를 읽지 못했습니다 — PDF 없이 답했습니다",
+  "pdfUnseen": "지금 답한 모델({{model}})은 PDF 를 읽을 수 없습니다 — 파일은 보관했고, 글만 보고 답했습니다",
+  "pdfLeftToTool": "지금 답한 모델({{model}})에는 PDF 원본을 보낼 수 없습니다 — 파일은 보관했고, 도구로 열어 읽는 방법을 모델에 알렸습니다",
+  "pdfNotRead": "이번 PDF 는 답한 모델({{model}})이 읽지 못했습니다 — 암호가 걸렸거나, 깨졌거나, 너무 큰 파일일 수 있습니다. 글만 보고 답했습니다",
   "picturesUnreadable": "보관한 사진을 읽지 못했습니다 — 읽지 못한 사진은 빼고 전했습니다",
   "picturesUnseen": "지금 답한 모델({{model}})에는 사진을 전할 수 없습니다 — 글만 보고 답했습니다",
   "picturesNotDelivered": "이번 사진은 답한 모델({{model}})에 전하지 못했습니다 — 글만 보고 답했습니다"

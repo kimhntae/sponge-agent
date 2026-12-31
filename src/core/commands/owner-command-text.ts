@@ -150,6 +150,8 @@ function build(locale: Locale) {
           : fillTemplate(c.project.deleted, { name, archivedTo }),
       /** Shown while a new project's first run drafts its settings (CLI). */
       drafting: c.project.drafting,
+      /** Shown instead of `drafting` when the request for that draft did not go out (CLI, T-2424). */
+      draftNotRequested: c.project.draftNotRequested,
       /** Appended to a failed delete of the project the requesting chat is in. */
       switchFirstHint: c.project.switchFirstHint,
       /** Appended to a failed switch when the project does not exist. */
@@ -189,6 +191,9 @@ function build(locale: Locale) {
       /** Read-only lines for the shared and bundled skills the model also uses. */
       listShared: (name: string): string => fillTemplate(c.skills.listShared, { name }),
       listBundled: (name: string): string => fillTemplate(c.skills.listBundled, { name }),
+      /** A shared or project skill that is not used because a requirement is missing (`core/skills/unmet-skill-lines.ts`). */
+      listUnmet: (shared: boolean, name: string, missing: string): string =>
+        fillTemplate(shared ? c.skills.listUnmetShared : c.skills.listUnmetProject, { name, missing }),
       listPending: (count: number): string => fillTemplate(c.skills.listPending, { count }),
       /** The drafts header while a newer build's record is in place (T-1616): no approve command — it is refused. */
       listPendingNewer: (count: number): string => fillTemplate(c.skills.listPendingNewer, { count }),
@@ -212,6 +217,7 @@ function build(locale: Locale) {
        * `/skills` and setup read these too, so a switch is reported in the same words everywhere.
        */
       builtin: {
+        showOff: (name: string): string => fillTemplate(c.skills.builtin.showOff, { name }),
         listBuiltinOff: (name: string): string => fillTemplate(c.skills.builtin.listBuiltinOff, { name }),
         listBuiltinUnmet: (name: string, missing: string): string =>
           fillTemplate(c.skills.builtin.listBuiltinUnmet, { name, missing }),
@@ -224,6 +230,16 @@ function build(locale: Locale) {
         onButUnmet: (missing: string): string => fillTemplate(c.skills.builtin.onButUnmet, { missing }),
         switchShadowed: (shared: boolean, name: string): string =>
           fillTemplate(shared ? c.skills.builtin.switchShadowedShared : c.skills.builtin.switchShadowedProject, { name }),
+        listShadowUnmet: (shared: boolean, name: string, missing: string): string =>
+          fillTemplate(
+            shared ? c.skills.builtin.listShadowUnmetShared : c.skills.builtin.listShadowUnmetProject,
+            { name, missing },
+          ),
+        switchShadowUnmet: (shared: boolean, name: string, missing: string): string =>
+          fillTemplate(
+            shared ? c.skills.builtin.switchShadowUnmetShared : c.skills.builtin.switchShadowUnmetProject,
+            { name, missing },
+          ),
         cautionWebAccess: c.skills.builtin.cautionWebAccess,
       },
     },

@@ -142,7 +142,8 @@ describe("경로 선언 도달성 (Test C)", () => {
   it("경로를 인자로 받는 도구는 전부 선언 맵에 등록돼 있다", async () => {
     const assembled = await canonicalToolNames();
     const declared = assembled.filter(
-      (name) => declarePathsFor(name, {}, { workingDir: WD }) !== undefined,
+      // `received_file` 은 꺼낼 때만 경로를 가진다 — 입력 없는 호출은 목록이다(T-2409).
+      (name) => declarePathsFor(name, name === "received_file" ? { id: "x", copy_to: "a" } : {}, { workingDir: WD }) !== undefined,
     );
     expect([...declared].sort()).toEqual([...PATH_DECLARING_TOOL_NAMES].sort());
   });
@@ -363,6 +364,8 @@ describe("승인 → 실행 성질 (Test G, PA-4)", () => {
         return { path: p };
       case "move_file":
         return { from: p, to: path.join(path.dirname(p), "moved", "b.txt") };
+      case "received_file":
+        return { id: "x", copy_to: p };
       case "glob":
         return { pattern: "*", path: p };
       case "grep":
@@ -394,6 +397,7 @@ describe("승인 → 실행 성질 (Test G, PA-4)", () => {
       spongeDataDir: DATA,
       trust,
       gatewayPort: null,
+      mcpPort: null,
       guideDir: null,
       bundledSkillsDir: null,
       bypassOn: false,
@@ -572,6 +576,7 @@ describe("승인 → 실행 성질 (Test G, PA-4)", () => {
       trust: "deferred-owner",
       shellBackend: "macos-seatbelt",
       gatewayPort: null,
+      mcpPort: null,
       guideDir: null,
       bundledSkillsDir: null,
       bypassOn: false,

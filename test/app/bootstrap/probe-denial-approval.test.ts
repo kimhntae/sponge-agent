@@ -86,6 +86,7 @@ function common(logger: InMemoryStructuredLogger, gate: RecordingGate, request: 
     shellManager: {
       getOrCreate: () => fakeShell,
       consumeBoundaryRestart: () => false,
+      consumeWithdrawnRestart: () => false,
       consumeEndedRestart: () => false,
       consumeClosedRestart: () => false,
       runOnce: async (_kernel: unknown, command: string) => fakeShell.execute(command),

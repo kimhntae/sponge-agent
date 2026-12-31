@@ -1,16 +1,20 @@
 /**
  * adapters/channels/telegram/default-model-gate.ts
  *
- * Holds back a session's first message when the saved default model is no longer among the profiles, asks
- * the user to pick one, and runs the held message once they do (the mismatch is the profile accessor's
- * `defaultModelMismatch`; the first-message rule is core's `blockOnFirstMessage`).
+ * The model question of a chat, asked two ways:
+ * - `blocks`: holds back a session's first message when the saved default model is no longer among the
+ *   profiles, asks the user to pick one, and runs the held message once they do (the mismatch is the profile
+ *   accessor's `defaultModelMismatch`; the first-message rule is core's `blockOnFirstMessage`).
+ * - `show` (`/model`, owner 1:1 only): the current default model and the same list, with no message held.
+ *   Buttons, numbers, lifetime and the saved setting are the same. With nothing held, a picked model runs
+ *   nothing, and a message that is no answer closes the question without a notice (nothing was dropped).
  *
  * **No waiting inside the handler.** `blocks` holds the message (shared holder, reason `model-reselect`),
  * sends the question and returns at once. The answer is a later update: a button press (`pick`) or a text
  * reply (`answerText`). Awaiting the answer in the handler would keep that answer from being dispatched,
  * since grammY handles updates one at a time.
  *
- * **How the question ends.** Only the owner opens and answers it: the pick saves the global default model.
+ * **How the question ends** (of `blocks`; `show` differs only as said above). Only the owner opens and answers it: the pick saves the global default model.
  * A non-owner's button, number, text or command leaves the question and the held message untouched, and a
  * non-owner's first message is not asked at all (it runs on the fallback model, like a second message).
  * - A pick (button, or the number as text, also in a room with buttons): the model is saved, the buttons
@@ -31,11 +35,12 @@
 import { InlineKeyboard, type Api } from "grammy";
 import type { Locale } from "../../../contracts/config/locale.js";
 import type { RuntimeLike } from "../../../contracts/runtime.js";
+import { pickDefaultProfile } from "../../../core/models/default-profile.js";
 import { blockOnFirstMessage } from "../../../core/models/detect-default-model-mismatch.js";
 import { allowsInlineButtons, type InlineButtonPolicy } from "../../../core/routing/inline-button-policy.js";
 import type { StoreSessionKey } from "../../../core/routing/session-key.js";
 import { authorizeOwnerCommand } from "../../../core/security/owner-command-access.js";
-import { changeDefaultModel } from "../../../platform/config/model-config.js";
+import { changeDefaultModel, loadDefaultModel } from "../../../platform/config/model-config.js";
 import { channelCaller } from "./owner-command-parts.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 import type { ProfilesAccessor } from "../../../contracts/models/profiles-accessor.js";
@@ -100,6 +105,8 @@ export function mayChangeDefaultModel(from: { readonly ownerVerified: boolean; r
 type OpenQuestion = {
   readonly origin: ReselectOrigin;
   readonly offered: readonly string[];
+  /** Whether a message is held behind it (`blocks`). A `/model` question (`show`) holds none. */
+  readonly holdsMessage: boolean;
   /** Set once the question with buttons is sent: the message whose buttons are removed when it closes. */
   questionMessageId: number | undefined;
 };
@@ -112,9 +119,9 @@ export class DefaultModelGate {
     this.open = new PendingPrompts<OpenQuestion>({ nowMs: options.nowMs ?? Date.now });
   }
 
-  /** Whether this conversation has an open model question. */
+  /** Whether this conversation has an open model question, of either kind. */
   isPending(convKey: string): boolean {
-    return this.options.held.heldReason(convKey) === "model-reselect";
+    return this.openQuestion(convKey) !== undefined;
   }
 
   /**
@@ -124,7 +131,7 @@ export class DefaultModelGate {
    */
   async blocks(origin: ReselectOrigin, turn: HeldTurn): Promise<boolean> {
     if (!mayChangeDefaultModel(origin)) return false;
-    const { api, logger, text, profilesAccessor, configPath, held } = this.options;
+    const { logger, text, profilesAccessor, configPath, held } = this.options;
     if (!profilesAccessor || !configPath) return false;
     if (held.heldReason(origin.convKey) !== undefined || this.options.approvals.isPending(origin.sessionKey)) return false;
     const transcript = this.options.runtime.getSessionTranscript(origin.sessionKey);
@@ -141,29 +148,73 @@ export class DefaultModelGate {
     });
 
     const offered = profilesAccessor.pickerProfiles(profiles).map((p) => p.profileId);
+    try {
+      await this.ask(origin, offered, true, (list) => text.model.reselect(check.mismatch.savedProfileId, list));
+    } catch (err) {
+      // Nobody saw the question, so nobody can answer it: let the message run as usual.
+      held.drop(origin.convKey, "model-reselect");
+      logger?.warn("chat.default-model-mismatch-send_failed", { sessionKey: origin.sessionKey, error: errorMessage(err) });
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * `/model`: says the current default model and asks which one to use instead. Holds no message. The list is
+   * listed afresh first, as the CLI's `/model` does. A send failure is thrown to the update's boundary.
+   */
+  async show(origin: ReselectOrigin): Promise<void> {
+    const { text, profilesAccessor, configPath, logger } = this.options;
+    const caller = channelCaller(origin.ownerVerified, origin.isDirect, origin.sessionKey);
+    if (!authorizeOwnerCommand("model.choose", caller, {}).ok) {
+      await this.say(origin, text.model.chooseOwnerOnly);
+      return;
+    }
+    if (!profilesAccessor || !configPath) {
+      await this.say(origin, text.model.unavailable);
+      return;
+    }
+    await profilesAccessor.refreshForPicker();
+    const { profiles, defaultModelMismatch } = await profilesAccessor.getProfiles();
+    const offered = profilesAccessor.pickerProfiles(profiles).map((p) => p.profileId);
+    // The profile a run would use, by the same rule the accessor marks it with.
+    const current = pickDefaultProfile(profiles, await loadDefaultModel(configPath, logger ? { logger } : {}));
+    if (offered.length === 0 || current === undefined) {
+      await this.say(origin, text.model.unavailable);
+      return;
+    }
+    const gone = defaultModelMismatch.matched ? "" : `${text.model.savedGone(defaultModelMismatch.savedProfileId)}\n`;
+    await this.ask(origin, offered, false, (list) => `${gone}${text.model.choose(current.profileId, list)}`);
+  }
+
+  /** Opens this conversation's one question and sends it. An earlier one is closed; a failed send takes it back. */
+  private async ask(
+    origin: ReselectOrigin,
+    offered: readonly string[],
+    holdsMessage: boolean,
+    body: (list: string) => string,
+  ): Promise<void> {
     const list = offered.map((id, i) => `${i + 1}. ${id}`).join("\n");
+    const earlier = this.open.find((q) => q.origin.convKey === origin.convKey)?.value;
     // Registered before sending, so a reply racing the send still finds the question.
-    const question: OpenQuestion = { origin, offered, questionMessageId: undefined };
+    const question: OpenQuestion = { origin, offered, holdsMessage, questionMessageId: undefined };
     this.open.dropWhere((q) => q.origin.convKey === origin.convKey);
     const token = this.open.open(question);
+    if (earlier) await this.removeButtons(earlier);
     const keyboard = allowsInlineButtons(this.options.inlineButtons)
       ? offered.reduce((kb, id, i) => kb.text(id, `mdl:pick:${token}:${i + 1}`).row(), new InlineKeyboard())
       : undefined;
     let sent: { message_id: number };
     try {
-      sent = await sendToDestination(api, origin, text.model.reselect(check.mismatch.savedProfileId, list), {
+      sent = await sendToDestination(this.options.api, origin, body(list), {
         ...(keyboard ? { reply_markup: keyboard } : {}),
       });
     } catch (err) {
-      // Nobody saw the question, so nobody can answer it: take it back and let the message run as usual.
       this.open.dropWhere((q) => q === question);
-      held.drop(origin.convKey, "model-reselect");
-      logger?.warn("chat.default-model-mismatch-send_failed", { sessionKey: origin.sessionKey, error: errorMessage(err) });
-      return false;
+      throw err;
     }
     // Only a question with buttons has anything to remove later.
     if (keyboard) question.questionMessageId = sent.message_id;
-    return true;
   }
 
   /** A text reply in a conversation that may have an open question. See the header for each outcome. */
@@ -177,7 +228,8 @@ export class DefaultModelGate {
         return (await this.choose(convKey, question, index)) === "picked" ? "picked" : "consumed";
       }
       await this.close(convKey, question);
-      await this.say(question.origin, this.options.text.model.notRecognized);
+      const { model } = this.options.text;
+      await this.say(question.origin, question.holdsMessage ? model.notRecognized : model.chooseNotRecognized);
       return "consumed";
     }
     await this.closeByMessage(convKey);
@@ -189,7 +241,7 @@ export class DefaultModelGate {
     const question = this.openQuestion(convKey);
     if (!question) return;
     await this.close(convKey, question);
-    await this.say(question.origin, this.options.text.model.closedByMessage);
+    if (question.holdsMessage) await this.say(question.origin, this.options.text.model.closedByMessage);
   }
 
   /**
@@ -209,14 +261,15 @@ export class DefaultModelGate {
     const question = this.openQuestion(convKey);
     if (!question) return false;
     await this.close(convKey, question);
-    await this.say(question.origin, this.options.text.model.cancelled);
+    const { model } = this.options.text;
+    await this.say(question.origin, question.holdsMessage ? model.cancelled : model.chooseCancelled);
     return true;
   }
 
   /** The open question of this conversation, dropping a stale record whose held message is gone. */
   private openQuestion(convKey: string): OpenQuestion | undefined {
     const question = this.open.find((q) => q.origin.convKey === convKey)?.value;
-    if (question && !this.isPending(convKey)) {
+    if (question?.holdsMessage && this.options.held.heldReason(convKey) !== "model-reselect") {
       this.open.dropWhere((q) => q === question);
       return undefined;
     }
@@ -227,22 +280,27 @@ export class DefaultModelGate {
     const { logger, configPath, held } = this.options;
     const profileId = question.offered[position - 1];
     // Taken before the save, so a second press or reply that arrives meanwhile finds nothing to run.
-    const turn = held.release(convKey, "model-reselect");
+    const turn = question.holdsMessage ? held.release(convKey, "model-reselect") : undefined;
     this.open.dropWhere((q) => q === question);
-    if (profileId === undefined || turn === undefined || configPath === undefined) return "failed";
+    if (profileId === undefined || (question.holdsMessage && turn === undefined) || configPath === undefined) return "failed";
     await this.removeButtons(question);
     const change = await changeDefaultModel(configPath, profileId, { ...(logger ? { logger } : {}), locale: this.options.locale });
     if (!change.ok) {
       await this.say(question.origin, `⚠️ ${change.text}`);
       return "failed";
     }
-    await this.say(question.origin, this.options.text.model.saved(profileId));
-    await this.options.resume(question.origin, turn);
+    const { model } = this.options.text;
+    if (turn === undefined) {
+      await this.say(question.origin, model.changed(profileId));
+    } else {
+      await this.say(question.origin, model.saved(profileId));
+      await this.options.resume(question.origin, turn);
+    }
     return "picked";
   }
 
   private async close(convKey: string, question: OpenQuestion): Promise<void> {
-    this.options.held.drop(convKey, "model-reselect");
+    if (question.holdsMessage) this.options.held.drop(convKey, "model-reselect");
     this.open.dropWhere((q) => q === question);
     await this.removeButtons(question);
   }

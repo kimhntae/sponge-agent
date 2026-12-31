@@ -142,7 +142,9 @@ export function claudeSandboxSettings(
       // Uses `deniedDomains`. Unlike `allowedDomains`, it overrides both auto mode's per-command
       // self-declarations and broad allowedDomains wildcards (official docs, gateway-loopback-from-sandbox
       // §2). With no port (empty list) this key is not emitted at all — no regression. Every port in the list (the
-      // gateway's and the browser control ports, T-046) gets the same two entries, in list order.
+      // gateway's, the MCP server's and the browser control ports, T-046) gets the same two entries, in list order.
+      // `claude` itself connects to the MCP port, and this key does not stop it: with its own MCP port denied, the CLI
+      // still connected and called a tool (measured on macOS, Claude Code 2.1.358, 2026-12-29, T-2361).
       ...(spec.denyOutboundPorts.length > 0
         ? { network: { deniedDomains: spec.denyOutboundPorts.flatMap((port) => [`127.0.0.1:${port}`, `[::1]:${port}`]) } }
         : {}),

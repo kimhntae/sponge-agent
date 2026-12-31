@@ -77,12 +77,12 @@ describe("T-1555 checkConfigSecrets 문구가 설정 언어를 따른다", () =>
         severity: "warning",
         message: "Plain-text credential (anthropic_api_key) detected in config",
         path: PATH,
-        remediation: "The config file is where keys and tokens belong. Keep /cfg/sponge.config.json readable only by you (mode 600), and leave it out of backups and anything you share.",
+        remediation: "Running `sponge setup` again moves provider, Telegram and search keys to the secret store and removes them from the config file. Until then, and for any other value, keep /cfg/sponge.config.json readable only by you (mode 600), and leave it out of backups and anything you share.",
       },
     ]);
     const generic = checkConfigSecrets(C2, PATH, "en", false)[0]!;
     expect(generic.message).toBe("Plain-text credential (aws_access_key) detected in config");
-    expect(generic.remediation).toBe("The config file is where keys and tokens belong. Keep /cfg/sponge.config.json readable only by you (mode 600), and leave it out of backups and anything you share.");
+    expect(generic.remediation).toBe("Running `sponge setup` again moves provider, Telegram and search keys to the secret store and removes them from the config file. Until then, and for any other value, keep /cfg/sponge.config.json readable only by you (mode 600), and leave it out of backups and anything you share.");
   });
 
   it("T-1555 SA-2 ko 는 message·remediation 이 en 과 다르고 한글이다", () => {
@@ -304,7 +304,7 @@ describe("T-2329 등급과 안내는 설정 파일에 남이 닿는지로만 정
     }
   });
 
-  // T-2338 — what the advice says. The user docs say the config file is where keys go, so it never sends them elsewhere.
+  // T-2338 — what the advice says. T-2433: `sponge setup` moves the keys; env vars are never the advice.
   describe("T-2338 안내", () => {
     const advice = (locale: "ko" | "en", exposed: boolean): string[] => {
       const all = CONFIGS.map(([, config]) => checkConfigSecrets(config, PATH, locale, exposed)[0]!.remediation!);

@@ -14,6 +14,13 @@ export const ProfileStateSchema = Type.Object({
   errorCount: Type.Number(),
   cooldownUntil: Type.Optional(Type.Number()),
   billingCooldownUntil: Type.Optional(Type.Number()),
+  /**
+   * Why the model failed last (a `FailoverReason` value, open so a newer build's value stays readable). A run that
+   * skips the model during its cooldown tells the user this reason (T-2403). A success leaves it: it is only read
+   * while the model is cooled down. Absent when the reason is not known: an unclassified
+   * failure, or a file written before the field existed.
+   */
+  lastFailureReason: Type.Optional(Type.String()),
 });
 /** Persisted per-profile usage state. */
 export type ProfileState = Static<typeof ProfileStateSchema>;

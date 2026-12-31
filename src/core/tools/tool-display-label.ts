@@ -73,6 +73,11 @@ const DISPLAY_FIELDS: Readonly<Record<string, Extractor>> = {
     if (from === undefined || to === undefined) return undefined;
     return `${displayPath(from, ctx.workspaceRoot)} → ${displayPath(to, ctx.workspaceRoot)}`;
   },
+  // Only a copy says where it goes; the id of a read tells the user nothing.
+  received_file: (args, ctx) => {
+    const to = str(args["copy_to"]);
+    return to === undefined ? undefined : `→ ${displayPath(to, ctx.workspaceRoot)}`;
+  },
   glob: (args) => quoted(str(args["pattern"])),
   grep: (args) => quoted(str(args["pattern"])),
   bash: (args) => {

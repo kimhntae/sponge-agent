@@ -388,3 +388,18 @@ describe("T-1683 보관함 표시 — inbox.show 는 검증된 소유자의 1:1 
     }
   });
 });
+
+describe("T-2400 `/model` 열기 — model.choose 는 소유자 1:1", () => {
+  it("P1·P2 소유자 1:1 은 토픽이어도 통과한다", () => {
+    expect(authorizeOwnerCommand("model.choose", TG_OWNER_DM, {})).toEqual({ ok: true });
+    expect(authorizeOwnerCommand("model.choose", TG_OWNER_DM, { forumTopic: true })).toEqual({ ok: true });
+  });
+
+  it.each(TG_OTHERS)("P3 %s 는 caller 거절", (_name, caller) => {
+    expect(authorizeOwnerCommand("model.choose", caller, {})).toEqual({ ok: false, denial: "caller" });
+  });
+
+  it("P4 gateway 연결은 받지 않는다 — CLI 는 model.default 다", () => {
+    expect(authorizeOwnerCommand("model.choose", RPC, {}).ok).toBe(false);
+  });
+});

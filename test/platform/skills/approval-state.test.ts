@@ -17,6 +17,7 @@ import { fillTemplate } from "../../../src/core/text/template.js";
 import { makeTempDir, cleanupDir } from "../../helpers/temp-dir.js";
 import { toolRegistryForTest } from "../../helpers/test-tool-registry.js";
 import { testApprovalsFileFor } from "../../helpers/skill-approvals.js";
+import { seedDraft } from "../../helpers/skill-draft-seed.js";
 
 const newSkillStatusToolRegistry = (...args: Parameters<typeof createSkillStatusTool>) =>
   toolRegistryForTest([createSkillStatusTool(...args)]);
@@ -81,7 +82,7 @@ describe("readSkillApprovalState — 상태 넷 (T-1179 D6)", () => {
   });
 
   it("SC-07 초안만 → draft_pending", () => {
-    store.writeDraft(root, "collect", SKILL);
+    seedDraft(root, "collect", SKILL);
     expect(read()).toBe("draft_pending");
   });
 
@@ -100,7 +101,7 @@ describe("같은 픽스처에서 로더·/skills list·skill_status 의 결론�
       userSkillsDir: path.join(base, "user"),
       projectSkillsDir: root,
     });
-    const service = new SkillDraftService({ eligibleSkills: async () => [], locale: "ko", draftStore: store, skillsRootFor: () => root });
+    const service = new SkillDraftService({ eligibleSkills: async () => [], unmetSkills: async () => [], unusedBuiltin: async () => undefined, locale: "ko", draftStore: store, skillsRootFor: () => root });
     const listed = service.list(SESSION);
     if (!listed.ok) throw new Error("list failed");
     const status = newSkillStatusToolRegistry({ skillLoader: loader, approvalStore: store, skillsRoot: root });
@@ -125,7 +126,7 @@ describe("같은 픽스처에서 로더·/skills list·skill_status 의 결론�
   });
 
   it("SC-07 draft_pending — 로드 안 됨 · 목록 경고 없음 · draftPending 문장", async () => {
-    store.writeDraft(root, "collect", SKILL);
+    seedDraft(root, "collect", SKILL);
     expect(await conclusions()).toEqual({ loaded: false, needsApproval: false, status: sentence(copy.draftPending) });
   });
 
@@ -183,7 +184,7 @@ describe("readSkillApprovalState — 더 새 기록 (T-1616 D2)", () => {
   it("활성 폴더 + 더 새 기록 → record_newer, 초안만 → draft_pending, 아무것도 없음 → none", () => {
     writeRecord(NEWER);
     expect(read()).toBe("none");
-    store.writeDraft(root, "collect", SKILL);
+    seedDraft(root, "collect", SKILL);
     expect(read()).toBe("draft_pending");
     writeActive();
     expect(read()).toBe("record_newer");
@@ -198,7 +199,7 @@ describe("readSkillApprovalState — 더 새 기록 (T-1616 D2)", () => {
       userSkillsDir: path.join(base, "user"),
       projectSkillsDir: root,
     });
-    const service = new SkillDraftService({ eligibleSkills: async () => [], locale: "ko", draftStore: store, skillsRootFor: () => root });
+    const service = new SkillDraftService({ eligibleSkills: async () => [], unmetSkills: async () => [], unusedBuiltin: async () => undefined, locale: "ko", draftStore: store, skillsRootFor: () => root });
     const listed = service.list(SESSION);
     if (!listed.ok) throw new Error("list failed");
     const status = newSkillStatusToolRegistry({ skillLoader: loader, approvalStore: store, skillsRoot: root });

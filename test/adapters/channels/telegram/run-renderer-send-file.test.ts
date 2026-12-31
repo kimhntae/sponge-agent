@@ -2,12 +2,15 @@
  * T-1863 — `send_file` on Telegram: the run's own chat and topic (`sendFileForRun`), a picture through `sendPhoto`, the
  * rest through `sendDocument`, and the sender's one upload place (`TelegramSender.sendFile`, also what `sendFileTo` uses).
  */
-import { describe, it, expect, vi } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { afterAll, beforeAll, describe, it, expect, vi } from "vitest";
 import { InputFile } from "grammy";
 import { TelegramRunRenderer, type RunTarget } from "../../../../src/adapters/channels/telegram/run-renderer.js";
 import { TelegramSender } from "../../../../src/adapters/channels/telegram/telegram-sender.js";
 import { telegramText } from "../../../../src/adapters/channels/telegram/telegram-text.js";
 import type { OutgoingFile } from "../../../../src/contracts/channels/file-send.js";
+import { cleanupDir, makeTempDir } from "../../../helpers/temp-dir.js";
 
 function makeApi() {
   let nextId = 100;
@@ -35,8 +38,14 @@ function makeRenderer() {
   return { api, renderer };
 }
 
-const photo: OutgoingFile = { path: "/p/shot.png", name: "shot.png", kind: "photo" };
-const doc: OutgoingFile = { path: "/p/report.pdf", name: "report.pdf", kind: "document", caption: "이번 주 보고서" };
+// The sender reads the file itself (T-2437), so the files are real.
+const dir = fs.realpathSync.native(makeTempDir("sponge-send-file-"));
+const photo: OutgoingFile = { path: path.join(dir, "shot.png"), name: "shot.png", kind: "photo" };
+const doc: OutgoingFile = { path: path.join(dir, "report.pdf"), name: "report.pdf", kind: "document", caption: "이번 주 보고서" };
+beforeAll(() => {
+  for (const file of [photo, doc]) fs.writeFileSync(file.path, file.name);
+});
+afterAll(() => cleanupDir(dir));
 const target = (topicId: number | undefined): RunTarget => ({
   chatId: 7,
   topicId,

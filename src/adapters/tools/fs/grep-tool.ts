@@ -21,11 +21,13 @@ import {
   MAX_SCANNED_ENTRIES,
   looksBinary,
   personalLayerExclusion,
+  judgedPath,
   toAbsolute,
   walkFiles,
   lexicalPath,
   type WalkToolOptions,
 } from "./shared.js";
+import { READ_NO_LINK, linkFreeAccess } from "../../../platform/fs/link-free-path.js";
 import { defineTool, implementTool } from "../define-tool.js";
 import { anchoredPatternError, compileGlob, splitAnchoredGlob, type AnchoredGlob } from "./glob-pattern.js";
 
@@ -68,6 +70,17 @@ export const declareGrepPaths =
     return [{ path: toAbsolute(workingDir, target), mode: "read", asWritten: lexicalPath(workingDir, target) }];
   };
 
+/** The file's text, or `undefined` when it is over the size limit. */
+async function readSearchable(opened: string): Promise<string | undefined> {
+  const handle = await fs.promises.open(opened, READ_NO_LINK);
+  try {
+    const { size } = await handle.stat();
+    return size > MAX_FILE_BYTES ? undefined : await handle.readFile("utf-8");
+  } finally {
+    await handle.close();
+  }
+}
+
 export function createGrepTool(options: WalkToolOptions): Tool {
   const { workingDir, logger, getTrust, getBoundary } = options;
   return implementTool(GREP_TOOL, {
@@ -91,7 +104,7 @@ export function createGrepTool(options: WalkToolOptions): Tool {
             ? compileGlob(parsed.glob)
             : undefined;
 
-      const root = toAbsolute(workingDir, searchTarget(split, parsed.path));
+      const root = judgedPath(hooks, "read", () => toAbsolute(workingDir, searchTarget(split, parsed.path)));
       const limit = parsed.limit ?? DEFAULT_RESULT_LIMIT;
       const exclude = personalLayerExclusion(getTrust);
       let sealedSkipped = 0;
@@ -105,20 +118,20 @@ export function createGrepTool(options: WalkToolOptions): Tool {
 
       const matches: Array<{ readonly mark: string; readonly line: string }> = [];
       let scannedFiles = 0;
+      const links = await linkFreeAccess();
       for (const file of files) {
         if (matches.length >= limit) break;
         const relative = path.relative(root, file);
         if (globMatcher && !globMatcher.match(relative)) continue;
 
-        let content: string;
+        let content: string | undefined;
         try {
-          const stat = await fs.promises.stat(file);
-          if (stat.size > MAX_FILE_BYTES) continue;
-          content = await fs.promises.readFile(file, "utf-8");
+          content = await links.atPath(file, readSearchable);
         } catch {
-          // No permission, or the file vanished in a race — skip only this file.
+          // No permission, or the file vanished or became a link in a race — skip only this file.
           continue;
         }
+        if (content === undefined) continue;
         if (looksBinary(content.slice(0, 4096))) continue;
         scannedFiles++;
 

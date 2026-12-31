@@ -19,6 +19,7 @@ export type {
   SearchExtras,
   SearchRunParams,
   SearchOutcome,
+  StoredSearchKeys,
   SearchAvailabilityContext,
   WebSearchConfig,
   WebSearchHit,

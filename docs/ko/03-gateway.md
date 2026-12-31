@@ -56,7 +56,7 @@ Gateway는 1분마다 시스템 작업 — 매일 00:05 일일 요약, 월요일
 
 `sponge setup`은 채널 설정 뒤에 실행 방식을 묻습니다. 미리 골라져 있는 값은 이렇게 정해집니다: 이미 서비스가 등록돼 있으면 상시 모드, 아니면 Telegram을 켰을 때 상시 모드·그 외에는 세션 모드.
 
-이미 설정이 있으면 `sponge setup`은 그 설정에서 시작합니다 — 공급자·기본 모델·도구·내장 스킬·Telegram이 선택된 채로 뜨고, API 키·봇 토큰·검색 키는 값을 보이지 않고 `설정됨 — 그대로 두려면 Enter`로 나옵니다(Enter면 유지, 새 값을 입력하면 교체). Telegram 토큰을 바꾸지 않았고 owner가 이미 저장돼 있으면 owner 확인 단계는 건너뜁니다. 위자드가 다루지 않는 설정(Telegram `inlineButtons`, `enabled: false`로 꺼 둔 공급자, 그 밖의 도구·채널 설정)은 다시 돌려도 지워지지 않습니다.
+이미 설정이 있으면 `sponge setup`은 그 설정에서 시작합니다 — 공급자·기본 모델·도구·내장 스킬·Telegram이 선택된 채로 뜨고, API 키·봇 토큰·검색 키는 값을 보이지 않고 `설정됨 — 그대로 두려면 Enter`로 나옵니다(Enter면 유지, 새 값을 입력하면 교체). Telegram 토큰을 바꾸지 않았고 owner가 이미 저장돼 있으면 owner 확인 단계는 건너뜁니다. 위자드가 다루지 않는 설정(Telegram `inlineButtons`, `enabled: false`로 꺼 둔 공급자, 그 밖의 도구·채널 설정)은 다시 돌려도 지워지지 않습니다. [보관한 키](01-installation.md#비밀-값-보관-sponge-secret)도 같은 모양으로 나오며, 설정 파일에 남아 있던 키는 저장할 때 보관 자리로 [옮깁니다](01-installation.md#sponge-setup-이-키를-옮길-때).
 
 | 고른 것 | 지금 상태 | setup이 하는 일 |
 |---|---|---|
@@ -190,7 +190,7 @@ sponge gateway uninstall   # 중지하고 제거
 - **다른 데이터 폴더의 등록은 바꾸지 않습니다**: 서비스는 계정에 하나뿐입니다. 이미 등록된 서비스가 다른 데이터 폴더(`SPONGE_DATA_DIR`)의 Gateway면 `install`·`uninstall`은 아무것도 바꾸지 않고 그 서비스의 데이터 폴더·포트·정의 파일을 알린 뒤 종료 코드 1로 끝납니다(아무것도 종료하지 않습니다). 그래도 바꾸려면 `--force`를 붙이세요(`sponge gateway install --force`). `sponge setup`에서 상시 모드를 골랐을 때도 같은 안내로 멈춥니다. 같은 데이터 폴더에서 `PORT`만 바꾼 재설치는 그대로 덮어씁니다.
 - **응답 확인**: 등록한 뒤 Gateway가 실제로 응답하는지 기다려 확인합니다. 응답이 없으면 종료 코드 1로 끝나며 `daemon.log` 경로와 등록을 되돌리는 방법(`sponge gateway uninstall`)을 알려 줍니다(서비스 등록은 그대로 남습니다). `sponge setup`에서 상시 모드를 골랐을 때도 같습니다.
 - **macOS 보호 폴더**: sponge가 `~/Documents`·`~/Desktop`·`~/Downloads` 아래에 있으면 서비스로 뜬 node가 보이지 않는 권한 창에서 멈춰 응답하지 않을 수 있습니다. 위 응답 확인이 실패하고 설치 위치가 그 아래면 원인 후보로 안내합니다 — sponge를 보호 폴더 밖(예: `~/sponge`)으로 옮겨 다시 설치하거나, 시스템 설정 → 개인정보 보호 및 보안 → 전체 디스크 접근 권한에 node를 추가하세요.
-- **환경변수**: `SPONGE_DATA_DIR`·`PORT`·`PATH`만 install 시점의 셸 값이 서비스 정의에 들어갑니다. `SPONGE_DATA_DIR` 가 상대 경로면 명령을 친 폴더 기준의 절대 경로로 바꿔 적습니다. **API 키는 전달되지 않습니다** — `sponge setup`이 저장한 `~/.sponge/config/sponge.config.json`의 키가 쓰입니다(셸에만 export한 키는 서비스가 못 봅니다).
+- **환경변수**: `SPONGE_DATA_DIR`·`PORT`·`PATH`만 install 시점의 셸 값이 서비스 정의에 들어갑니다. `SPONGE_DATA_DIR` 가 상대 경로면 명령을 친 폴더 기준의 절대 경로로 바꿔 적습니다. **셸의 API 키는 전달되지 않습니다** — [`sponge setup`이나 `sponge secret`으로 보관한 값](01-installation.md#비밀-값-보관-sponge-secret), 또는 `~/.sponge/config/sponge.config.json`에 남은 키가 쓰입니다(셸에만 export한 키는 서비스가 못 봅니다).
 - **로그**: 부트 실패는 `~/.sponge/logs/daemon.log`, 평소 구조화 로그는 기존 `gateway.log`.
 - **갱신**: node 경로(nvm 등)·설치 위치·`PORT`가 바뀌면 `sponge gateway install`을 다시 실행하세요(멱등 — 덮어쓰고 재시작합니다). sponge를 새 버전으로 올린 뒤 `sponge gateway status`가 정의가 다르다고 알릴 때도 같습니다 — 다시 등록하기 전까지 서비스는 옛 정의로 뜨고, 새 버전이 서비스 기동에 더한 보호를 받지 못합니다. 서비스가 안 뜨면 먼저 `daemon.log`를 보세요.
 - `sponge chat`은 이 데이터 디렉토리의 Gateway가 응답하면 그대로 붙고, 상시 모드에서 꺼져 있으면 서비스를 시작한 뒤 붙습니다. 서비스를 불필요하게 다시 시작하지 않습니다.

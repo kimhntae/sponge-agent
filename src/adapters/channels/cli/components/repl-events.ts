@@ -5,6 +5,7 @@
  * argument tuple. Both sides type their `emit`/`on` through this map, so a renamed event or a changed argument is a
  * compile error on both ends instead of a silent no-op subscription.
  */
+import type { Outgoing } from "../outgoing.js";
 import type { EventEmitter } from "node:events";
 import type { ModelProfileEntry, PermissionChallengeParams } from "../../../../contracts/gateway/payloads.js";
 import type { SessionTrust } from "../../../../contracts/projects/context.js";
@@ -23,7 +24,7 @@ export type DefaultModelMismatchBlockedPayload = {
   savedProfileId: string;
   fallbackProfileId: string;
   profiles: ModelProfileEntry[];
-  originalMessage: string;
+  originalMessage: Outgoing;
 };
 
 export type ReplEvents = {
@@ -37,7 +38,7 @@ export type ReplEvents = {
   runEnd: [runId: string, status: "completed" | "failed" | "aborted", summary: RunEndSummary | undefined, error: string | undefined];
   /** Output of a running `!command` so far; `null` once it has ended (T-1067). */
   shellProgress: [text: string | null];
-  systemMessage: [text: string, severity: "info" | "warning" | undefined, toolResultText: string | undefined];
+  systemMessage: [text: string, severity: "info" | "warning" | undefined, toolResultText: string | undefined, afterAnswer?: true | undefined];
   thinkingChunk: [text: string];
   thinkingDone: [];
   permissionChallenge: [requestId: string, challenge: PermissionChallengeParams];

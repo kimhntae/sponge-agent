@@ -12,9 +12,12 @@ import { NARROWEST_TRUST, type SessionTrust } from "../../../contracts/projects/
 import { personalReadAllowed } from "../../../core/projects/personal-layer.js";
 import { decidePathTier, hasSealBelow } from "../../../core/security/path-tier.js";
 import type { PathBoundary } from "../../../contracts/security/path-tier.js";
+import type { PathAccessMode } from "../../../contracts/security/path-access.js";
+import type { ToolCallHooks } from "../../../contracts/tools/registry.js";
 import { touchesPrivateFilePath } from "../../../core/projects/write-guard.js";
 import { isWithin } from "../../../core/security/path-boundary.js";
-import { errorCode } from "../../../contracts/errors.js";
+import { errorCode, hasErrorCode } from "../../../contracts/errors.js";
+import { linkFreeAccess } from "../../../platform/fs/link-free-path.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 import { ordinaryName, processRelativeHop, realpathOrSelf, realpathParentOrSelf } from "../../../platform/sandbox/normalize.js";
 
@@ -27,8 +30,8 @@ export const DEFAULT_RESULT_LIMIT = 100;
  * Makes a path relative to `workingDir` absolute and resolves symlinks.
  *
  * `~` and `~/…` are first expanded to the home directory (`expandHomePrefix`). The home directory
- * is obtained here via `os.homedir()`. Declarers and tool execution both use **this one function**,
- * so the two bases cannot diverge. The extra arguments exist for test injection.
+ * is obtained here via `os.homedir()`. Only declarers call this for a judged call; the tool then acts on their answer
+ * (`judgedPath`). The extra arguments exist for test injection.
  *
  * Symlinks are resolved here (adapters) because `realpathSync` is IO and cannot live in `core`.
  * A path that does not exist yet is resolved as far as it goes, through links that point to nothing yet
@@ -62,11 +65,25 @@ export function lexicalPath(workingDir: string, target: string, homeDir: string 
  * deleted** — a boundary escape. Parent normalization (e.g. macOS `/var` → `/private/var`) must stay so the
  * boundary comparison matches.
  *
- * Declarers and tool execution **must both use this one function**, so the decided path
- * equals the executed path.
+ * Like `toAbsolute`, its answer is what the policy judges and what the tool then removes (`judgedPath`).
  */
 export function toDeletionTarget(workingDir: string, target: string, homeDir: string = os.homedir()): string {
   return realpathParentOrSelf(lexicalPath(workingDir, target, homeDir));
+}
+
+/**
+ * The path a call acts on: the one the policy judged, not the model's text resolved once more — between the two, while an
+ * approval window is open or in a moment nobody sees, the agent's shell can turn a link into a sealed zone (T-2423, spec
+ * PM-06). The path has no link in it, and the tool opens it so that one put there since fails the operation
+ * (`platform/fs/link-free-path.ts`).
+ *
+ * `resolve` answers only when nothing was judged (a tool called directly). A judged call without this access is refused.
+ */
+export function judgedPath(hooks: ToolCallHooks | undefined, mode: PathAccessMode, resolve: () => string): string {
+  if (hooks?.judgedPaths === undefined) return resolve();
+  const judged = hooks.judgedPaths.find((access) => access.mode === mode);
+  if (judged === undefined) throw new Error(`no path was judged for this ${mode}`);
+  return judged.path;
 }
 
 /** What the two search tools (`glob`, `grep`) are built with. */
@@ -133,6 +150,9 @@ export function personalLayerExclusion(
  * A walk joins names itself, so above the macOS data volume it meets files under a name the boundary does not use
  * (`/System/Volumes/Data/Users/…`). Every judgment is made on the ordinary name (T-2064); the result keeps the walked
  * one, because the callers match patterns relative to the start folder.
+ *
+ * No folder is read through a link that appeared on its way (`link-free-path.ts`). For the start folder that is an error,
+ * not an empty list: it was there when it was judged. Below it, the folder is left out like one that vanished.
  */
 export async function walkFiles(options: WalkOptions): Promise<string[]> {
   const { spec, grants } = options.boundary;
@@ -141,6 +161,7 @@ export async function walkFiles(options: WalkOptions): Promise<string[]> {
     decidePathTier({ path: ordinaryName(target), mode: "read" }, spec, grants).tier === "hard";
   if (isSealed(options.root)) return [];
 
+  const links = await linkFreeAccess();
   const found: string[] = [];
   const queue: string[] = [options.root];
   /** Folders queued and files reopened so far: one reopened place may hold another (shared zone, user skills). */
@@ -175,8 +196,9 @@ export async function walkFiles(options: WalkOptions): Promise<string[]> {
     const dir = queue.shift()!;
     let entries: fs.Dirent[];
     try {
-      entries = await fs.promises.readdir(dir, { withFileTypes: true });
-    } catch {
+      entries = await links.inFolder(dir, (opened) => fs.promises.readdir(opened, { withFileTypes: true }));
+    } catch (err) {
+      if (dir === options.root && hasErrorCode(err, "ELOOP")) throw err;
       // Permission denied or missing path: skip only this branch. Do not fail the whole traversal.
       continue;
     }

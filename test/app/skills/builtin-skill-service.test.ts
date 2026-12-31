@@ -160,3 +160,105 @@ describe("BuiltinSkillService.isTurnedOff", () => {
     expect(await verdicts("weather", BETA)).toEqual(both(true));
   });
 });
+
+describe("BuiltinSkillService.unused (T-2388)", () => {
+  it("B1 끈 내장·미충족 내장은 폴더와 상태를 답하고, 빠진 것은 이름만 싣는다", async () => {
+    put("bundled", "off");
+    put("bundled", "unmet", { bins: ["t2388-no-such-bin"], env: ["T2388_ABSENT"] });
+    turnOff("off");
+    const s = service();
+    expect(await s.unused(SESSION, "off")).toEqual({
+      dirPath: path.join(dir, "bundled", "off"),
+      tier: "bundled",
+      state: { enabled: false, missingBins: [], missingEnvs: [] },
+    });
+    expect(await s.unused(SESSION, "unmet")).toEqual({
+      dirPath: path.join(dir, "bundled", "unmet"),
+      tier: "bundled",
+      state: { enabled: true, missingBins: ["t2388-no-such-bin"], missingEnvs: ["T2388_ABSENT"] },
+    });
+  });
+
+  it("B2 쓰이는 내장·공용 이름·없는 이름·다른 층이 덮은 미충족 내장은 답이 없다", async () => {
+    put("bundled", "used");
+    put("user", "shared-only");
+    put("bundled", "covered", { bins: ["t2388-no-such-bin"] });
+    put("user", "covered");
+    const s = service();
+    for (const name of ["used", "shared-only", "ghost", "covered"]) {
+      expect(await s.unused(SESSION, name)).toBeUndefined();
+    }
+  });
+});
+
+describe("조건이 안 맞는 스킬에 가려진 내장 스킬 (T-2389)", () => {
+  const LACKING = { bins: ["t2389-no-such-bin"], env: ["T2389_ABSENT", "T2389_PRESENT"] };
+  const UNMET = { missingBins: ["t2389-no-such-bin"], missingEnvs: ["T2389_ABSENT"] };
+  const itemA = async () => (await service().list(SESSION)).find((s) => s.name === "a");
+  beforeEach(() => vi.stubEnv("T2389_PRESENT", "secret-value-t2389"));
+
+  it.each(["project", "user"] as const)("A1·A2 가린 %s 스킬이 못 갖춘 것을 이름만 싣는다", async (tier) => {
+    put("bundled", "a");
+    put(tier, "a", LACKING);
+    const found = await itemA();
+    expect(found).toMatchObject({ shadowedBy: tier, missingBins: [], missingEnvs: [] });
+    expect(found?.shadowUnmet).toEqual(UNMET);
+    expect(JSON.stringify(found)).not.toContain("secret-value-t2389");
+  });
+
+  it.each([undefined, { bins: ["t2389-no-such-bin"] }])("A3 가린 스킬이 쓰이면 칸이 없다 (내장 조건 %j)", async (requires) => {
+    put("bundled", "a", requires);
+    put("bundled", "b");
+    put("user", "a", { env: ["T2389_PRESENT"] });
+    const found = await itemA();
+    expect(found?.shadowedBy).toBe("user");
+    expect(found).not.toHaveProperty("shadowUnmet");
+    const other = (await service().list(SESSION)).find((s) => s.name === "b");
+    expect(other).not.toHaveProperty("shadowedBy");
+    expect(other).not.toHaveProperty("shadowUnmet");
+  });
+
+  it("A4 공용과 프로젝트가 둘 다 있으면 이긴 층만 본다", async () => {
+    put("bundled", "a");
+    put("user", "a");
+    put("project", "a", LACKING);
+    expect(await itemA()).toMatchObject({ shadowedBy: "project", shadowUnmet: UNMET });
+    put("user", "a", LACKING);
+    put("project", "a");
+    const found = await itemA();
+    expect(found?.shadowedBy).toBe("project");
+    expect(found).not.toHaveProperty("shadowUnmet");
+  });
+
+  it("A5 켜고 끈 답에도 실린다", async () => {
+    put("bundled", "a");
+    put("user", "a", LACKING);
+    for (const enabled of [false, true]) {
+      expect(await service().setEnabled(SESSION, "a", enabled)).toMatchObject({
+        ok: true, value: { enabled, changed: true, shadowedBy: "user", shadowUnmet: UNMET },
+      });
+    }
+  });
+
+  it("B1 unused 는 켜짐과 무관하게 가린 공용 스킬의 폴더와 그 스킬이 못 갖춘 것을 답한다", async () => {
+    put("bundled", "a");
+    put("user", "a", LACKING);
+    const want = { dirPath: path.join(dir, "user", "a"), tier: "user", state: { enabled: true, ...UNMET } };
+    expect(await service().unused(SESSION, "a")).toEqual(want);
+    turnOff("a");
+    expect(await service().unused(SESSION, "a")).toEqual(want);
+  });
+
+  it("B2 프로젝트 스킬이 가렸으면 unused 는 답이 없다", async () => {
+    put("bundled", "a");
+    put("project", "a", LACKING);
+    expect(await service().unused(SESSION, "a")).toBeUndefined();
+  });
+
+  it("B3 가린 공용 스킬이 쓰이거나 내장에 없는 이름이면 unused 는 답이 없다", async () => {
+    put("bundled", "unmet", LACKING);
+    put("user", "unmet");
+    put("user", "shared-only", LACKING);
+    for (const name of ["unmet", "shared-only"]) expect(await service().unused(SESSION, name), name).toBeUndefined();
+  });
+});

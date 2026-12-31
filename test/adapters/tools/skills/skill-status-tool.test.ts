@@ -20,6 +20,7 @@ import type { SkillEntry } from "../../../../src/contracts/skills/types.js";
 import type { ToolRegistry } from "../../../../src/contracts/tools/registry.js";
 import { registryOfToolForTest } from "../../../helpers/test-tool-registry.js";
 import { testApprovalsFileFor } from "../../../helpers/skill-approvals.js";
+import { seedDraft } from "../../../helpers/skill-draft-seed.js";
 
 // One tool as a registry: `executeProbe` is present only if the tool implements one (T-1516).
 const newSkillStatusToolRegistry = (...args: Parameters<typeof createSkillStatusTool>) =>
@@ -67,8 +68,8 @@ afterEach(() => cleanupDir(base));
 
 describe("skill_status — 상태 넷, 상태마다 한 문장 (T-1179 D6)", () => {
   it("SC-50 ST-01 초안을 승인한 project 스킬 → approved", async () => {
-    store.writeDraft(root, "collect", CONTENT);
-    const service = new SkillDraftService({ eligibleSkills: async () => [], locale: "ko", draftStore: store, skillsRootFor: () => root });
+    seedDraft(root, "collect", CONTENT);
+    const service = new SkillDraftService({ eligibleSkills: async () => [], unmetSkills: async () => [], unusedBuiltin: async () => undefined, locale: "ko", draftStore: store, skillsRootFor: () => root });
     if (!service.approve(SESSION, "collect").ok) throw new Error("fixture approve failed");
     expect(await status()).toBe(sentence(copy.approved));
   });
@@ -90,7 +91,7 @@ describe("skill_status — 상태 넷, 상태마다 한 문장 (T-1179 D6)", () 
   });
 
   it("SC-52 초안만 있으면 → draftPending", async () => {
-    store.writeDraft(root, "collect", CONTENT);
+    seedDraft(root, "collect", CONTENT);
     expect(await status()).toBe(sentence(copy.draftPending));
   });
 

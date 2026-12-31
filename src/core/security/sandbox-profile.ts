@@ -77,7 +77,8 @@
  *      so it must only ever name folders above a write root.
  *
  * 7. (deny network-outbound …)     — blocks the gateway port (2026-09-28, gateway-loopback-from-sandbox), then
- *    the browser control ports (T-046) in a block of their own, so a gateway-only list prints what it always did.
+ *    sponge's other loopback ports — its MCP server (T-2361) and the browser control ports (T-046) — in a block of
+ *    their own, so a gateway-only list prints what it always did.
  *    `network-outbound` is a **different SBPL operation class** from `file-write*`/`file-read*`, so
  *    it does not interact with the order above; it means the same anywhere. If `denyOutboundPorts` is empty,
  *    this block is also not emitted (same no-regression rule). **The host must be the `localhost` token**.
@@ -347,7 +348,7 @@ export function buildSeatbeltProfile(spec: SandboxSpec): string {
     );
   }
 
-  const [gatewayPort, ...controlPorts] = spec.denyOutboundPorts;
+  const [gatewayPort, ...otherPorts] = spec.denyOutboundPorts;
   if (gatewayPort !== undefined) {
     // SBPL's `remote tcp` host rejects literal IPs — writing "127.0.0.1" or "[::1]" makes
     // sandbox-exec die with a parse error ("host must be * or localhost in network address",
@@ -360,13 +361,15 @@ export function buildSeatbeltProfile(spec: SandboxSpec): string {
     );
   }
 
-  if (controlPorts.length > 0) {
-    // Same rule shape as the gateway port: the browser control ports the gateway reserved at startup. A shell that
-    // reached one could drive the project browser and read its cookies (spec PM-27, measured T-046 §2).
+  if (otherPorts.length > 0) {
+    // Same rule shape as the gateway port. The MCP server's port: a shell holding a leaked token could call another
+    // session's tools (T-2361). The browser control ports the gateway reserved at startup: a shell that reached one
+    // could drive the project browser and read its cookies (spec PM-27, measured T-046 §2). One line names both kinds,
+    // since the list does not say which port is which.
     lines.push(
       "",
-      "; network: block outbound connections to the browser control ports — the shell must not drive a project browser",
-      ...controlPorts.map((port) => `(deny network-outbound (remote tcp "localhost:${port}"))`),
+      "; network: block outbound connections to the MCP server and the browser control ports — the shell must not call session tools or drive a project browser",
+      ...otherPorts.map((port) => `(deny network-outbound (remote tcp "localhost:${port}"))`),
     );
   }
 

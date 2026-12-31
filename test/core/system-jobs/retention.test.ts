@@ -14,6 +14,7 @@ import {
   planSkeletonPointRemovals,
   planSnapshotRemovals,
   RETENTION_RULES,
+  RECEIVED_FILE_MAX_AGE_DAYS,
   TURN_PICTURE_MAX_AGE_DAYS,
   retentionCutoffMs,
   snapshotSource,
@@ -41,6 +42,8 @@ describe("규칙 데이터", () => {
       { id: "browser-steps", target: "browser-steps", maxAgeDays: 7 },
       // T-2231: the pictures the user attached to a turn, 7 days.
       { id: "turn-pictures", target: "turn-pictures", maxAgeDays: 7 },
+      // T-2398: the files the user sent, 7 days.
+      { id: "received-files", target: "received-files", maxAgeDays: 7 },
     ]);
     expect(RETENTION_RULES.filter((rule) => !("maxAgeDays" in rule)).map((rule) => rule.id)).toEqual(["skeleton-points"]);
   });
@@ -287,5 +290,21 @@ describe("사용자가 보낸 사진의 날짜 폴더 (T-2231)", () => {
     const saved = new Date("2026-12-04T23:59:59.999Z");
     const { day } = parseTurnPictureId(turnPictureId(saved, "0a1b2c3d", "image/png"))!;
     expect(planDateFolderRemovals([day], rule!, saved.getTime() + 8 * DAY_MS)).toEqual([day]);
+  });
+});
+
+describe("사용자가 보낸 파일의 날짜 폴더 (T-2398)", () => {
+  const rules = RETENTION_RULES.flatMap((one) => (one.target === "received-files" ? [one] : []));
+
+  it("T1 규칙은 하나, 안내가 말하는 날수와 같은 7일", () => {
+    expect(rules).toHaveLength(1);
+    expect(rules[0]!.maxAgeDays).toBe(RECEIVED_FILE_MAX_AGE_DAYS);
+    expect(RECEIVED_FILE_MAX_AGE_DAYS).toBe(7);
+  });
+
+  it("T2 그 날의 끝에서 정확히 7일은 남고 1ms 넘으면 간다 · 날짜 아닌 이름과 미래는 남는다", () => {
+    const names = ["2026-12-04", "2026-02-30", "keep-me", "2031-01-01"];
+    expect(planDateFolderRemovals(names, rules[0]!, Date.parse("2026-12-12T00:00:00.000Z"))).toEqual([]);
+    expect(planDateFolderRemovals(names, rules[0]!, Date.parse("2026-12-12T00:00:00.001Z"))).toEqual(["2026-12-04"]);
   });
 });

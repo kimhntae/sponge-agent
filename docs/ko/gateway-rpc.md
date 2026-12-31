@@ -272,7 +272,8 @@ CLI REPL 전용 채팅 전송. 스트리밍 응답을 `agent` 이벤트로 받�
 | 필드 | 필수 | 설명 |
 |------|:----:|------|
 | `sessionKey` | ✅ | 세션 키 |
-| `message` | ✅ | 사용자 메시지 (빈 문자열·공백만 있는 문자열은 거부) |
+| `message` | ✅ | 사용자 메시지 (빈 문자열·공백만 있는 문자열은 거부 — `pictures`가 있으면 비어 있어도 됨) |
+| `pictures` | — | 메시지에 붙일 사진 배열. 원소는 `{ "mimeType": "image/png" \| "image/jpeg", "data": "<base64>" }` |
 | `models` | — | 이 요청에만 사용할 모델 profileId 배열 (기본 모델 오버라이드) |
 | `timeoutMs` | — | 타임아웃 (밀리초) |
 
@@ -282,6 +283,14 @@ CLI REPL 전용 채팅 전송. 스트리밍 응답을 `agent` 이벤트로 받�
 ```
 
 응답은 `type: "event", event: "agent"` 프레임으로 스트리밍됩니다. 요청 응답은 `agent`와 같은 2단계(수락 → 최종)입니다.
+
+**사진.** 한 번에 10장, 한 장 5MB(디코드한 크기)까지, PNG·JPEG만 받습니다. `data`는 `data:` 머리나 줄바꿈이 없는 base64이고, 내용은 `mimeType`에 적은 종류여야 합니다. 하나라도 어기면 요청 전체를 `INVALID_REQUEST`로 거부합니다. 받은 사진이 있으면 대화에는 메시지 앞에 `[사진 2장]` 같은 표시(Gateway 표시 언어)가 붙습니다. `agent` 메서드는 사진을 받지 않습니다.
+
+사진을 보낸 요청의 1차 응답(수락)에는 실행에 넘긴 장수가 `pictures`로 실립니다. 사진은 소유자가 직접 입력하는 세션에서만 받으며, 그 밖의 세션이면 사진을 빼고 글만 실행하고 `pictures: 0`으로 답합니다. 사진을 보냈는데 `pictures`가 없으면 사진을 모르는 옛 Gateway가 버린 것입니다. 사진을 뺀 뒤 남은 글이 없으면 실행하지 않고 다음처럼 답합니다(`text`는 그대로 보여 줄 안내 문장):
+
+```json
+{ "ok": false, "reason": "pictures-owner-only", "text": "…" }
+```
 
 세션의 **첫 메시지**에서 저장된 `defaultModel`이 더 이상 모델 목록에 없으면 실행하지 않고 다음처럼 답합니다. 서버는 자동으로 다시 실행하지 않으므로, 클라이언트가 `profiles`로 사용자에게 모델을 고르게 한 뒤(`model.set`) 메시지를 다시 보내야 합니다:
 
@@ -317,7 +326,7 @@ CLI REPL 전용 채팅 전송. 스트리밍 응답을 `agent` 이벤트로 받�
 | `tool.done` | 도구 호출 끝 | `toolUseId`, `result`, `isError` |
 | `compaction` | 컨텍스트 압축 | `trigger`, `summary`(있을 때) |
 | `notice` | 시스템이 알리는 안내 | `kind`, `message`, `severity`(`info`·`warning` — 없으면 `warning`), 선택 `toolResultText`(같은 사실을 도구 결과로도 적은 줄 — 도구 결과를 함께 보여 주는 클라이언트는 중복을 뺄 수 있다), 선택 `skillDraft: { name }`(`kind: "skill.draft"` 일 때 방금 저장된 스킬 초안 이름) |
-| `run.completed` | 정상 종료 | `attempt`, `model`, `sessionTotalInput`, `sessionTotalOutput`, `sessionTotalCacheRead`·`sessionTotalCacheWrite`(있을 때), `contextOccupiedTokens`(있을 때) |
+| `run.completed` | 정상 종료 | `attempt`, `model`, `substituted`(쓰려던 모델이 아닌 모델이 답했을 때만 `true`), `sessionTotalInput`, `sessionTotalOutput`, `sessionTotalCacheRead`·`sessionTotalCacheWrite`(있을 때), `contextOccupiedTokens`(있을 때) |
 | `run.failed` | 오류로 종료 | `message`, `errorKind`(선택 — 모델 호출 실패로 끝났을 때의 종류. 값은 [09-troubleshooting.md](09-troubleshooting.md)의 `FailoverReason`. 모르는 값이 올 수 있습니다), `toolsUsed`(선택 — 이 실행이 도구를 하나라도 불렀는지. 확실하지 않으면 `true`) |
 | `run.aborted` | 중단됨 | `reason`(있을 때) |
 
@@ -885,7 +894,7 @@ user→assistant 쌍으로 삼아 그 세션의 in-memory transcript를 교체�
 
 ### `config.get`
 
-현재 `sponge.config.json` 내용 전체를 반환합니다. **API 키·봇 토큰이 들어 있는 그대로** 나오므로 인증된(또는 loopback) 연결에서만 부르세요.
+현재 `sponge.config.json` 내용 전체를 반환합니다. **설정 파일에 API 키·봇 토큰이 남아 있으면 그대로** 나오므로 인증된(또는 loopback) 연결에서만 부르세요. `sponge setup`·`sponge secret` 으로 보관한 값은 설정 파일에 없으므로 여기에도 없습니다.
 파일이 없거나 읽을 수 없으면 빈 객체 `{}`를 돌려줍니다.
 
 ```json
@@ -956,6 +965,7 @@ user→assistant 쌍으로 삼아 그 세션의 in-memory transcript를 교체�
 //                     { "name": "deploy-check", "tier": "pending", "description": "..." }],
 //         "needsReapproval": [], "approvalRecordNewer": false,
 //         "catalog": [{ "name": "github", "description": "...", "source": "project" }, { "name": "web-access", "description": "...", "source": "bundled" }],
+//         "unmet": [{ "name": "release-notes", "source": "user", "missingBins": ["gh"], "missingEnvs": [] }],
 //         "builtin": [{ "name": "weather", "description": "...", "enabled": true, "missingBins": [], "missingEnvs": [] }] }
 // catalog는 이 세션의 모델이 보는 스킬 전부입니다 — 프로젝트·공용(shared/skills)·내장 중 게이팅을 통과한 것,
 // 같은 이름은 하나(프로젝트 층 우선). source 는 읽은 층(project·user=shared/skills·bundled)입니다.
@@ -965,8 +975,11 @@ user→assistant 쌍으로 삼아 그 세션의 in-memory transcript를 교체�
 // 승인(skill.approve)하면 빠집니다.
 // approvalRecordNewer 는 더 새 sponge 가 쓴 승인 기록이면 true 입니다 — 그때 활성 스킬은 전부 꺼져 needsReapproval 에 들고,
 // 승인·삭제·되돌리기는 거절됩니다. 목록은 /skills approve 를 권하지 않고 그 이유를 알립니다.
+// unmet 은 필요한 실행 파일·환경 변수가 없어 catalog 에서 빠진 프로젝트·공용 스킬입니다(source: project·user). 내장은 builtin 에 있습니다.
+// name 은 프로젝트 스킬이면 폴더 이름, 공용이면 스킬 이름이고, missingBins·missingEnvs 는 없는 것의 이름만 담습니다(값은 싣지 않음).
 // builtin 은 상태와 무관하게 내장 스킬 전부입니다. enabled 는 소유자가 껐으면 false, missingBins·missingEnvs 는 없는
 // 실행 파일·환경 변수의 이름(값은 싣지 않음), shadowedBy("project"·"user")는 같은 이름으로 대신 쓰이는 스킬의 층입니다.
+// 그 스킬도 조건이 맞지 않아 쓰이지 않으면 함께: "shadowUnmet": { "missingBins": [], "missingEnvs": ["WEATHER_KEY"] }
 // entries는 CLI 스킬 피커용. frontmatter를 못 읽는 항목도 description 없이 남는다 —
 // 깨진 초안도 사용자가 show로 봐야 하기 때문. active/pending 배열은 텍스트 목록용으로 유지.
 // list 호출마다 만료(TTL 7일)된 .pending 초안을 지연 스윕합니다 — 별도 정리 명령 불필요.
@@ -975,6 +988,7 @@ user→assistant 쌍으로 삼아 그 세션의 in-memory transcript를 교체�
   "params": { "sessionKey": "...", "name": "deploy-check" } }
 // 응답: { "name": "deploy-check", "content": "---\nname: deploy-check\n...", "tier": "pending" }
 // tier: pending(초안) | active(활성) | user(공용)·bundled(내장). 마지막 둘은 목록에 보이는 스킬의 읽기 전용 원문입니다.
+// 쓰이지 않는 내장 스킬(꺼짐·조건 미충족)이나 조건이 맞지 않는 프로젝트·공용 스킬(이때 enabled 는 true)이면 함께: "unused": { "enabled": false, "missingBins": [], "missingEnvs": [] }
 
 { "type": "req", "id": "23", "method": "skill.approve",
   "params": { "sessionKey": "...", "name": "deploy-check", "toUser": false } }

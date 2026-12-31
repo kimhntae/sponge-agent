@@ -75,7 +75,7 @@ export type OwnerCommandName =
  * (the model question's pick), and answering an open approval request (its button or a yes/no reply). The owner command service does not serve them; the channel runs them itself,
  * but who may run them is still the access rules' answer.
  */
-export type ConversationCommandName = "stop" | "resume" | "model.default" | "approval.answer";
+export type ConversationCommandName = "stop" | "resume" | "model.default" | "model.choose" | "approval.answer";
 
 /**
  * What a channel shows only to the owner without being asked by a command (T-1619): `inbox.show` is the project's

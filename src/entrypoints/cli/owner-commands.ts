@@ -27,6 +27,7 @@ import type { ProjectPrompt } from "../../adapters/channels/cli/components/repl-
 import type { SkillPickerEntry } from "../../adapters/channels/cli/components/SkillPicker.js";
 import { errorMessage } from "../../contracts/errors.js";
 import { parseBypassStateResponse, parseProjectSwitchResponse } from "../../contracts/gateway/command-responses.js";
+import { requestDraft } from "./first-message.js";
 
 export type OwnerCommandRequest = (
   method:
@@ -54,14 +55,16 @@ export type OwnerCommandDeps = {
   /**
    * Moves the CLI to another session after a project switch or creation. With `notice` (the gateway's
    * message) the screen is redrawn from the new conversation first and the notice goes below it (T-884);
-   * without it the screen is kept. Settles once the switch is done and never rejects.
+   * without it the screen is kept. Settles once the switch is done and never rejects; returns whether the
+   * window moved. When it did not, the notice saying so is already on screen.
    */
-  switchSession: (sessionKey: string, notice?: string) => Promise<void>;
+  switchSession: (sessionKey: string, notice?: string) => Promise<boolean>;
   /**
    * Sends a message as a run in `sessionKey` without drawing it as the user's input line; the reply is
-   * drawn as usual. A new project's first run goes through it.
+   * drawn as usual. A new project's first run goes through it. Returns whether it was sent; when it was not,
+   * the notice saying so is already on screen.
    */
-  sendMessage: (message: string, sessionKey: string) => void;
+  sendMessage: (message: string, sessionKey: string) => boolean;
   /** Reflects the bypass state in the status line. */
   setBypass: (on: boolean) => void;
   /** Shown when a `/bypass` answer has no readable state: the status line is then left as it was. */
@@ -195,10 +198,10 @@ export function createOwnerCommandHandlers(deps: OwnerCommandDeps): OwnerCommand
         deps.show(created.text);
         return;
       }
-      await deps.switchSession(created.sessionKey, created.text);
-      if (created.kickoff !== undefined) {
-        deps.show(text.project.drafting);
-        deps.sendMessage(created.kickoff, created.sessionKey);
+      const { sessionKey, kickoff } = created;
+      const moved = await deps.switchSession(sessionKey, created.text);
+      if (kickoff !== undefined) {
+        requestDraft({ send: () => moved && deps.sendMessage(kickoff, sessionKey), show: deps.show, text: text.project });
       }
     },
 

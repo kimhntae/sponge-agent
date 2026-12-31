@@ -416,14 +416,14 @@ describe("TrustClampPolicy — 노출과 판정의 한 원본 (W1·W2·PM-25)", 
       "skill_create", "skill_update", "project_distill", "user_profile_update",
       "cron_create", "cron_update", "cron_delete", "cron_list", "system_jobs_history",
       // T-2231: the owner's pictures (readsOwnerRecords), denied on both narrower axes.
-      "picture_view",
+      "picture_view", "received_file",
       "project_list", "project_create", "project_delete",
       // T-1472 D1: the browser tools are shown to a scheduled run — the site verdict decides what it opens (PM-30).
     ],
     "third-party": [
       "bash", "write_file", "edit_file", "delete_file", "move_file", "skill_create", "skill_update",
       "project_distill", "user_profile_update", "cron_create", "cron_update", "cron_delete", "cron_list", "system_jobs_history",
-      "picture_view",
+      "picture_view", "received_file",
       "project_list", "project_create", "project_delete",
       "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_screenshot", "browser_responses", "browser_close",
       // T-1863: send_file is denied only on the third-party axis (sendsFiles).
@@ -436,7 +436,7 @@ describe("TrustClampPolicy — 노출과 판정의 한 원본 (W1·W2·PM-25)", 
     trust,
   });
 
-  it("W1 isDeniedByTrustClamp — KNOWN_TOOL_NAMES × 신뢰 3축(105 조합)이 TRUST_DENY 표와 같다", () => {
+  it("W1 isDeniedByTrustClamp — KNOWN_TOOL_NAMES × 신뢰 3축(108 조합)이 TRUST_DENY 표와 같다", () => {
     const mismatches: string[] = [];
     for (const trust of TRUSTS) {
       for (const tool of KNOWN_TOOL_NAMES) {
@@ -445,7 +445,7 @@ describe("TrustClampPolicy — 노출과 판정의 한 원본 (W1·W2·PM-25)", 
       }
     }
     expect(mismatches).toEqual([]);
-    expect(KNOWN_TOOL_NAMES.length * TRUSTS.length).toBe(105);
+    expect(KNOWN_TOOL_NAMES.length * TRUSTS.length).toBe(108);
   });
 
   it("T-308 P1 cron_update 는 cron_delete 와 같은 축에서 deny — 라이브 소유자 외 전부, 라이브 소유자는 allow", () => {

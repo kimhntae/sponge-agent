@@ -11,6 +11,7 @@
 import { errorCode } from "../../contracts/errors.js";
 import { ProviderAuthError } from "../../contracts/providers/auth-failure.js";
 import { ProviderConnectionError } from "../../contracts/providers/connection-failure.js";
+import { ProviderKeyUnreadableError } from "../../contracts/providers/key-unreadable.js";
 import { CredentialDetectedError } from "../../contracts/security/monitor.js";
 import { isContextOverflowError } from "../compaction/overflow.js";
 
@@ -29,6 +30,8 @@ export type FailoverReason =
   | "context_overflow"
   /** The answer held text shaped like a key, so it was stopped (T-2267). Not `auth`: no key was refused. */
   | "credential_in_answer"
+  /** The provider's stored key could not be read, so no request was made (T-2430). Not `auth`: no key was refused. */
+  | "key_unreadable"
   | "unknown";
 
 /** Returns true if the error was caused by a timeout (not a user-initiated abort). */
@@ -193,7 +196,7 @@ function classifyByMessage(msg: string): FailoverReason {
  *
  * Priority order (structured signals win over message heuristics):
  *   1. context_overflow — fallback-forbidden signal, always first
- *   2. ProviderConnectionError, ProviderAuthError, CredentialDetectedError — the thrower itself said what failed
+ *   2. ProviderConnectionError, ProviderAuthError, CredentialDetectedError, ProviderKeyUnreadableError — the thrower itself said what failed
  *   3. HTTP status code
  *   4. Node.js network error code
  *   5. AbortSignal timeout / DOMException TimeoutError / the SDKs' own time limit
@@ -216,6 +219,7 @@ export function classifyError(error: unknown): FailoverReason {
   if (error instanceof ProviderConnectionError) return "network";
   if (error instanceof ProviderAuthError) return "auth";
   if (error instanceof CredentialDetectedError) return "credential_in_answer";
+  if (error instanceof ProviderKeyUnreadableError) return "key_unreadable";
 
   // 3. HTTP status (structured signal — more reliable than message text).
   const byStatus = classifyByStatus(error);

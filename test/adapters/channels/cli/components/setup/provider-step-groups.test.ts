@@ -12,6 +12,7 @@ import { WizardApp } from "../../../../../../src/adapters/channels/cli/setup-wiz
 import { PROVIDER_DESCRIPTORS, type ProviderId } from "../../../../../../src/contracts/providers/descriptor.js";
 import type { Locale } from "../../../../../../src/contracts/config/locale.js";
 import type { SetupEnvironment } from "../../../../../../src/core/setup/run-mode.js";
+import { saveNotExpected } from "../../../../../helpers/open-setup.js";
 import { prefillFromRaw } from "../../../../../helpers/wizard-prefill.js";
 import { telegramSetupDescriptor } from "../../../../../../src/adapters/channels/telegram/setup-descriptor.js";
 import { IDLE_CLAIM_PAUSE } from "../../../../../helpers/setup-gateway-port.js";
@@ -222,6 +223,7 @@ describe("ProviderStep 커서 (C-36)", () => {
         environment: env,
         gateway: { probe: async () => env, apply: vi.fn(), ...IDLE_CLAIM_PAUSE },
         prefill: prefillFromRaw({}, telegramSetupDescriptor),
+        saveSetup: saveNotExpected,
         channelSetup: telegramSetupDescriptor,
         // These cases never reach the owner-claim step; a call would mean the test left its path.
         createClaimBot: () => {

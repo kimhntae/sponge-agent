@@ -13,6 +13,7 @@ import { resolveChannelProject, resolveOriginConversation } from "../../../app/p
 import { AutoReplyPipeline } from "../../../app/auto-reply/pipeline.js";
 import { bindInboundScreen } from "../../../app/auto-reply/inbound-scan.js";
 import { TelegramChannelAdapter, type RoutedProject } from "../../../adapters/channels/telegram/adapter.js";
+import { CLI_OWNER_COMMANDS } from "../../../adapters/channels/cli/builtin-commands.js";
 import type {
   PollingRestartPolicy,
   PollingWatchPolicy,
@@ -126,7 +127,7 @@ function optionalExtractor(extractor: ProjectNameExtractor | undefined): { extra
 export async function assembleTelegram(
   deps: Pick<Foundation, "env" | "logger" | "spongeConfig" | "injectionScan" | "gatewayWorkingDir" | "locale" | "configPath"> &
     Partial<Pick<Foundation, "wakeSignal">> &
-    Pick<State, "runtime" | "turnPictures" | "projectStore" | "missedInbox" | "deliverMissed" | "prompts" | "builtinSkillService"> &
+    Pick<State, "runtime" | "turnPictures" | "receivedFiles" | "projectStore" | "missedInbox" | "deliverMissed" | "prompts" | "builtinSkillService"> &
     Pick<ChannelsAndCron, "channels"> &
     Pick<SessionExecutorAssembly, "sessionExecutor"> &
     Pick<GatewayCore, "ownerCommands"> &
@@ -140,7 +141,7 @@ export async function assembleTelegram(
       /** A test's fake Bot API (`GatewayHost.telegramLoopbackApiRoot`). When omitted, the real Bot API. */
       readonly loopbackApiRoot?: string;
     },
-): Promise<void> {
+): Promise<TelegramChannelAdapter | undefined> {
   const {
     env,
     logger,
@@ -221,6 +222,9 @@ export async function assembleTelegram(
       // The rest of an owner's reply that could not be sent waits in the same inbox for the next message (T-1518).
       holdUndelivered: createUndeliveredKeeper({ projectStore, missedInbox }),
       turnPictures: deps.turnPictures,
+      receivedFiles: deps.receivedFiles,
+      // Typed here, a command only the CLI has is answered without a run.
+      cliCommands: CLI_OWNER_COMMANDS,
       // `/name` of a turned-off bundled skill is answered here, without a run (the CLI's is in `chat.send`).
       turnedOffSkills: deps.builtinSkillService,
       logger: telegramLogger,
@@ -240,7 +244,9 @@ export async function assembleTelegram(
     await telegram.start();
     channels.set("telegram", telegram);
     logger.info("telegram.started");
+    return telegram;
   }
+  return undefined;
 }
 
 /**

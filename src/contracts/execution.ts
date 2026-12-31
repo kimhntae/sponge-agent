@@ -16,6 +16,7 @@ import type { PathGrantView } from "./security/path-tier.js";
 import type { RequestPathApproval } from "./security/approval.js";
 import type { NoticePayload } from "./runtime-events.js";
 import type { StoreSessionKey } from "./routing/store-session-key.js";
+import type { TurnPdf } from "./sessions/turn-pdf.js";
 import type { TurnPicture } from "./sessions/turn-picture.js";
 
 /** What a notice may carry besides its kind and sentence. See `NoticePayload` for what each field means. */
@@ -84,6 +85,18 @@ export type RunDate = { readonly atMs: number } | "in-message";
  */
 export type PicturesUnseenReason = "model-takes-none" | "refused-this-time";
 
+/**
+ * Why a run did not get the user's PDF (T-2410): sponge sends this provider none, or this one file was not taken — over
+ * the provider's size limit, or refused by it (a password, damage, its length). The second says nothing about the model.
+ */
+export type PdfUnseenReason = "model-takes-none" | "refused-this-time";
+
+/**
+ * Why the PDF was not sent as it is. `left-to-tool` (T-2415): the provider is sent none, but this attempt has the tool that
+ * opens a received file and the model was told how, so nothing is said about whether it saw the pages.
+ */
+export type PdfUnsentReason = PdfUnseenReason | "left-to-tool";
+
 export type AttemptInput = {
   runId: string;
   sessionId: string;
@@ -113,6 +126,16 @@ export type AttemptInput = {
    * answered by such an attempt — a candidate that failed over to one that saw them leaves nothing to say.
    */
   onPicturesUnseen?: (reason: PicturesUnseenReason) => void;
+  /**
+   * The PDF the user sent with this turn (T-2410), sent with `turn` and with no later turn. Never together with
+   * `pictures`: a message brings one file. An executor gets it only when its provider reads one (`turnPdf` of the
+   * descriptor) and it is within that limit; otherwise the router takes it out as it does pictures.
+   */
+  pdf?: TurnPdf;
+  /** The id `received_file` opens that PDF by (T-2415), for the note of a turn that loses it. Set together with `pdf`. */
+  pdfFileId?: string;
+  /** Called when this attempt's model does not get the PDF, as `onPicturesUnseen` is for pictures. */
+  onPdfUnseen?: (reason: PdfUnsentReason) => void;
   /**
    * Always a store key, one-shot calls included: providers bill usage under it (the usage key), so a
    * synthetic name would put the cost in no project.

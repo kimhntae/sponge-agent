@@ -38,6 +38,7 @@ describeKernel("held STRUCTURE.md → 커널 (T-1442, PM-25)", () => {
         spongeDataDir: data,
         trust: "deferred-owner",
         gatewayPort: null,
+        mcpPort: null,
         guideDir: null,
         bundledSkillsDir: null,
         bypassOn: false,

@@ -21,7 +21,8 @@ import type { StructuredLogger } from "../../../platform/observability/structure
 import { isNotFound } from "../../../platform/fs/errors.js";
 import { errorCode } from "../../../contracts/errors.js";
 import { asRecord } from "../../../contracts/parse.js";
-import { toDeletionTarget, lexicalPath } from "./shared.js";
+import { linkFreeAccess } from "../../../platform/fs/link-free-path.js";
+import { judgedPath, toDeletionTarget, lexicalPath } from "./shared.js";
 import { defineTool, implementTool } from "../define-tool.js";
 
 export const DELETE_FILE_TOOL = defineTool(
@@ -46,8 +47,8 @@ export const DELETE_FILE_TOOL = defineTool(
 /**
  * Reports the deletion target as **delete**.
  *
- * The path is computed by `toDeletionTarget` (only the parent is realpath-resolved). It must be the same
- * function the tool uses at execution, so the path that was checked matches the path that gets deleted.
+ * The path is computed by `toDeletionTarget` (only the parent is realpath-resolved), and the tool deletes this path
+ * (`judgedPath`).
  */
 export const declareDeleteFilePaths =
   (workingDir: string): PathDeclarer =>
@@ -65,14 +66,15 @@ export const declareDeleteFilePaths =
 
 export function createDeleteFileTool(workingDir: string, logger?: StructuredLogger): Tool {
   return implementTool(DELETE_FILE_TOOL, {
-    async execute(parsed): Promise<unknown> {
-      const target = toDeletionTarget(workingDir, parsed.path);
+    async execute(parsed, _signal, hooks): Promise<unknown> {
+      const target = judgedPath(hooks, "delete", () => toDeletionTarget(workingDir, parsed.path));
+      const links = await linkFreeAccess();
       const recursive = parsed.recursive === true;
 
       // lstat — does not follow links. A link pointing to a directory is also unlinked as a link.
       let stat: fs.Stats;
       try {
-        stat = await fs.promises.lstat(target);
+        stat = await links.atPath(target, (opened) => fs.promises.lstat(opened));
       } catch (err) {
         if (isNotFound(err)) throw new Error("delete_file: path does not exist");
         const code = errorCode(err);
@@ -86,9 +88,9 @@ export function createDeleteFileTool(workingDir: string, logger?: StructuredLogg
 
       try {
         // Policy checks have already completed, so this path is inside the boundary and is not protected.
-        // `rm`'s recursive delete does not follow nested symlinks; it removes only the links themselves.
-        if (isDirectory) await fs.promises.rm(target, { recursive: true });
-        else await fs.promises.unlink(target);
+        // The recursive delete does not follow nested symlinks; it removes only the links themselves.
+        if (isDirectory) await links.removeTree(target);
+        else await links.atPath(target, (opened) => fs.promises.unlink(opened));
       } catch (err) {
         // Recursive delete does not roll back a mid-way failure; the error names where it stopped.
         const stoppedAt = asRecord(err)?.["path"];

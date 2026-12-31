@@ -3,6 +3,7 @@
  *
  * `grammy` 는 쓰는 테스트 파일이 `telegram-grammy-mock.ts` 로 목을 건 상태여야 한다(그 파일 머리 참고).
  */
+import { CLI_OWNER_COMMANDS } from "../../src/adapters/channels/cli/builtin-commands.js";
 import { vi } from "vitest";
 import { deliveryFromFakes } from "./missed-delivery-fakes.js";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -105,6 +106,7 @@ export function makeAdapter(
   };
 
   const adapter = new TelegramChannelAdapter({
+    cliCommands: CLI_OWNER_COMMANDS,
     token: "bot-test-token",
     locale: adapterState.locale,
     runtime,

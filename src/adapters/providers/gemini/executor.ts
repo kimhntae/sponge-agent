@@ -1,7 +1,6 @@
 import { turnWithProjectContext } from "../_common/project-context-turn.js";
 import { FunctionCallingConfigMode, GoogleGenAI, type GenerateContentConfig, type GenerateContentResponseUsageMetadata, type Part, type Schema } from "@google/genai";
 import type { AttemptExecutor, AttemptInput, AttemptOutput } from "../../../contracts/execution.js";
-import type { TurnPicture } from "../../../contracts/sessions/turn-picture.js";
 import { endOfTurn, type GeminiFinishReason } from "./stop-reason.js";
 import { buildDeps, resolveTools, type ApiExecutorOptions } from "../_common/api-executor.js";
 import { buildAttemptOnChunk } from "../_common/chunk-wrapper.js";
@@ -9,7 +8,9 @@ import { runToolLoop, type ToolLoopCall, type ToolLoopTurn } from "../_common/ru
 import { splitCachedPrompt } from "../_common/token-utils.js";
 import { listToolsForModel } from "../_common/tool-executor.js";
 import { pictureStandIn } from "../_common/picture-stand-in.js";
+import { pdfStandIn } from "../_common/turn-pdf.js";
 import { forModelSight } from "../_common/turn-pictures.js";
+import { PDF_MIME_TYPE } from "../../../contracts/sessions/turn-pdf.js";
 import { throwIfContextOverflow, GEMINI_OVERFLOW_PATTERNS } from "../_common/overflow-utils.js";
 import { sanitizeGeminiSchema } from "./schema-sanitize.js";
 import { GEMINI_API_VERSION, GOOGLE_API_ROOT, isGoogleApiRoot } from "./api-version.js";
@@ -43,9 +44,10 @@ function withUserText(contents: readonly Turn[], text: string): Turn[] {
   return [...contents.slice(0, -1), { ...last, parts: [...last.parts, { text }] }];
 }
 
-/** A part of the conversation for the debug record: its text, or what stands in for a picture. */
+/** A part of the conversation for the debug record: its text, or what stands in for a picture or a PDF. */
 function reportedPart(part: Part): string {
   const picture = part.inlineData;
+  if (picture?.mimeType === PDF_MIME_TYPE) return pdfStandIn(picture.data ?? "");
   return picture ? pictureStandIn(picture.mimeType ?? "", picture.data ?? "") : (part.text ?? "");
 }
 
@@ -120,10 +122,11 @@ export class GeminiAttemptExecutor {
       parts: [{ text: e.content }],
     }));
 
-    // Google's advice for one picture with text is to put the text after it (T-2230).
-    const turnContent = (turn: string, pictures: readonly TurnPicture[] = []): Turn => ({
+    // Google's advice for one picture with text is to put the text after it (T-2230). A PDF (T-2410) goes the same way.
+    const turnContent = (turn: string, { pictures = [], pdf }: Pick<AttemptInput, "pictures" | "pdf"> = {}): Turn => ({
       role: "user",
       parts: [
+        ...(pdf !== undefined ? [{ inlineData: { mimeType: PDF_MIME_TYPE, data: pdf.data } }] : []),
         ...pictures.map((picture): Part => ({ inlineData: { mimeType: picture.mimeType, data: picture.data } })),
         { text: turnWithProjectContext(turn, input.systemContext?.variable) },
       ],
@@ -140,7 +143,7 @@ export class GeminiAttemptExecutor {
      */
     const contents: Turn[] = [
       ...geminiHistory,
-      turnContent(input.turn, input.pictures),
+      turnContent(input.turn, input),
     ];
     const turnAt = contents.length - 1;
 

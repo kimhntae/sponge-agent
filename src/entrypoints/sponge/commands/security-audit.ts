@@ -1,8 +1,7 @@
 /**
  * entrypoints/sponge/commands/security-audit.ts — `sponge security audit`: print the report and exit by it.
  *
- * Read-only: no flag changes a file. `--how-to-fix` adds each finding's fix to the printed report; `--fix`, its old
- * name, still works and says on stderr that it was renamed, so the stdout of `--json` stays JSON. The exit code (0, 1
+ * Read-only: no flag changes a file. `--how-to-fix` adds each finding's fix to the printed report. The exit code (0, 1
  * or 2) is `core/security/audit-exit-code.ts`'s and does not depend on the flags.
  */
 import type { SecurityFinding, SecurityAuditReport } from "../../../contracts/security/audit.js";
@@ -46,9 +45,7 @@ function formatPretty(report: SecurityAuditReport, showFix: boolean, exitCode: A
 /** `locale` is the configured language `sponge` settled at start; the report and every finding follow it. */
 export async function runSecurityAuditCommand(argv: string[], locale: Locale): Promise<void> {
   const showJson = argv.includes("--json");
-  const usesOldName = argv.includes("--fix");
-  const showFix = usesOldName || argv.includes("--how-to-fix");
-  if (usesOldName) process.stderr.write(`${securityAuditText(locale).fixFlagRenamed}\n`);
+  const showFix = argv.includes("--how-to-fix");
 
   const report = await runSecurityAudit({
     locale,

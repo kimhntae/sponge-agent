@@ -38,6 +38,7 @@ describe("bash 게이트 — 공백이 든 ${…} 삭제·이동 (T-2303)", () =
     const manager = {
       getOrCreate: () => ({ cwd: f.projectDir, execute: shell }),
       consumeBoundaryRestart: () => false,
+      consumeWithdrawnRestart: () => false,
       consumeEndedRestart: () => false,
       consumeClosedRestart: () => false,
       runOnce: async (_k: unknown, cmd: string) => shell(cmd),

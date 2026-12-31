@@ -40,9 +40,10 @@ import { createProfilesAccessor } from "../../../platform/models/profiles-access
 import type { Foundation } from "./foundation.js";
 
 export async function assembleModelCatalog(
-  deps: Pick<Foundation, "env" | "logger" | "spongeConfig" | "configPath" | "dataLayoutPaths">,
+  deps: Pick<Foundation, "env" | "logger" | "spongeConfig" | "configPath" | "dataLayoutPaths"> &
+    Partial<Pick<Foundation, "secretSources">>,
 ) {
-  const { env, logger, spongeConfig, configPath } = deps;
+  const { env, logger, spongeConfig, configPath, secretSources } = deps;
   const modelCachePath = deps.dataLayoutPaths.modelCacheFile;
 
   // Resolves aliases (sonnet·opus·haiku), cache first: the latest model per family is read synchronously
@@ -72,6 +73,7 @@ export async function assembleModelCatalog(
     env,
     configPath,
     logger,
+    ...(secretSources ? { currentKey: (id) => secretSources.provider(id) } : {}),
   });
   const localServersOn = PROVIDER_DESCRIPTORS.some((d) => isLocalModelServer(d) && env.providers[d.id] !== undefined);
 

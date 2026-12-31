@@ -11,7 +11,7 @@ import type { SkillPickerEntry } from "../../../src/adapters/channels/cli/compon
 
 const T = commandText("ko");
 
-function setup(options: { reply?: (method: string) => Record<string, unknown> | Error; picker?: boolean; overlay?: boolean; locale?: "ko" | "en" } = {}) {
+function setup(options: { reply?: (method: string) => Record<string, unknown> | Error; picker?: boolean; overlay?: boolean; locale?: "ko" | "en"; skillNewSent?: boolean } = {}) {
   let key = "project:alpha:cli:main";
   const shown: string[] = [];
   const sent: [name: string, sessionKey: string, purpose?: string][] = [];
@@ -31,7 +31,10 @@ function setup(options: { reply?: (method: string) => Record<string, unknown> | 
     show: (text) => shown.push(text),
     sessionKey: () => key,
     // Every argument is recorded, so a value added to the request shows up (L-07, T-1189).
-    requestSkillNew: (...args) => sent.push(args),
+    requestSkillNew: (...args) => {
+      sent.push(args);
+      return options.skillNewSent ?? true;
+    },
     ...(options.picker ? {
       showSkillPicker: (entries: SkillPickerEntry[]) => picked.push(entries),
       updateSkillPicker: (entry: SkillPickerEntry) => switched.push(entry),
@@ -107,6 +110,32 @@ describe("보내는 RPC 는 옮기기 전과 같다", () => {
     expect(t.sent).toEqual([["my-skill", "project:alpha:cli:main", words]]);
     expect(t.shown).toEqual([T.skills.draftRequested("my-skill")]);
     expect(parseProjectCommand(`new my-skill ${words}`)).toEqual({ ok: true, value: { kind: "new", name: "my-skill", description: words } });
+  });
+
+  it.each(["ko", "en"] as const)("T-2390 K4 보낸 /skills new 는 요청했다고 말하고 입력 줄에 남기지 않는다 (%s)", async (locale) => {
+    const t = setup({ locale });
+    const onNotSent = vi.fn();
+    await t.handlers.skills("new my-skill", onNotSent);
+    expect(t.shown).toEqual([commandText(locale).skills.draftRequested("my-skill")]);
+    expect(onNotSent).not.toHaveBeenCalled();
+  });
+
+  it("T-2390 K5 보내지 못한 /skills new 는 요청했다고 말하지 않고, 부른 자리에서 바로 못 보냈다고 알린다", async () => {
+    const t = setup({ skillNewSent: false });
+    const onNotSent = vi.fn();
+    const done = t.handlers.skills("new my-skill 목적 글", onNotSent);
+    expect(onNotSent).toHaveBeenCalledTimes(1);
+    expect(t.shown).toEqual([]);
+    await done;
+    expect(onNotSent).toHaveBeenCalledTimes(1);
+    expect(t.shown).toEqual([]);
+  });
+
+  it.each(["list", "show x", "new", "new --user"])("T-2390 K6 /skills %s 는 입력 줄에 남길 것이 없다", async (args) => {
+    const t = setup({ skillNewSent: false });
+    const onNotSent = vi.fn();
+    await t.handlers.skills(args, onNotSent);
+    expect(onNotSent).not.toHaveBeenCalled();
   });
 
   it("/skills new 이름 뒤에 공백만 있으면 이름만 보낸다 (T-2272)", async () => {
@@ -645,5 +674,50 @@ describe("/skills 피커의 내장 스킬 (T-2234)", () => {
       await t.handlers.skills(args);
       expect(t.shown.join("\n").includes(T.skills.cautionWebAccess)).toBe(warns);
     }
+  });
+});
+
+describe("/skills — 조건을 못 채운 스킬 (T-2420)", () => {
+  const base = { active: ["bad", "ok"], pending: [], entries: [{ name: "bad", tier: "active" }, { name: "ok", tier: "active" }], catalog: [] };
+  const unmet = [
+    { name: "bad", source: "project", missingBins: ["gh"], missingEnvs: ["KEY"] },
+    { name: "s", source: "user", missingBins: ["gh"], missingEnvs: [] },
+  ];
+  const run = async (reply: Record<string, unknown>, arg: string) => {
+    const t = setup({ reply: () => reply, picker: true });
+    await t.handlers.skills(arg);
+    return { shown: t.shown, picked: t.picked };
+  };
+
+  it("T-2420 C3·P8 목록에는 둘 다, 피커에는 프로젝트 항목에만 실리고 공용 줄은 늘지 않는다", async () => {
+    const { shown } = await run({ ...base, unmet }, "list");
+    expect(shown[0]?.split("\n")).toEqual([
+      "활성 스킬 (1):",
+      "  ⚠ bad — 조건이 맞지 않아 쓰이지 않음 — 없는 실행 파일: gh · 없는 환경 변수: KEY",
+      "  ✓ ok",
+      "  ⚠ s (공용 · 조건이 맞지 않아 쓰이지 않음) — 없는 실행 파일: gh",
+    ]);
+    const { picked } = await run({ ...base, unmet }, "");
+    expect(picked).toEqual([[{ name: "bad", tier: "active", unmet: { bins: ["gh"], envs: ["KEY"] } }, { name: "ok", tier: "active" }]]);
+  });
+
+  it("T-2420 C3 unmet 을 모르는 옛 Gateway 의 답에서는 이전과 같다", async () => {
+    expect((await run(base, "list")).shown).toEqual(["활성 스킬 (2):\n  ✓ bad\n  ✓ ok"]);
+    expect((await run(base, "")).picked).toEqual([base.entries]);
+  });
+
+  it("T-2420 P3 승인이 필요한 항목에는 승인 표식만 실린다", async () => {
+    const { picked } = await run({ ...base, unmet, needsReapproval: ["bad"] }, "");
+    expect(picked[0]?.[0]).toEqual({ name: "bad", tier: "active", needsApproval: true });
+  });
+
+  it("T-2420 L9·C4 승인 뒤의 목록에 사유 줄이 있고, 목록을 못 읽으면 승인 줄 뒤에 그 이유만 온다", async () => {
+    const good = setup({ reply: (method) => (method === "skill.list" ? { ...base, unmet } : {}) });
+    await good.handlers.skills("approve bad");
+    expect(good.shown[0]).toContain("  ⚠ bad — 조건이 맞지 않아");
+    expect(good.shown[0]).not.toContain("✓ bad");
+    const failed = setup({ reply: (method) => (method === "skill.list" ? new Error("boom") : {}) });
+    await failed.handlers.skills("approve bad");
+    expect(failed.shown).toEqual([`${T.skills.activated("bad")}\n\n${T.skills.failed("boom")}`]);
   });
 });

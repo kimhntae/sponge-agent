@@ -17,6 +17,14 @@ export type SubmitOutcome = "taken" | "kept";
 
 type Props = {
   onSubmit: (text: string) => SubmitOutcome;
+  /** A pasted chunk. `true`: it was image files and is dealt with, so it does not go into the draft (T-2395). */
+  onPasteFiles?: (pasted: string) => boolean;
+  /** Names of the pictures that go with the next message. */
+  attachments?: readonly string[];
+  /** Ahead of the render, like the draft: an Enter right behind a paste must see what that paste attached. */
+  hasAttachments?: () => boolean;
+  /** `last`: the one attached last (Backspace at the start); `all`: with the draft (double Escape). */
+  onRemoveAttachments?: (which: "last" | "all") => void;
   onExit: () => void;
   isActive: boolean;
   /** Slash command candidates for typeahead (from SlashCommandHandler.listCommands()). */
@@ -35,6 +43,9 @@ type Props = {
 };
 
 const NO_COMMANDS: CommandDescriptor[] = [];
+const NO_ATTACHMENTS: readonly string[] = [];
+/** Draft rows a list of attachments must leave; where it cannot, the names share one row. */
+const DRAFT_ROWS_BESIDE_ATTACHMENTS = 3;
 const ESCAPE_DOUBLE_MS = 2000;
 /** Cells around the text of a line under the input box: the padding on both sides and the selection mark. */
 const HINT_PADDING = 2;
@@ -44,6 +55,10 @@ const HINT_FRAME_WIDTH = HINT_PADDING * 2 + 2;
 
 export const MultilineInput = React.memo(function MultilineInput({
   onSubmit,
+  onPasteFiles,
+  attachments = NO_ATTACHMENTS,
+  hasAttachments,
+  onRemoveAttachments,
   onExit,
   isActive,
   commands = NO_COMMANDS,
@@ -64,7 +79,8 @@ export const MultilineInput = React.memo(function MultilineInput({
     setCursorState(cursorRef.current);
   };
 
-  // Never apply the same id twice, so input the user cleared does not return on re-render or remount.
+  // Never apply the same id twice, so input the user cleared does not return on re-render. It holds only while this
+  // component stays mounted: a new mount starts at 0 and takes the last prefill again.
   const appliedPrefillId = useRef(0);
   useEffect(() => {
     if (!prefill || prefill.id === appliedPrefillId.current) return;
@@ -94,8 +110,16 @@ export const MultilineInput = React.memo(function MultilineInput({
   commandsRef.current = commands;
   const midEnabledRef = useRef(!isShell);
   midEnabledRef.current = !isShell;
+  const pictureRef = useRef({ onPasteFiles, hasAttachments, onRemoveAttachments });
+  pictureRef.current = { onPasteFiles, hasAttachments, onRemoveAttachments };
+  // Ink drops its key and paste subscriptions in an effect, after the window that takes this box's place is already
+  // on the screen. What arrives in between still reaches the handlers below, so each asks this first (T-2440).
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const attached = () => pictureRef.current.hasAttachments?.() === true;
 
-  // History navigation bookkeeping: stash the in-progress draft on first ↑.
+  // History navigation bookkeeping: stash the in-progress draft on the first ↑ that recalls an entry. An edit ends
+  // the navigation, so ↓ changes nothing from then on.
   const navigatingRef = useRef(false);
   const draftRef = useRef("");
   const lastEscapeRef = useRef(0);
@@ -108,7 +132,7 @@ export const MultilineInput = React.memo(function MultilineInput({
   // Reads only refs/stable props, so it stays correct even called from the
   // frozen useInput closure (see the memo/stale-closure note above).
   const submitText = (text: string) => {
-    if (!text.trim()) return;
+    if (!text.trim() && !attached()) return;
     navigatingRef.current = false;
     setCursor(Cursor.empty());
     // Put back here, not through `prefill`: that one lands after a render and would overwrite what the same stdin
@@ -118,7 +142,7 @@ export const MultilineInput = React.memo(function MultilineInput({
       historyRef.current.reset();
       return;
     }
-    historyRef.current.push(text);
+    if (text.trim()) historyRef.current.push(text);
   };
 
   // Outcome of one Enter. With candidates, confirm (built-ins run at once; skills only fill the input
@@ -137,10 +161,13 @@ export const MultilineInput = React.memo(function MultilineInput({
   // The buffer just changed, so the first candidate is selected (editing resets the selection).
   const insertText = (input: string) => {
     const { text, enter } = splitTrailingEnter(input);
+    // A `!` line takes a dropped path as the command's argument.
+    const taken = !cursorRef.current.text.startsWith("!") && pictureRef.current.onPasteFiles?.(enter ? text : input) === true;
     if (enter) {
-      applyEnter(cursorRef.current.insert(text), 0);
+      applyEnter(taken ? cursorRef.current : cursorRef.current.insert(text), 0);
       return;
     }
+    if (taken) return;
     setCursor((c) => c.insert(input));
     stopNavigating();
   };
@@ -148,10 +175,18 @@ export const MultilineInput = React.memo(function MultilineInput({
   // A long paste reaches stdin in chunks of about 1 KB. While this hook is active the terminal marks where a paste
   // starts and ends, and Ink hands it over once, whole. Judging Enter per chunk sent the first part of a paste.
   // A terminal that does not mark pastes still delivers them through `useInput`, chunk by chunk.
-  usePaste(insertText, { isActive });
+  usePaste(
+    (pasted) => {
+      if (!isActiveRef.current) return;
+      insertText(pasted);
+    },
+    { isActive },
+  );
 
   useInput(
     (input, key) => {
+      if (!isActiveRef.current) return;
+
       if (key.ctrl && (input === "c" || input === "d")) {
         onExit();
         return;
@@ -161,6 +196,7 @@ export const MultilineInput = React.memo(function MultilineInput({
       // the explicit intent, so it is not intercepted as a candidate selection).
       if (key.return && key.shift) {
         setCursor((c) => c.insert("\n"));
+        stopNavigating();
         return;
       }
 
@@ -196,15 +232,18 @@ export const MultilineInput = React.memo(function MultilineInput({
 
       // --- history navigation (only when typeahead is closed) ---
       if (key.upArrow) {
+        const previous = history.prev();
+        if (previous == null) return;
         if (!navigatingRef.current) {
           draftRef.current = cursorRef.current.text;
           navigatingRef.current = true;
         }
-        const previous = history.prev();
-        if (previous != null) setCursor(Cursor.from(previous));
+        setCursor(Cursor.from(previous));
         return;
       }
       if (key.downArrow) {
+        // Only a recalled entry has a draft to go back to; otherwise `draftRef` is stale or empty.
+        if (!navigatingRef.current) return;
         const next = history.next();
         if (next != null) {
           setCursor(Cursor.from(next));
@@ -247,6 +286,7 @@ export const MultilineInput = React.memo(function MultilineInput({
         const now = Date.now();
         if (now - lastEscapeRef.current < ESCAPE_DOUBLE_MS) {
           setCursor(Cursor.empty());
+          pictureRef.current.onRemoveAttachments?.("all");
           stopNavigating();
           lastEscapeRef.current = 0;
         } else {
@@ -258,6 +298,10 @@ export const MultilineInput = React.memo(function MultilineInput({
       // Backspace and Delete both delete to the left — terminals disagree on
       // which flag the Backspace key sets, so map both for predictable editing.
       if (key.backspace || key.delete) {
+        if (cursorRef.current.pos === 0 && attached()) {
+          pictureRef.current.onRemoveAttachments?.("last");
+          return;
+        }
         setCursor((c) => c.deleteLeft());
         stopNavigating();
         return;
@@ -303,11 +347,7 @@ export const MultilineInput = React.memo(function MultilineInput({
       cursorColumn,
     ).map((run, k) => {
       const color = run.token ? COLOR.info : undefined;
-      return run.cursor
-        ? isActive
-          ? <Text key={k} inverse color={color}>{run.text}</Text>
-          : <Text key={k} color={color}>{run.text === " " ? "" : run.text}</Text>
-        : <Text key={k} color={color}>{run.text}</Text>;
+      return <Text key={k} inverse={run.cursor} color={color}>{run.text}</Text>;
     });
 
   const hintWidth = Math.max(MIN_VISIBLE_WIDTH, columns - HINT_FRAME_WIDTH);
@@ -324,12 +364,20 @@ export const MultilineInput = React.memo(function MultilineInput({
   // Where the window over a long draft last started. Updated while drawing, as in `PickerList`: `fitDraft` returns
   // the same window when given its own start back, so a repeated render cannot move it.
   const windowStartRef = useRef(0);
-  const shown = fitDraft(windowStartRef.current, rows.length, cursorRow, maxRows === undefined ? rows.length : maxRows - RULE_ROWS - hintRows);
+  // One row per picture and one for how to remove them; on a screen with no room for that, a single row.
+  const listRows = attachments.length === 0 ? 0 : attachments.length + 1;
+  const listFits = maxRows === undefined || maxRows - RULE_ROWS - hintRows - listRows >= DRAFT_ROWS_BESIDE_ATTACHMENTS;
+  const attachmentLines = attachments.length === 0
+    ? []
+    : listFits ? attachments.map((name) => `📎 ${name}`) : [`📎 ${attachments.join(", ")}`];
+  const attachmentRows = attachmentLines.length + (listFits && attachments.length > 0 ? 1 : 0);
+  const shown = fitDraft(windowStartRef.current, rows.length, cursorRow, maxRows === undefined ? rows.length : maxRows - RULE_ROWS - hintRows - attachmentRows);
   windowStartRef.current = shown.start;
   const drawRow = (row: DraftRow, i: number) => (
     <Box key={i}>
       <Text color={i === 0 ? promptColor : undefined}>{i === 0 ? prompt : continuationIndent}</Text>
-      {renderRow(row, i === cursorRow ? column - row.start : undefined)}
+      {/* While another window holds the keys there is no cursor cell: the draft is drawn as it is. */}
+      {renderRow(row, isActive && i === cursorRow ? column - row.start : undefined)}
     </Box>
   );
 
@@ -341,6 +389,10 @@ export const MultilineInput = React.memo(function MultilineInput({
         such changes, so drawing at the current width here is enough.
       */}
       <Text dimColor>{rule}</Text>
+      {attachmentLines.map((line, i) => (
+        <Text key={i} color={COLOR.info} wrap="truncate-end">{`${continuationIndent}${line}`}</Text>
+      ))}
+      {listFits && attachments.length > 0 && <Text dimColor wrap="truncate-end">{continuationIndent}{text.removePicture}</Text>}
       {shown.pinned && rows.slice(0, 1).map(drawRow)}
       {shown.pinned && <Text dimColor wrap="truncate-end">{continuationIndent}{text.more(shown.above, shown.below)}</Text>}
       {rows.slice(shown.start, shown.end).map((row, i) => drawRow(row, shown.start + i))}

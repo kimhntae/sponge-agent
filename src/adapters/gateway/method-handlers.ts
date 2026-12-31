@@ -16,7 +16,7 @@ import { buildModelHandlers } from "./handlers/model-handlers.js";
 import { createProfilesAccessor } from "../../platform/models/profiles-accessor.js";
 import type { ProfilesAccessor } from "../../contracts/models/profiles-accessor.js";
 import { buildSendHandler } from "./handlers/send-handler.js";
-import { buildChatHandlers } from "./handlers/chat-handlers.js";
+import { buildChatHandlers, type ChatPictures } from "./handlers/chat-handlers.js";
 import type { RunAdmission } from "./handlers/run-admission.js";
 import { buildSessionMgmtHandlers } from "./handlers/session-mgmt-handlers.js";
 import { buildConfigHandlers } from "./handlers/config-handlers.js";
@@ -103,6 +103,8 @@ export function buildGatewayMethodHandlers(options: {
   isProjectRegistered?: (projectId: string) => boolean;
   /** Builds the `/skills new` turn for a skill name and its optional purpose; when not injected, `skill.new` is not registered. */
   skillNewTurn?: (name: string, purpose?: string) => Promise<string>;
+  /** Lets `chat.send` take pictures; when not injected, a message's pictures are left out. */
+  chatPictures?: Omit<ChatPictures, "locale">;
 }): Record<string, MethodHandler> {
   const log = options.logger;
   const usageAggregator = options.usageAggregator;
@@ -159,6 +161,7 @@ export function buildGatewayMethodHandlers(options: {
       ...(options.builtinSkillService
         ? { turnedOffSkills: { admin: options.builtinSkillService, locale: options.locale } }
         : {}),
+      ...(options.chatPictures ? { pictures: { ...options.chatPictures, locale: options.locale } } : {}),
     }),
     ...(options.sessionStore
       ? buildSessionMgmtHandlers({

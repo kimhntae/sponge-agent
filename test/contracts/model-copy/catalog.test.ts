@@ -154,6 +154,7 @@ describe("T-110 로 더한 항목 (run 20261019_model-copy-labels)", () => {
         "project_create",
         "project_delete",
         "read_file",
+        "received_file",
         "send_file",
         "skill_status",
         "skill_view",
@@ -169,8 +170,8 @@ describe("T-110 로 더한 항목 (run 20261019_model-copy-labels)", () => {
     );
   });
 
-  it("C-F3 필드 설명은 78개 (T-261 cron_create.name · T-307 cron_list.id · T-308 cron_update.id · T-818 project_create.name·purpose·project_delete.name · T-1152 tool_output 4개 · T-1151 cron_update.sameAsCreate · T-1183 skill_status.name · T-046 브라우저 도구 8개 · T-1471 browser_open.window · T-1771 move_file.from·to · T-1859 browser_click.leavesTrace · T-1868 browser_screenshot.keep · T-1863 send_file.path·last_screenshot·caption · T-1979 browser_screenshot.screens · T-1987 browser_screenshot.images · T-2231 picture_view.id)", () => {
-    expect(Object.values(MODEL_COPY.fields).reduce((n, byField) => n + Object.keys(byField).length, 0)).toBe(78);
+  it("C-F3 필드 설명은 82개 (T-261 cron_create.name · T-307 cron_list.id · T-308 cron_update.id · T-818 project_create.name·purpose·project_delete.name · T-1152 tool_output 4개 · T-1151 cron_update.sameAsCreate · T-1183 skill_status.name · T-046 브라우저 도구 8개 · T-1471 browser_open.window · T-1771 move_file.from·to · T-1859 browser_click.leavesTrace · T-1868 browser_screenshot.keep · T-1863 send_file.path·last_screenshot·caption · T-1979 browser_screenshot.screens · T-1987 browser_screenshot.images · T-2231 picture_view.id · T-2397 read_file.pages·text_only · T-2409 received_file.id·copy_to)", () => {
+    expect(Object.values(MODEL_COPY.fields).reduce((n, byField) => n + Object.keys(byField).length, 0)).toBe(82);
   });
 
   it("C-R1 지시 섞인 오류·모델 쪽 안내 키가 있고, 채우면 자리표시가 남지 않는다", () => {
@@ -179,6 +180,7 @@ describe("T-110 로 더한 항목 (run 20261019_model-copy-labels)", () => {
       fillTemplate(MODEL_COPY.results.fsErrors.editManyMatches, { count: 3 }),
       fillTemplate(MODEL_COPY.results.fsErrors.globTooLong, { length: 2000, limit: 1024 }),
       fillTemplate(MODEL_COPY.results.fsErrors.globTooManyBraces, { limit: 100 }),
+      MODEL_COPY.results.fsErrors.needsNewerMacos,
       fillTemplate(MODEL_COPY.results.cronWatch.absolutePath, { path: "/abs" }),
       MODEL_COPY.results.cronPrecheck.checkFailed,
       MODEL_COPY.results.cronPrecheck.skipped,

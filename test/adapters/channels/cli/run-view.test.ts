@@ -215,3 +215,67 @@ describe("RunView — 새 시도의 답은 처음부터 (T-1282)", () => {
     expect(seen).toEqual([["compaction.failed", message, { severity: "warning" }]]);
   });
 });
+
+describe("RunView — 답 뒤의 알림 표시 (T-2428)", () => {
+  function noticed() {
+    const t = setup();
+    const seen: Array<{ kind: string; options: object | undefined }> = [];
+    t.swap({ ...recorder().cb, onNotice: (kind, _message, options) => seen.push({ kind, options }) });
+    const notice = (runId: string, kind: string, extra: object = {}) => t.ev("notice", runId, { kind, message: "글", ...extra });
+    const answer = (runId: string) => t.ev("assistant", runId, { phase: "message", attempt: 1, model: "m", text: "답" });
+    t.view.markOwn("r1");
+    t.ev("run.started", "r1");
+    return { ...t, seen, notice, answer };
+  }
+
+  it.each(["model.substituted", "model.restored", "answer-cut-off", "pictures.unseen", "pdf.unseen", "compaction.failed"])(
+    "V1 assistant 뒤의 %s 는 afterAnswer 를 달고 바로 전달된다",
+    (kind) => {
+      const t = noticed();
+      t.answer("r1");
+      t.notice("r1", kind, { severity: "warning" });
+      t.notice("r1", kind);
+      expect(t.seen).toEqual([
+        { kind, options: { severity: "warning", afterAnswer: true } },
+        { kind, options: { afterAnswer: true } },
+      ]);
+    },
+  );
+
+  it("V2 assistant 전의 failover·도구 알림에는 afterAnswer 키가 없다", () => {
+    const t = noticed();
+    t.ev("chunk", "r1", { delta: "흐르는 글" });
+    t.notice("r1", "failover");
+    t.notice("r1", "cron.registered", { toolResultText: "줄" });
+    expect(t.seen).toHaveLength(2);
+    for (const { options } of t.seen) expect(options).not.toHaveProperty("afterAnswer");
+  });
+
+  it("V3 새 attempt 가 시작되면 앞 attempt 의 답은 치지 않는다", () => {
+    const t = noticed();
+    t.answer("r1");
+    t.ev("lifecycle", "r1", { phase: "attempt.start", attempt: 2, model: "m2" });
+    t.notice("r1", "failover");
+    t.answer("r1");
+    t.notice("r1", "model.substituted");
+    expect(t.seen[0]!.options).not.toHaveProperty("afterAnswer");
+    expect(t.seen[1]!.options).toEqual({ afterAnswer: true });
+  });
+
+  it.each(["run.completed", "run.failed"] as const)("V4 %s 뒤 다음 run 의 알림은 그 run 의 답을 기다린다", (end) => {
+    const t = noticed();
+    t.answer("r1");
+    t.ev(end, "r1", {});
+    t.view.markOwn("r2");
+    t.ev("run.started", "r2");
+    t.notice("r2", "failover");
+    expect(t.seen[0]!.options).not.toHaveProperty("afterAnswer");
+  });
+
+  it("V5 다른 run 의 assistant 는 보고 있는 run 의 알림에 영향이 없다", () => {
+    const t = noticed();
+    t.answer("r2");
+    t.notice("r1", "failover");
+    expect(t.seen[0]!.options).not.toHaveProperty("afterAnswer");
+  });
+});

@@ -22,6 +22,7 @@ import {
 import { getDefaultConfigPath, getDefaultDataLayout } from "../config/default-paths.js";
 import { resolveGatewayAccess } from "../config/env.js";
 import { checkDataDirPermissions, checkFsPermissions } from "./fs-audit.js";
+import { checkStoredSecrets } from "./secret-audit.js";
 import { checkHookFiles } from "./hook-audit.js";
 
 export interface AuditOptions {
@@ -91,7 +92,8 @@ export async function runSecurityAudit(opts: AuditOptions): Promise<SecurityAudi
     { stateDir: getDefaultStatDir(), configPath, sessionsDir: getDefaultSessionsDir() },
     opts.locale,
   );
-  const { root, configDir, projectsDir, sharedDir } = getDefaultDataLayout();
+  const layout = getDefaultDataLayout();
+  const { root, configDir, projectsDir, sharedDir } = layout;
   const dataDirFindings = await checkDataDirPermissions([root, configDir, projectsDir, sharedDir], opts.locale);
   const exposed = fsFindings.some((f) => CONFIG_EXPOSED.has(f.checkId));
 
@@ -105,6 +107,7 @@ export async function runSecurityAudit(opts: AuditOptions): Promise<SecurityAudi
       : checkConfigContent(read.kind === "ok" ? read.config : {}, configPath, exposed, opts)),
     ...fsFindings,
     ...dataDirFindings,
+    ...(await checkStoredSecrets({ layout, config: read.kind === "ok" ? read.config : {}, configPath }, opts.locale)),
     ...(await checkHookFiles(getDefaultUserHooksDir(), opts.locale)),
   ];
 

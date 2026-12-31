@@ -21,13 +21,13 @@ import { createTelegramClaimBot } from "../../src/adapters/channels/telegram/cla
 import { maskSecret } from "../../src/adapters/channels/cli/components/setup/mask-secret.js";
 import { telegramSetupDescriptor } from "../../src/adapters/channels/telegram/setup-descriptor.js";
 import type { Locale } from "../../src/contracts/config/locale.js";
-import { readSavedSetup } from "../../src/contracts/config/saved-setup.js";
 import { claimCodeFrom } from "../../src/core/setup/owner-claim.js";
 import type { SetupEnvironment, SetupGatewayOutcome, SetupGatewayPort } from "../../src/core/setup/run-mode.js";
-import { prefillFromConfig } from "../../src/core/setup/wizard-prefill.js";
-import { loadWizardConfig } from "../../src/platform/config/wizard-config-store.js";
 import { FAKE_TOKEN, startFakeTelegramApi, type FakeTelegramApi } from "./fake-telegram-api.js";
 import { cleanupDir, makeTempDir } from "./temp-dir.js";
+import { openTestSetup } from "./open-setup.js";
+import { FakeSecurity } from "./fake-security.js";
+import type { SaveSetup } from "../../src/platform/config/save-setup.js";
 import { IDLE_CLAIM_PAUSE } from "./setup-gateway-port.js";
 import { lastScreen } from "./ink-screen.js";
 
@@ -108,6 +108,12 @@ export type ClaimWizardOptions = {
   /** 저장해 둘 Telegram 절. 기본값은 다른 토큰과 `SAVED_OWNER` 다 — 밀린 글을 묻지 않는다. */
   readonly telegram?: Record<string, unknown>;
   readonly language?: Locale;
+  /** 설정 파일 전체를 바꿔 쓴다(`telegram` 대신). */
+  readonly config?: Record<string, unknown>;
+  /** 위자드가 읽기 전에 저장소에 할 일. 설정 파일은 이미 있다. */
+  readonly seed?: (at: Pick<Awaited<ReturnType<typeof openTestSetup>>, "stored" | "security">) => Promise<void>;
+  /** 저장 함수를 감싼다. */
+  readonly wrapSave?: (save: SaveSetup) => SaveSetup;
   readonly gatewayRunning?: boolean;
   /** 이미 있는 서버와 파일을 이어서 쓴다(다시 연 위자드). */
   readonly reuse?: { readonly api: FakeTelegramApi; readonly dir: string };
@@ -129,16 +135,18 @@ export async function startClaimWizard(options: ClaimWizardOptions = {}) {
   const configPath = path.join(dir, "sponge.config.json");
   if (!options.reuse) {
     const telegram = options.telegram ?? { enabled: true, botToken: "1:OTHER-FAKE", ownerId: SAVED_OWNER };
-    fs.writeFileSync(configPath, JSON.stringify(configWith(telegram, language), null, 2));
+    fs.writeFileSync(configPath, JSON.stringify(options.config ?? configWith(telegram, language), null, 2));
   }
   options.before?.(api);
 
+  const keychain = new FakeSecurity();
   const unhandled: unknown[] = [];
   const onUnhandled = (err: unknown) => void unhandled.push(err);
   process.on("unhandledRejection", onUnhandled);
   process.on("uncaughtException", onUnhandled);
 
-  const saved = readSavedSetup(await loadWizardConfig(configPath));
+  if (options.seed) await options.seed(await openTestSetup(configPath, { security: keychain }));
+  const { saved, prefill, start, stored, security } = await openTestSetup(configPath, { security: keychain });
   const savedOwner = telegramSetupDescriptor.readSavedOwner(saved.channels);
   const environment: SetupEnvironment = {
     installed: false,
@@ -157,6 +165,7 @@ export async function startClaimWizard(options: ClaimWizardOptions = {}) {
     };
     return options.wrapBot?.(bot, createClaimBot.mock.calls.length) ?? bot;
   });
+  const onDone = vi.fn();
   const apply = vi.fn(
     async (_request: unknown): Promise<SetupGatewayOutcome> => ({ mode: "session", gateway: { state: "off" }, gatewayLogPath: "" }),
   );
@@ -164,12 +173,13 @@ export async function startClaimWizard(options: ClaimWizardOptions = {}) {
   const terminal = fakeTerminal();
   const app = render(
     React.createElement(WizardApp, {
-      onDone: noop,
+      onDone,
       onAbort,
       configPath,
       environment,
       gateway: { probe: async () => environment, apply, ...IDLE_CLAIM_PAUSE, ...options.claimPort },
-      prefill: prefillFromConfig(saved, telegramSetupDescriptor),
+      prefill,
+      saveSetup: options.wrapSave?.(start.save) ?? start.save,
       ...(savedOwner ? { savedOwner } : {}),
       defaultLanguage: language,
       channelSetup: telegramSetupDescriptor,
@@ -252,7 +262,10 @@ export async function startClaimWizard(options: ClaimWizardOptions = {}) {
     random,
     createClaimBot,
     apply,
+    onDone,
     onAbort,
+    stored,
+    security,
     see,
     leave,
     toChannel,

@@ -36,6 +36,7 @@ function run(result: PermissionResult, ctxOverrides: Partial<ChannelContext> = {
       throw new Error("a denied command must not reach the shell");
     },
     consumeBoundaryRestart: () => false,
+    consumeWithdrawnRestart: () => false,
     consumeEndedRestart: () => false,
     consumeClosedRestart: () => false,
     runOnce: async () => {

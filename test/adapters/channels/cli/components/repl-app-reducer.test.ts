@@ -29,8 +29,9 @@ function makeState(overrides: Partial<ReplState> = {}): ReplState {
     availableModels: [],
     currentModel: undefined,
     currentModelDisplay: undefined,
+    pickedModel: undefined,
     lastRunModel: undefined,
-    lastRunAttempt: undefined,
+    lastRunSubstituted: false,
     lastRunEnd: null,
     inputPrefill: null,
     skillCatalog: [],
@@ -39,6 +40,7 @@ function makeState(overrides: Partial<ReplState> = {}): ReplState {
     compactPending: false,
     isCompacting: false,
     compactNoticeAfterRun: null,
+    noticesAfterRun: [],
     sessionKey: undefined,
     telegramBound: false,
     workspaceDir: undefined,
@@ -302,74 +304,78 @@ describe("replReducer — defaultModel mismatch 차단", () => {
  * TC-02 — provider fallback 표시를 위한 run 단위 상태 전이.
  *
  * fallback 판정 자체는 StatusBar의 computeModelSegment가 하고, reducer는 "직전에
- * 완료된 run이 무엇으로 몇 번째 시도에 성공했는가"라는 사실만 보관한다.
+ * 완료된 run의 모델과 그것이 대체였는가"라는 사실만 보관한다.
  */
-describe("replReducer — 직전 run의 모델·시도 횟수 (fallback 표시용)", () => {
-  it("TC-02-1: RUN_END(summary.model 있음) → lastRunModel·lastRunAttempt 갱신", () => {
+describe("replReducer — 직전 run의 모델·대체 여부 (fallback 표시용)", () => {
+  it("TC-02-1: RUN_END(summary.model 있음) → lastRunModel·lastRunSubstituted 갱신", () => {
     const next = replReducer(makeState(), {
       type: "RUN_END",
-      summary: { model: "gpt-5", attempt: 2, sessionTotalInput: 10, sessionTotalOutput: 5 },
+      summary: { model: "gpt-5", substituted: true, sessionTotalInput: 10, sessionTotalOutput: 5 },
     });
     expect(next.lastRunModel).toBe("gpt-5");
-    expect(next.lastRunAttempt).toBe(2);
+    expect(next.lastRunSubstituted).toBe(true);
   });
 
   it("TC-02-2: 같은 액션이 토큰 갱신도 계속 수행한다 (회귀 방어)", () => {
     const next = replReducer(makeState(), {
       type: "RUN_END",
-      summary: { model: "gpt-5", attempt: 2, sessionTotalInput: 10, sessionTotalOutput: 5 },
+      summary: { model: "gpt-5", substituted: true, sessionTotalInput: 10, sessionTotalOutput: 5 },
     });
     expect(next.tokenInput).toBe(10);
     expect(next.tokenOutput).toBe(5);
   });
 
   it("TC-02-3: 실패한 run(summary 없음)은 직전 사실을 지우지 않는다", () => {
-    const s = makeState({ lastRunModel: "gpt-5", lastRunAttempt: 2 });
+    const s = makeState({ lastRunModel: "gpt-5", lastRunSubstituted: true });
     const next = replReducer(s, { type: "RUN_END", error: "boom" });
     expect(next.lastRunModel).toBe("gpt-5");
-    expect(next.lastRunAttempt).toBe(2);
+    expect(next.lastRunSubstituted).toBe(true);
   });
 
-  it("TC-02-4: 다음 run이 1회 시도로 성공하면 attempt가 1로 내려간다 (배지 해제)", () => {
-    const s = makeState({ lastRunModel: "gpt-5", lastRunAttempt: 2 });
+  it("TC-02-4: 다음 run이 쓰려던 모델로 끝나면 대체 표시가 꺼진다 (배지 해제)", () => {
+    const s = makeState({ lastRunModel: "gpt-5", lastRunSubstituted: true });
     const next = replReducer(s, {
       type: "RUN_END",
-      summary: { model: "claude", attempt: 1, sessionTotalInput: 1, sessionTotalOutput: 1 },
+      summary: { model: "claude", sessionTotalInput: 1, sessionTotalOutput: 1 },
     });
     expect(next.lastRunModel).toBe("claude");
-    expect(next.lastRunAttempt).toBe(1);
+    expect(next.lastRunSubstituted).toBe(false);
   });
 
   it("TC-02-5: 대화 전환은 직전 run 사실을 초기화한다", () => {
-    const s = makeState({ lastRunModel: "gpt-5", lastRunAttempt: 2 });
+    const s = makeState({ lastRunModel: "gpt-5", lastRunSubstituted: true });
     const next = replReducer(s, { type: "CONVERSATION_CHANGED", why: "clear", entries: [] });
     expect(next.lastRunModel).toBeUndefined();
-    expect(next.lastRunAttempt).toBeUndefined();
+    expect(next.lastRunSubstituted).toBe(false);
   });
 
   it("TC-02-6: RUN_START는 직전 run 사실을 건드리지 않는다 (실행 중 깜빡임 방지)", () => {
-    const s = makeState({ lastRunModel: "gpt-5", lastRunAttempt: 2 });
+    const s = makeState({ lastRunModel: "gpt-5", lastRunSubstituted: true });
     const next = replReducer(s, { type: "RUN_START" });
     expect(next.lastRunModel).toBe("gpt-5");
-    expect(next.lastRunAttempt).toBe(2);
+    expect(next.lastRunSubstituted).toBe(true);
   });
 
-  it("TC-02-7: model과 attempt는 항상 짝으로 갱신된다", () => {
+  it("TC-02-7: model과 대체 여부는 항상 짝으로 갱신된다", () => {
     const first = replReducer(makeState(), {
       type: "RUN_END",
-      summary: { model: "x", attempt: 3, sessionTotalInput: 1, sessionTotalOutput: 1 },
+      summary: { model: "x", substituted: true, sessionTotalInput: 1, sessionTotalOutput: 1 },
     });
-    // summary 없는 종료가 뒤따라도 model만 옛 값·attempt만 새 값 같은 조합이 생기지 않는다
+    // summary 없는 종료가 뒤따라도 model만 옛 값·대체 여부만 새 값 같은 조합이 생기지 않는다
     const second = replReducer(first, { type: "RUN_END" });
     expect(second.lastRunModel).toBe("x");
-    expect(second.lastRunAttempt).toBe(3);
+    expect(second.lastRunSubstituted).toBe(true);
+  });
+
+  it("U6 처음 상태는 대체가 아니다", () => {
+    expect(initialState().lastRunSubstituted).toBe(false);
   });
 
   it("TC-02-8: MODEL_SET은 직전 run 사실을 초기화한다 (새 모델의 run이 실패해도 옛 모델 배지가 영구 고정되지 않도록)", () => {
-    const s = makeState({ lastRunModel: "gpt-5", lastRunAttempt: 3 });
+    const s = makeState({ lastRunModel: "gpt-5", lastRunSubstituted: true });
     const next = replReducer(s, { type: "MODEL_SET", profileId: "google/gemini-3.7-flash", modelDisplay: "gemini-3.7-flash" });
     expect(next.lastRunModel).toBeUndefined();
-    expect(next.lastRunAttempt).toBeUndefined();
+    expect(next.lastRunSubstituted).toBe(false);
     expect(next.currentModelDisplay).toBe("gemini-3.7-flash");
   });
 });
@@ -847,7 +853,7 @@ describe("replReducer — /resume 피커와 화면 복원 (T-021)", () => {
       heldMessages: ["h"],
       contextOccupied: 10,
       lastRunModel: "m",
-      lastRunAttempt: 2,
+      lastRunSubstituted: true,
       isCompacting: true,
       compactPending: true,
       compactNoticeAfterRun: "n",
@@ -999,7 +1005,7 @@ describe("replReducer — 연결 끊김으로 턴 닫기 (T-188)", () => {
       tokenOutput: 20,
       contextOccupied: 3000,
       lastRunModel: "cc-haiku",
-      lastRunAttempt: 1,
+      lastRunSubstituted: true,
       compactPending: true,
     };
     expect(lost(makeState({ isRunning: true, ...facts }))).toMatchObject(facts);
@@ -1397,5 +1403,97 @@ describe("replReducer — 내장 스킬 행 갱신 (T-2234)", () => {
     const picked = replReducer(open(), { type: "SKILL_PICKER_PICK", name: "notion", tier: "builtin" });
     expect(skillPickerOf(picked)).toBeNull();
     expect(picked.inputPrefill?.text).toBe("/notion ");
+  });
+});
+
+describe("T-2419 pickedModel — 사용자가 고른 모델만", () => {
+  const MODELS = [
+    { profileId: "a", provider: "p", model: "a-model", isDefault: true },
+    { profileId: "b", provider: "p", model: "b-model", isDefault: false },
+  ];
+  const received = { type: "MODELS_RECEIVED", models: MODELS, openPicker: false } as const;
+
+  it.each([["저장값 있음", "b", "b"], ["저장값 없음", undefined, "a"]] as const)("R1 기본값은 고른 것이 아니다 (%s)", (_name, saved, shown) => {
+    const start = initialState(saved);
+    expect(start.pickedModel).toBeUndefined();
+    const s = replReducer(start, received);
+    expect(s.pickedModel).toBeUndefined();
+    expect(s.currentModel).toBe(shown);
+    expect(s.currentModelDisplay).toBe("a-model");
+  });
+
+  it.each(["a", "b"])("R2·R3 고르면 그 모델이고(%s — 기본값과 같아도), 목록이 다시 와도 그대로다", (profileId) => {
+    let s = replReducer(initialState("a"), { type: "MODEL_SET", profileId, modelDisplay: `${profileId}-model` });
+    expect(s).toMatchObject({ pickedModel: profileId, currentModel: profileId, currentModelDisplay: `${profileId}-model` });
+    s = replReducer(s, received);
+    expect(s.pickedModel).toBe(profileId);
+  });
+});
+
+describe("replReducer — 답 뒤의 알림은 run 이 끝난 뒤 (T-2428)", () => {
+  const ONE = { type: "SYSTEM_MESSAGE", text: "대체 알림", severity: "warning", afterAnswer: true } as const;
+  const TWO = { type: "SYSTEM_MESSAGE", text: "사진 알림", severity: "info", afterAnswer: true } as const;
+  const lines = (state: ReplState) => state.entries.map((e) => `${e.type}:${e.type === "tool" ? e.toolUseId : e.text}`);
+  const running = (over: Partial<ReplState> = {}) => makeState({ isRunning: true, currentAssistantText: "답", ...over });
+  const held = (over: Partial<ReplState> = {}) => [ONE, TWO].reduce<ReplState>(replReducer, running(over));
+
+  it("S1 run 중에는 줄이 되지 않고 온 순서로 기다린다", () => {
+    expect(initialState().noticesAfterRun).toEqual([]);
+    const next = held();
+    expect(next.entries).toEqual([]);
+    expect(next.noticesAfterRun).toMatchObject([
+      { type: "system", text: "대체 알림", severity: "warning" },
+      { type: "system", text: "사진 알림", severity: "info" },
+    ]);
+  });
+
+  it("S2 RUN_END 는 답 아래에 온 순서로 한 번씩 찍는다", () => {
+    const next = replReducer(replReducer(held(), { type: "CHUNK", fullText: "답 끝까지" }), { type: "RUN_END" });
+    expect(lines(next)).toEqual(["assistant:답 끝까지", "system:대체 알림", "system:사진 알림"]);
+    expect(next.entries.slice(1)).toMatchObject([{ severity: "warning" }, { severity: "info" }]);
+    expect(next.noticesAfterRun).toEqual([]);
+  });
+
+  it.each([
+    ["완료", { type: "RUN_END", end: { face: "done", elapsedMs: 1 } }, []],
+    ["실패", { type: "RUN_END", error: "터짐", end: { face: "error", elapsedMs: 1 } }, ["system:[error] 터짐"]],
+    ["중단", { type: "RUN_END" }, []],
+  ] as const)("S3 %s: 답 → 오류 줄 → 알림 → 압축 줄", (_name, end, error) => {
+    const next = replReducer(held({ compactNoticeAfterRun: "[compact] 요약" }), end);
+    expect(lines(next)).toEqual(["assistant:답", ...error, "system:대체 알림", "system:사진 알림", "system:[compact] 요약"]);
+  });
+
+  it("S4 연결이 끊기면 답 아래, 끊김 줄 위에 찍는다", () => {
+    const next = replReducer(held({ compactNoticeAfterRun: "[compact] 요약" }), { type: "CONNECTION_LOST" });
+    expect(lines(next)).toEqual([
+      "assistant:답", "system:대체 알림", "system:사진 알림", "system:[compact] 요약", `system:${cliText("ko").repl.runConnectionLost}`,
+    ]);
+    expect(next.noticesAfterRun).toEqual([]);
+  });
+
+  it("S5 남은 알림은 다음 run 의 사용자 줄 앞에 한 번 찍힌다", () => {
+    const left = replReducer(held({ queuedMessages: ["다음 질문"] }), { type: "FOREIGN_RUN_LEFT" });
+    const started = replReducer(left, { type: "RUN_START" });
+    expect(lines(started)).toEqual(["system:대체 알림", "system:사진 알림", "user:다음 질문"]);
+    expect(started.noticesAfterRun).toEqual([]);
+    expect(lines(replReducer(started, { type: "RUN_END" }))).toEqual(lines(started));
+  });
+
+  it("S6 대화가 바뀌면 옛 대화의 알림을 버린다", () => {
+    const next = replReducer(held(), { type: "CONVERSATION_CHANGED", why: "clear", entries: [] });
+    expect(next.entries).toEqual([]);
+    expect(next.noticesAfterRun).toEqual([]);
+  });
+
+  it("S7 run 이 없으면 바로 찍는다", () => {
+    const next = replReducer(makeState(), ONE);
+    expect(lines(next)).toEqual(["system:대체 알림"]);
+    expect(next.noticesAfterRun).toEqual([]);
+  });
+
+  it("S8 표시 없는 알림은 run 중에도 바로 찍는다", () => {
+    const next = replReducer(running(), { type: "SYSTEM_MESSAGE", text: "m1 실패 → 다음 후보로" });
+    expect(lines(next)).toEqual(["system:m1 실패 → 다음 후보로"]);
+    expect(next.noticesAfterRun).toEqual([]);
   });
 });

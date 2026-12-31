@@ -19,11 +19,9 @@ import { WizardApp } from "../../../../src/adapters/channels/cli/setup-wizard.js
 import { setupText } from "../../../../src/adapters/channels/cli/components/setup/setup-text.js";
 import type { TelegramClaimBot } from "../../../../src/adapters/channels/cli/telegram-claim.js";
 import type { SetupEnvironment, SetupGatewayOutcome } from "../../../../src/core/setup/run-mode.js";
-import { readSavedSetup } from "../../../../src/contracts/config/saved-setup.js";
-import { prefillFromConfig } from "../../../../src/core/setup/wizard-prefill.js";
-import { loadWizardConfig } from "../../../../src/platform/config/wizard-config-store.js";
 import { createDisabledSkillsSource, saveSkillEnabled } from "../../../../src/platform/config/skill-switches.js";
 import { telegramSetupDescriptor } from "../../../../src/adapters/channels/telegram/setup-descriptor.js";
+import { openTestSetup } from "../../../helpers/open-setup.js";
 import { cleanupDir, makeTempDir } from "../../../helpers/temp-dir.js";
 import type { BuiltinSkillItem } from "../../../../src/contracts/skills/builtin-admin.js";
 import { IDLE_CLAIM_PAUSE } from "../../../helpers/setup-gateway-port.js";
@@ -45,6 +43,22 @@ const CANARY_CONFIG = {
   channels: { cli: { enabled: true }, telegram: { enabled: true, botToken: "123456:canary-tg-BBBB2222", ownerId: 4242 } },
   tools: { web: { search: { enabled: true, brave: { apiKey: "brave-canary-CCCC3333" } } } },
 };
+
+/** What saving leaves of a config that held the canaries: no key, and the place they went to (T-2433). */
+const moved = <T extends typeof CANARY_CONFIG>(config: T) => ({
+  ...config,
+  providers: { ...config.providers, anthropic: {} },
+  channels: { ...config.channels, telegram: { enabled: true, ownerId: 4242 } },
+  tools: { web: { search: { enabled: true, brave: {} } } },
+  secrets: { store: "keychain" },
+});
+
+/** The three keys as the store gives them back. */
+async function storedKeys(wizard: Wizard): Promise<unknown[]> {
+  const reads = await Promise.all(["provider.anthropic", "telegram.bot-token", "search.brave"].map((name) => wizard.stored.read(name)));
+  return reads.map((read) => (read.kind === "found" ? read.value : read.kind));
+}
+const CANARIES = ["sk-ant-canary-AAAA1111", "123456:canary-tg-BBBB2222", "brave-canary-CCCC3333"];
 
 // eslint-disable-next-line no-control-regex
 const ANSI = /\u001B\[[0-9;?]*[A-Za-z]/g;
@@ -110,7 +124,7 @@ function count(haystack: string, needle: string): number {
 
 /** Starts the wizard the way `runSetupWizard` does: from the saved file, through the boundary parser, into core. */
 async function startWizard(configPath: string, listBuiltinSkills?: () => Promise<readonly BuiltinSkillItem[]>) {
-  const prefill = prefillFromConfig(readSavedSetup(await loadWizardConfig(configPath)), telegramSetupDescriptor);
+  const { prefill, start, stored, security } = await openTestSetup(configPath);
   const terminal = fakeTerminal();
   const createClaimBot = vi.fn((_token: string) => claimBot);
   const apply = vi.fn(async (): Promise<SetupGatewayOutcome> => ({
@@ -127,6 +141,7 @@ async function startWizard(configPath: string, listBuiltinSkills?: () => Promise
       environment: env,
       gateway: { probe: async () => env, apply, ...IDLE_CLAIM_PAUSE },
       prefill,
+      saveSetup: start.save,
       defaultLanguage: "en",
       channelSetup: telegramSetupDescriptor,
       createClaimBot,
@@ -135,7 +150,7 @@ async function startWizard(configPath: string, listBuiltinSkills?: () => Promise
     }),
     { stdout: terminal.stdout as never, stdin: terminal.stdin as never, debug: true, exitOnCtrlC: false, patchConsole: false },
   );
-  return { app, terminal, createClaimBot, apply, done };
+  return { app, terminal, createClaimBot, apply, done, stored, security };
 }
 
 type Wizard = Awaited<ReturnType<typeof startWizard>>;
@@ -176,13 +191,14 @@ async function walk(wizard: Wizard, apiKeyInput = ""): Promise<Record<string, st
   wizard.terminal.press(UP);
   await vi.waitFor(() => expect(wizard.terminal.frame()).toMatch(/>\s*\(●\)\s*세션 모드|>\s*세션 모드|●\s*세션 모드/));
   wizard.terminal.press(ENTER);
+  await step(wizard, ko.secretPlace.title, ENTER, frames, "secretPlace");
   await step(wizard, ko.review.hint, ENTER, frames, "review");
   await vi.waitFor(() => expect(wizard.apply).toHaveBeenCalledTimes(1));
   return frames;
 }
 
 describe("TC-DAEMON-54 다시 돌린 setup — 저장된 설정에서 시작하고 건드리지 않으면 파일이 그대로 (T-1513)", () => {
-  it("W-1 Enter 만으로 끝까지 가면 각 스텝이 저장된 값으로 미리 채워져 있고, 비밀은 화면에 없고, 설정 파일은 의미상 그대로다", async () => {
+  it("W-1 Enter 만으로 끝까지 가면 각 스텝이 저장된 값으로 미리 채워져 있고, 비밀은 화면에 없고, 키는 저장소로 가고 설정 파일의 나머지는 그대로다", async () => {
     const configPath = writeConfig(CANARY_CONFIG);
     const wizard = await startWizard(configPath);
     try {
@@ -203,22 +219,22 @@ describe("TC-DAEMON-54 다시 돌린 setup — 저장된 설정에서 시작하�
       expect(frames["review"]).toContain("Telegram (owner ID 4242)");
 
       expect(wizard.apply).toHaveBeenCalledWith(expect.objectContaining({ mode: "session" }));
-      expect(readConfig(configPath)).toEqual(CANARY_CONFIG);
+      expect(readConfig(configPath)).toEqual(moved(CANARY_CONFIG));
+      expect(await storedKeys(wizard)).toEqual(CANARIES);
       expect(count(wizard.terminal.all(), "canary")).toBe(0);
     } finally {
       wizard.app.unmount();
     }
   });
 
-  it("W-2 API 키 스텝에서 새 키만 넣으면 providers.anthropic.apiKey 만 바뀌고 나머지는 그대로다", async () => {
+  it("W-2 API 키 스텝에서 새 키만 넣으면 보관되는 anthropic 키만 새 값이고 나머지는 그대로다", async () => {
     const configPath = writeConfig(CANARY_CONFIG);
     const wizard = await startWizard(configPath);
     try {
       await walk(wizard, "sk-new-KEY9");
 
-      const expected = structuredClone(CANARY_CONFIG);
-      expected.providers.anthropic.apiKey = "sk-new-KEY9";
-      expect(readConfig(configPath)).toEqual(expected);
+      expect(readConfig(configPath)).toEqual(moved(CANARY_CONFIG));
+      expect(await storedKeys(wizard)).toEqual(["sk-new-KEY9", ...CANARIES.slice(1)]);
       expect(count(wizard.terminal.all(), "canary")).toBe(0);
       expect(wizard.terminal.all()).not.toContain("sk-new-KEY9");
     } finally {
@@ -235,7 +251,7 @@ describe("TC-DAEMON-54 다시 돌린 setup — 저장된 설정에서 시작하�
 
       const modelLines = frames["model"]!.split("\n").filter((line) => /cc-|\(claudecode\)|\(anthropic\)/.test(line));
       expect(modelLines[0]).toMatch(/>\s*cc-retired-model \(현재 설정\)/);
-      expect(readConfig(configPath)).toEqual(config);
+      expect(readConfig(configPath)).toEqual(moved(config));
     } finally {
       wizard.app.unmount();
     }
@@ -262,6 +278,7 @@ describe("TC-DAEMON-54 다시 돌린 setup — 저장된 설정에서 시작하�
   await step(wizard, ko.skills.title, ENTER, frames, "skills");
       await step(wizard, ko.channel.title, ENTER, frames, "channel");
       await step(wizard, ko.runMode.title, ENTER, frames, "runMode");
+      await step(wizard, ko.secretPlace.title, ENTER, frames, "secretPlace");
       await step(wizard, ko.review.hint, ENTER, frames, "review");
       await vi.waitFor(() => expect(wizard.apply).toHaveBeenCalledTimes(1));
 
@@ -310,6 +327,7 @@ describe("T-2235 setup 의 스킬 선택 — 실제 설정 파일", () => {
     await step(wizard, ko.skills.title, ENTER, frames, "skills");
     await step(wizard, ko.channel.title, ENTER, frames, "channel");
     await step(wizard, ko.runMode.title, ENTER, frames, "runMode");
+    await step(wizard, ko.secretPlace.title, ENTER, frames, "secretPlace");
     await step(wizard, ko.review.hint, ENTER, frames, "review");
     await vi.waitFor(() => expect(wizard.apply).toHaveBeenCalledTimes(1));
     return frames;
@@ -341,7 +359,7 @@ describe("T-2235 setup 의 스킬 선택 — 실제 설정 파일", () => {
     }
   });
 
-  it("T-2235 F2 CLI 에서 끈 스킬은 [ ] 로 시작하고, Enter 만 치면 파일이 그대로다", async () => {
+  it("T-2235 F2 CLI 에서 끈 스킬은 [ ] 로 시작하고, Enter 만 치면 끈 목록이 그대로다", async () => {
     const config = { ...CANARY_CONFIG, skills: { disabled: ["weather"] } };
     const configPath = writeConfig(config);
     const wizard = await startWizard(configPath, listFrom(configPath));
@@ -349,7 +367,7 @@ describe("T-2235 setup 의 스킬 선택 — 실제 설정 파일", () => {
       await toSkills(wizard);
       await vi.waitFor(() => expect(wizard.terminal.frame()).toContain("[ ] weather"));
       await finish(wizard);
-      expect(readConfig(configPath)).toEqual(config);
+      expect(readConfig(configPath)).toEqual(moved(config));
     } finally {
       wizard.app.unmount();
     }
@@ -387,7 +405,7 @@ describe("T-2235 setup 의 스킬 선택 — 실제 설정 파일", () => {
       // That Space draws nothing, so give ink its own read before the next key.
       await new Promise((resolve) => setTimeout(resolve, 20));
       await finish(wizard);
-      expect(readConfig(configPath)).toEqual(config);
+      expect(readConfig(configPath)).toEqual(moved(config));
     } finally {
       wizard.app.unmount();
     }
@@ -406,7 +424,7 @@ describe("T-2235 setup 의 스킬 선택 — 실제 설정 파일", () => {
       wizard.terminal.press(" ");
       wizard.terminal.press(UP);
       await finish(wizard);
-      expect(readConfig(configPath)).toEqual(config);
+      expect(readConfig(configPath)).toEqual(moved(config));
     } finally {
       wizard.app.unmount();
     }

@@ -10,11 +10,11 @@
  *
  * 그래서 여기서는 구간이 아니라 **경로 전체**를 잇는다:
  *
- *   runtime fallback 루프 (attempt 증가)
+ *   runtime fallback 루프 (쓰려던 모델과 답한 모델 비교)
  *     → run-lifecycle이 run.completed emit
  *     → gateway가 agent 이벤트로 push (실제 프레임)
  *     → contracts가 payload 검증 (parseRunCompletedData)
- *     → replReducer가 RUN_END 처리 (lastRunModel·lastRunAttempt)
+ *     → replReducer가 RUN_END 처리 (lastRunModel·lastRunSubstituted)
  *     → StatusBar가 세그먼트 계산 (computeModelSegment)
  *
  * 어느 한 구간이라도 끊기면 이 테스트가 깨진다.
@@ -24,6 +24,8 @@
  * 실패한다. 실제 IO도 없으므로 forks 풀이 맞다.
  */
 
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it, expect } from "vitest";
 import { createSpongeApp } from "../../../helpers/create-app.js";
 import { SpongeAgentRuntime } from "../../../../src/app/agent/runtime.js";
@@ -34,6 +36,8 @@ import { cliText } from "../../../../src/adapters/channels/cli/cli-text.js";
 import { computeModelSegment } from "../../../../src/adapters/channels/cli/components/StatusBar.js";
 import type { ModelProfileEntry } from "../../../../src/contracts/gateway/payloads.js";
 import type { RunEndSummary } from "../../../../src/adapters/channels/cli/renderer.js";
+import { ProfileStore } from "../../../../src/platform/models/profile-store.js";
+import { makeTempDir } from "../../../helpers/temp-dir.js";
 import { InMemorySessionStore } from "../../../helpers/in-memory-session-store.js";
 
 const replReducer = createReplReducer(cliText("ko").repl);
@@ -51,15 +55,24 @@ const MODEL_PROFILES: ModelProfileEntry[] = [
  */
 async function runAndCaptureCompleted(options: {
   failFirstAttempt: boolean;
+  /** 기본 모델이 이미 쿨다운이고, 모델을 보내지 않는 run (T-2408) */
+  defaultCooledDown?: boolean;
 }): Promise<{ data: unknown; modelsTried: string[] }> {
   const modelsTried: string[] = [];
   const logger = new InMemoryStructuredLogger();
+
+  const cooledDown = options.defaultCooledDown === true;
+  const storePath = path.join(makeTempDir("sponge-fallback-chain-"), "profiles.json");
+  if (cooledDown) {
+    fs.writeFileSync(storePath, JSON.stringify({ primary: { profileId: "primary", errorCount: 1, cooldownUntil: Date.now() + 3_600_000 } }));
+  }
 
   const runtime = new SpongeAgentRuntime({ sessionStore: new InMemorySessionStore(),
     locale: "ko",
     logger: logger.child({ component: "runtime" }),
     // 실제 gateway entrypoint가 profilesAccessor로 넘기는 것과 같은 역할.
     // 이게 없으면 후보가 1개로 남아 fallback 자체가 불가능해진다.
+    ...(cooledDown ? { profileStore: new ProfileStore(storePath, { cacheTtlMs: 0 }), resolveDefaultModelId: async () => "primary" } : {}),
     listModelProfileIds: async () => MODEL_PROFILES.map((p) => p.profileId),
     attemptExecutor: async (input: { model: string }) => {
       modelsTried.push(input.model);
@@ -79,8 +92,8 @@ async function runAndCaptureCompleted(options: {
   await app.client.connect();
   await app.client.request(
     "chat.send",
-    // CLI는 항상 원소 1개짜리 배열을 보낸다 (ws-repl-client.ts:169)
-    { sessionKey: SESSION, message: "ping", models: ["primary"] },
+    // CLI는 `/model` 로 고른 때만 원소 1개짜리 배열을 싣고, 고른 적이 없으면 싣지 않는다 (T-2419)
+    { sessionKey: SESSION, message: "ping", ...(cooledDown ? {} : { models: ["primary"] }) },
     { expectFinal: true },
   );
 
@@ -106,7 +119,7 @@ function toStatusBarSegment(data: unknown, selectedModel: string) {
   return {
     summary,
     state,
-    segment: computeModelSegment(selectedModel, state.lastRunModel, state.lastRunAttempt),
+    segment: computeModelSegment(selectedModel, state.lastRunModel, state.lastRunSubstituted),
   };
 }
 
@@ -123,11 +136,20 @@ describe("provider fallback → 상태바 배지 (경로 전체)", () => {
     expect(summary?.attempt).toBe(2);
 
     // 3) reducer가 직전 run의 사실을 보관한다
-    expect(state.lastRunAttempt).toBe(2);
+    expect(state.lastRunSubstituted).toBe(true);
     expect(state.lastRunModel).toBe(modelsTried[1]);
 
     // 4) 상태바가 경고를 켠다 — 표시되는 이름은 실제로 답을 만든 모델이다
     expect(segment).toEqual({ label: modelsTried[1], isFallback: true });
+  });
+
+  it("F1 기본 모델이 쿨다운이라 첫 시도부터 대체 모델이 답해도 ⚠ 가 붙는다 (T-2408)", async () => {
+    const { data, modelsTried } = await runAndCaptureCompleted({ failFirstAttempt: false, defaultCooledDown: true });
+
+    expect(modelsTried).toEqual(["backup"]);
+    const { summary, segment } = toStatusBarSegment(data, "primary");
+    expect(summary?.attempt).toBe(1);
+    expect(segment).toEqual({ label: "backup", isFallback: true });
   });
 
   it("정상 실행이면 배지가 뜨지 않고 토큰 갱신도 정상 (평시 회귀 방어)", async () => {
@@ -153,21 +175,19 @@ describe("provider fallback → 상태바 배지 (경로 전체)", () => {
       type: "RUN_END",
       summary: parseRunCompletedData(fallbackData) as RunEndSummary | undefined,
     });
-    expect(computeModelSegment("primary", state.lastRunModel, state.lastRunAttempt)?.isFallback).toBe(true);
+    expect(computeModelSegment("primary", state.lastRunModel, state.lastRunSubstituted)?.isFallback).toBe(true);
 
     state = replReducer(state, {
       type: "RUN_END",
       summary: parseRunCompletedData(normalData) as RunEndSummary | undefined,
     });
-    expect(computeModelSegment("primary", state.lastRunModel, state.lastRunAttempt)?.isFallback).toBe(false);
+    expect(computeModelSegment("primary", state.lastRunModel, state.lastRunSubstituted)?.isFallback).toBe(false);
   });
 });
 
 /**
- * 첫 메시지 레이스 방지: CLI가 WS 연결·models.list 왕복을 기다리는 동안에도
- * config의 defaultModel은 이미 동기 로드돼 있다 (entrypoints/cli/index.ts).
- * initialState가 이걸 시딩하지 않으면 그 사이에 보낸 첫 메시지가 모델 미지정으로
- * 나가 서버가 "default" sentinel 경로를 타게 된다 (runtime.ts resolveCandidates).
+ * 화면의 기본 모델: CLI가 WS 연결·models.list 왕복을 기다리는 동안에도 config의 defaultModel은 이미
+ * 동기 로드돼 있어(entrypoints/cli/index.ts) 화면에 바로 쓴다. 보내는 모델은 `pickedModel` 이 따로 정한다(T-2419).
  */
 describe("initialState — savedModel 시딩으로 첫 메시지 레이스 방지", () => {
   it("savedModel을 주면 카탈로그 응답 전에도 currentModel이 비어있지 않다", () => {

@@ -252,3 +252,21 @@ describe("T-2375 줄 단위와 전체 다시 쓰기의 화면", () => {
     expect(lines).toEqual(whole);
   }, 60_000);
 });
+
+describe("T-2428 답 뒤의 알림 자리", () => {
+  it("W2 표시 단 알림은 답 아래, 표시 없는 알림은 온 자리(답 위)에 한 번씩 남는다", async () => {
+    const window = await open();
+    window.renderer.onRunStart("run-1");
+    window.renderer.showSystemMessage("도중-알림", "warning");
+    window.renderer.onChunk("답-앞 ", "답-앞 ");
+    window.renderer.showSystemMessage("대체-알림", "warning", undefined, true);
+    window.renderer.onChunk("답-끝", "답-앞 답-끝");
+    await window.shows("답-끝");
+    window.renderer.onRunEnd("run-1", "completed");
+    await window.shows("대체-알림");
+    const text = window.all();
+    for (const once of ["도중-알림", "답-끝", "대체-알림"]) expect(text.split(once)).toHaveLength(2);
+    expect(text.indexOf("도중-알림")).toBeLessThan(text.indexOf("답-앞"));
+    expect(text.indexOf("답-끝")).toBeLessThan(text.indexOf("대체-알림"));
+  });
+});

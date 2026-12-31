@@ -551,3 +551,15 @@ describe("직접 친 글인지 모르는 줄의 주소 (T-2289)", () => {
     expect(await judge(assemble(live.dataDir))).toEqual(heard);
   });
 });
+
+describe("받은 파일에만 있던 주소 (T-2409)", () => {
+  it("PM-33 AX3 received_file 로 읽은 글의 주소는 묻고, 사용자가 직접 적은 주소는 묻지 않는다", async () => {
+    const t = assemble();
+    t.append(user(`[파일 1개] ${A} 와 비교해줘`));
+    t.append({ role: "tool", toolName: "received_file", input: { id: "2026-12-28-0123456789abcdef" }, result: `1\t${B}`, runId: "r1" });
+    expect((await t.open(asks(B))).ok).toBe(false);
+    expect(t.windows).toHaveLength(1);
+    expect(await t.open(asks(A))).toEqual({ ok: true });
+    expect(t.windows).toHaveLength(1);
+  });
+});

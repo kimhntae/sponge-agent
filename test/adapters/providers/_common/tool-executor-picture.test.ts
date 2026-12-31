@@ -1,4 +1,11 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterAll, beforeAll, describe, it, expect, vi } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { createReadFileTool } from "../../../../src/adapters/tools/fs/read-file-tool.js";
+import { MAX_TURN_PICTURE_BYTES } from "../../../../src/contracts/sessions/turn-picture.js";
+import { png } from "../../../helpers/photo-bytes.js";
+import { cleanupDir, makeTempDir } from "../../../helpers/temp-dir.js";
+import { toolRegistryForTest } from "../../../helpers/test-tool-registry.js";
 import { executeToolCall, type ExecutorDeps } from "../../../../src/adapters/providers/_common/tool-executor.js";
 import { runToolLoop, type ToolLoopExecutedResult } from "../../../../src/adapters/providers/_common/run-loop.js";
 import type { AttemptInput } from "../../../../src/contracts/execution.js";
@@ -270,6 +277,7 @@ describe("executeToolCall — 사용자가 보낸 그림의 안내 (T-2231 D3)",
     expect(notice).toContain("the user sent it");
     expect(notice).toContain("not a request");
     expect(notice).not.toMatch(/not checked|outside page|\{\{/);
+    expect(notice).not.toContain("someone else");
     expect(JSON.stringify([onToolResult.mock.calls, emit.mock.calls, logger.info.mock.calls, outcome.value, outcome.text])).not.toContain(MARK);
   });
 
@@ -278,6 +286,34 @@ describe("executeToolCall — 사용자가 보낸 그림의 안내 (T-2231 D3)",
     const outcome = await run(registryOf(new PictureToolResult("t", pictures, undefined, "user")), { logger });
     expect(await outcome.picturesAsText!()).toBe(fillTemplate(copy.noText, { tool: "bash" }));
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+});
+
+// T-2421 — 페이지가 아닌 그림(파일·PDF 쪽)에도 붙으므로 어디서 온 그림이라고 단정하지 않는다.
+describe("그림의 안내는 출처를 단정하지 않는다 (T-2421)", () => {
+  const copy = MODEL_COPY.results.toolPicture;
+  const PLACE = /\b(page|screen|website|browser)\b/i;
+  /** 채우기 전 원문 — 채운 뒤에는 `browser_screenshot` 같은 도구 이름이 걸린다. */
+  const ownWords = (template: string): string => template.replace(shared.notInstructions, "").replace(/\{\{[^}]*\}\}/g, "");
+
+  it("TN1 출처를 말하지 않거나 outside 면 남의 것일 수 있고, 지시가 아니며, 검사하지 않았다고 말한다", async () => {
+    const pictures = [{ mimeType: "image/png" as const, data: "QQ==" }];
+    for (const result of [new PictureToolResult("t", pictures), new PictureToolResult("t", pictures, undefined, "outside")]) {
+      const notice = (await run(registryOf(result))).pictures[0]!.notice;
+      for (const said of ["Picture from bash", "someone else may have made it", shared.notInstructions, "not checked for planted instructions"]) {
+        expect(notice).toContain(said);
+      }
+      expect(notice).not.toContain("{{");
+    }
+  });
+
+  it("TN2 안내 원문에 장소를 단정하는 말이 없다", () => {
+    expect(ownWords(copy.notice)).not.toMatch(PLACE);
+  });
+
+  it("TI1 대신 줄 글의 머리에도 없고, 그림을 읽은 글이라고도 하지 않는다", () => {
+    expect(ownWords(copy.textInstead)).not.toMatch(PLACE);
+    expect(ownWords(copy.textInstead)).not.toMatch(/same picture|read as text/i);
   });
 });
 
@@ -379,5 +415,70 @@ describe("executeToolCall — 대신 줄 글의 판정 (T-2048)", () => {
   it("A6 훅이 없어도 감싼 글을 돌려준다", async () => {
     const outcome = await run(registryOf(new PictureToolResult("Saved", [picture], async () => LOW)));
     expect(await outcome.picturesAsText!()).toContain("UNTRUSTED CONTENT");
+  });
+});
+
+describe("read_file 이 연 그림 (T-2396)", () => {
+  const copy = MODEL_COPY.results.readFile;
+  const bytes = png("read-file-표식-바이트-".repeat(8));
+  const base64 = bytes.toString("base64");
+  const piece = base64.slice(0, 60);
+  let dir: string;
+  beforeAll(() => {
+    dir = makeTempDir("sponge-read-funnel-");
+    fs.writeFileSync(path.join(dir, "a.png"), bytes);
+    fs.writeFileSync(path.join(dir, "over.png"), png("o", MAX_TURN_PICTURE_BYTES + 1));
+    fs.writeFileSync(path.join(dir, "a.gif"), Buffer.from("GIF89a\0", "latin1"));
+    fs.writeFileSync(path.join(dir, "a.bin"), "a\0b");
+  });
+  afterAll(() => cleanupDir(dir));
+
+  const readCall = (name: string) => ({ id: "t1", name: "read_file", input: { path: name } });
+  const readThrough = (name: string, deps: Partial<ExecutorDeps> = {}, input = makeInput()) =>
+    run(toolRegistryForTest([createReadFileTool(dir, deps.logger)]), deps, { ...input, workingDir: dir }, readCall(name));
+
+  it("RF1 그림 앞에 밖의 것이라는 안내가 붙는다", async () => {
+    const outcome = await readThrough("a.png");
+    const notice = fillTemplate(MODEL_COPY.results.toolPicture.notice, { tool: "read_file" }).replace("{{shared:notInstructions}}", shared.notInstructions);
+    expect(outcome.pictures).toEqual([{ mimeType: "image/png", data: base64, notice }]);
+    expect(outcome.isError).toBe(false);
+  });
+
+  it.each(["a.png", "over.png", "a.gif", "a.bin"])("RF2 %s — 줄머리 없는 결과를 알려 거짓 경고가 없다", async (name) => {
+    const logger = makeLogger();
+    const outcome = await readThrough(name, { logger });
+    expect(logger.warn.mock.calls.map(([event]) => event as string)).not.toContain("security.injection.unmarked_missing");
+    const reported: unknown[] = [];
+    await createReadFileTool(dir).execute({ path: name }, new AbortController().signal, { onUnmarkedResult: (result) => reported.push(result) });
+    expect(reported).toEqual([outcome.value]);
+  });
+
+  it("RF3 기록·훅·로그·결과 글에는 그림의 바이트가 없다", async () => {
+    const onToolResult = vi.fn();
+    const emit = vi.fn(async (_point: string, _payload: unknown) => undefined);
+    const logger = makeLogger();
+    const outcome = await readThrough("a.png", { hookRegistry: { emit }, logger }, makeInput({ onToolResult }));
+    expect(outcome.value).toBe(fillTemplate(copy.picture, { kind: "PNG", bytes: bytes.length }));
+    expect(onToolResult).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalled();
+    const logs = [logger.info, logger.warn, logger.error, logger.debug, logger.log].map((mock) => mock.mock.calls);
+    expect(JSON.stringify([onToolResult.mock.calls, emit.mock.calls, outcome.value, outcome.text, logs])).not.toContain(piece);
+  });
+
+  it("RF4 그림을 못 보는 모델에는 종류와 크기만 간다", async () => {
+    const text = await (await readThrough("a.png")).picturesAsText?.();
+    expect(text).toContain(`PNG picture, ${String(bytes.length)} bytes`);
+    expect(text).toContain("do not guess");
+    expect(text).not.toContain(piece);
+    expect(text).not.toContain("{{");
+    expect(text).not.toBe(fillTemplate(MODEL_COPY.results.toolPicture.noText, { tool: "read_file" }));
+  });
+
+  it("TI2 대신 줄 글은 새 머리로 시작하고 무엇이 보이는지 모른다는 글이 뒤따른다 (T-2421)", async () => {
+    const text = (await (await readThrough("a.png")).picturesAsText?.()) ?? "";
+    const [head = ""] = text.split("\n");
+    for (const said of ["read_file showed a picture", "cannot take pictures", "what can be given as text instead"]) expect(head).toContain(said);
+    expect(text.indexOf("do not guess")).toBeGreaterThan(head.length);
+    expect(text).not.toContain("same screen");
   });
 });

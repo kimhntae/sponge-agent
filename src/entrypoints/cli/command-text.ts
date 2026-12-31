@@ -72,6 +72,7 @@ function build(locale: Locale) {
       ...skills,
       // Turning bundled skills on and off reads as it does in a chat.
       ...ownerCommandText(locale).skills.builtin,
+      listUnmet: ownerCommandText(locale).skills.listUnmet,
       listActive: (count: number): string => fillTemplate(c.skills.listActive, { count }),
       listNeedsApproval: (name: string): string => fillTemplate(c.skills.listNeedsApproval, { name }),
       listOffNewerRecord: (name: string): string => fillTemplate(c.skills.listOffNewerRecord, { name }),

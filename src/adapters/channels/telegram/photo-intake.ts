@@ -1,7 +1,9 @@
 /**
  * adapters/channels/telegram/photo-intake.ts
  *
- * The line a conversation's messages stand in while one of its photo messages is being gathered or downloaded (T-2229).
+ * The line a conversation's messages stand in while one of its photo messages is being gathered or downloaded (T-2229),
+ * or a file is being downloaded (T-2398). A file takes the place of a photo message in everything below, except that
+ * files sent together stay one message each.
  *
  * **Why a line.** A photo message takes time before it can become a run: an album arrives as one update per picture,
  * and the bytes come from Telegram one call later. grammY handles updates one at a time, so waiting inside a handler
@@ -41,7 +43,7 @@ type PhotoJob = (frames: readonly PhotoFrame[], signal: AbortSignal) => Promise<
 
 type Entry = {
   readonly run: () => Promise<void>;
-  /** Present on a photo message only — what `/stop` may take back. */
+  /** Present on a photo or file message only — what `/stop` may take back. */
   readonly controller?: AbortController;
   /** Set while the album still takes pictures. */
   gathering?: { readonly groupId: string; readonly frames: PhotoFrame[]; lastFrame: number };
@@ -105,16 +107,20 @@ export class TelegramPhotoIntake {
     });
   }
 
+  /** Puts a file message at the end. */
+  addFile(conversation: Conversation, run: (signal: AbortSignal) => Promise<void>): void {
+    this.addCancellable(conversation, run, "last");
+  }
+
   /**
-   * Puts a photo message that was held for a question right behind what is running: it was sent before everything
+   * Puts a photo or file message that was held for a question right behind what is running: it was sent before everything
    * still waiting here.
    */
   enqueueReleased(conversation: Conversation, run: (signal: AbortSignal) => Promise<void>): void {
-    const controller = new AbortController();
-    this.add(conversation, { run: () => run(controller.signal), controller }, "next");
+    this.addCancellable(conversation, run, "next");
   }
 
-  /** Takes back the first photo message in line, running or waiting. False when there is none. */
+  /** Takes back the first photo or file message in line, running or waiting. False when there is none. */
   cancelFirst(convKey: string): boolean {
     const line = this.lines.get(convKey);
     if (line === undefined) return false;
@@ -141,6 +147,11 @@ export class TelegramPhotoIntake {
       line.waiting.length = 0;
     }
     this.dropped.clear();
+  }
+
+  private addCancellable(conversation: Conversation, run: (signal: AbortSignal) => Promise<void>, where: "next" | "last"): void {
+    const controller = new AbortController();
+    this.add(conversation, { run: () => run(controller.signal), controller }, where);
   }
 
   private add(conversation: Conversation, entry: Entry, where: "next" | "last"): void {

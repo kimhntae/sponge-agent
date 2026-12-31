@@ -123,6 +123,82 @@ describe.runIf(process.platform !== "win32")("endProcessTree — 표를 못 읽�
   }, 30_000);
 });
 
+describe.runIf(process.platform !== "win32")("endProcessTree — 본체가 이미 끝났을 때 (T-2386)", () => {
+  let dir: string;
+  const started: number[] = [];
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "sponge-tree-ended-"));
+  });
+  afterEach(() => {
+    reap(started.splice(0));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function endedRoot(script: string): Promise<number> {
+    const proc = spawn("/bin/sh", ["-c", script], { stdio: "ignore", detached: true });
+    await new Promise((resolve) => proc.once("exit", resolve));
+    return proc.pid!;
+  }
+
+  async function endedWithChild(): Promise<{ root: number; child: number }> {
+    const file = path.join(dir, "pid");
+    const root = await endedRoot(`sleep 30 & echo $! > '${file}'`);
+    const child = await readPid(file);
+    started.push(child);
+    return { root, child };
+  }
+
+  it("PM-34 E1 그룹에 남은 배경 프로세스를 끝낸다", async () => {
+    const { root, child } = await endedWithChild();
+    const tree = await endProcessTree({ pid: root, ended: true });
+    expect(tree).toMatchObject({ pgid: root, tableRead: true });
+    expect(await whenTreeGone(tree, 1_000)).toBe(true);
+    expect(isAlive(child)).toBe(false);
+  }, 30_000);
+
+  it("E2 그룹이 비었으면 표를 읽지 않고 끝낼 것이 없다고 답한다", async () => {
+    const root = await endedRoot("exit 0");
+    let reads = 0;
+    const readTable = (): Promise<string> => {
+      reads += 1;
+      return Promise.reject(new Error("no ps"));
+    };
+    const tree = await endProcessTree({ pid: root, ended: true }, { readTable });
+    expect(tree).toEqual({ pgid: null, pids: [], tableRead: true });
+    expect(reads).toBe(0);
+    expect(await whenTreeGone(tree, 0)).toBe(true);
+  }, 30_000);
+
+  it("PM-34 E3 남은 것이 있는데 표를 못 읽으면 모두 끝났다고 하지 않는다", async () => {
+    const { root, child } = await endedWithChild();
+    const tree = await endProcessTree({ pid: root, ended: true }, { readTable: () => Promise.reject(new Error("no ps")) });
+    expect(tree.tableRead).toBe(false);
+    expect(await whenTreeGone(tree, 1_000)).toBe(false);
+    expect(await isGone(child)).toBe(true);
+  }, 30_000);
+
+  it("E4 그룹의 신호 0 이 EPERM 이면 비었다고 보지 않는다", async () => {
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    });
+    let reads = 0;
+    try {
+      await endProcessTree({ pid: 4_242, ended: true }, { readTable: () => ((reads += 1), Promise.resolve("")) });
+    } finally {
+      kill.mockRestore();
+    }
+    expect(reads).toBe(1);
+  });
+
+  it("E5 같은 번호를 받은 남의 프로세스와 그 그룹은 끝내지 않는다", async () => {
+    const other = spawn("/bin/sleep", ["30"], { stdio: "ignore", detached: true });
+    started.push(other.pid!);
+    const tree = await endProcessTree({ pid: other.pid!, ended: true });
+    expect(tree).toEqual({ pgid: null, pids: [], tableRead: true });
+    expect(isAlive(other.pid!)).toBe(true);
+  }, 30_000);
+});
+
 describe("whenTreeGone — 신호 0 의 답 읽기", () => {
   const failWith = (code: string) => Object.assign(new Error(code), { code });
 

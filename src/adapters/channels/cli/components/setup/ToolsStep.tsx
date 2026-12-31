@@ -18,6 +18,8 @@ export type KeyedBackendRow<Id extends string> = {
   key: string;
   /** Whether the key from the config file is kept as-is */
   kept: boolean;
+  /** The kept key is stored but cannot be read now. */
+  unreadable?: boolean;
 };
 
 type Props<Id extends string> = {
@@ -31,7 +33,7 @@ type Props<Id extends string> = {
   onPrev: () => void;
   error: string | null;
   attempted: boolean;
-  text: Pick<SetupText, "tools" | "keptSecret" | "typing" | "notSet" | "editHint">;
+  text: Pick<SetupText, "tools" | "keptSecret" | "keptUnreadable" | "typing" | "notSet" | "editHint">;
 };
 
 export function ToolsStep<Id extends string>({
@@ -134,11 +136,13 @@ export function ToolsStep<Id extends string>({
               {claudeCodeSelected ? (
                 <Text color={COLOR.brand}>{text.tools.claudeNative}</Text>
               ) : configured.length > 0 ? (
-                configured.map((row) => (
-                  <Text key={row.id} color={COLOR.brand}>
-                    {text.tools.keySet(row.displayName)}
-                  </Text>
-                ))
+                configured
+                  .filter((row) => !row.unreadable)
+                  .map((row) => (
+                    <Text key={row.id} color={COLOR.brand}>
+                      {text.tools.keySet(row.displayName)}
+                    </Text>
+                  ))
               ) : (
                 <Text color={COLOR.danger}>{text.tools.noBackend(names)}</Text>
               )}
@@ -161,7 +165,7 @@ export function ToolsStep<Id extends string>({
                 <Box key={row.id} marginTop={1}>
                   <Text dimColor>
                     {marker(index, row)}
-                    {text.tools.keyLabel} {row.kept ? text.keptSecret : maskSecret(bufferOf(row.id)) || text.notSet}{" "}
+                    {text.tools.keyLabel} {row.kept ? (row.unreadable ? text.keptUnreadable : text.keptSecret) : maskSecret(bufferOf(row.id)) || text.notSet}{" "}
                     <Text color={COLOR.brand}>{text.editHint}</Text>
                     {noBackend ? ` ${text.tools.keyEnvHint(row.envVar)}` : ""}
                   </Text>

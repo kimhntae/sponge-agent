@@ -75,4 +75,9 @@ describe("pastPictureText", () => {
     }
     expect(same(TOOL, `${before}\n${saved}`)).toBe(`${before}\n${saved} ${PAST.note}`);
   });
+
+  it("RH1 read_file 의 그림 문장은 지난 턴에도 참이라 그대로 간다 (T-2396)", () => {
+    const text = fillTemplate(MODEL_COPY.results.readFile.picture, { kind: "PNG", bytes: 1234 });
+    expect(same("read_file", text)).toBe(text);
+  });
 });

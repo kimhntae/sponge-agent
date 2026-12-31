@@ -89,17 +89,45 @@ export type SkillCatalogItem = {
 };
 
 /**
+ * A shared or project skill the model does not get because something it needs is missing, for the owner's screens.
+ * `name` is the one those screens use: a project skill's folder (as in `SkillListing.active`), a shared skill's own name
+ * (as in the catalog). It is not a catalog item: the catalog is what the model sees.
+ */
+export type UnmetSkill = {
+  readonly name: string;
+  readonly source: Exclude<SkillCatalogSource, "bundled">;
+  readonly missingBins: readonly string[];
+  /** Names only, never values. */
+  readonly missingEnvs: readonly string[];
+};
+
+/**
  * Where a `show` result came from. `user` and `bundled` are the read-only tiers the catalog also lists
  * (T-288): the owner can read them but `/skills` cannot approve or delete them.
  */
 export type SkillShowTier = "pending" | "active" | "user" | "bundled";
 
-export type SkillShown = { readonly content: string; readonly tier: SkillShowTier };
+/** Why a shown skill is not in use: the owner turned it off, or something it needs is missing. */
+export type UnusedBuiltinState = {
+  readonly enabled: boolean;
+  readonly missingBins: readonly string[];
+  /** Names only, never values. */
+  readonly missingEnvs: readonly string[];
+};
+
+/** `unused` is set only for a name the skill list shows as turned off or lacking a requirement; never for a draft. */
+export type SkillShown = {
+  readonly content: string;
+  readonly tier: SkillShowTier;
+  readonly unused?: UnusedBuiltinState;
+};
 
 export interface SkillDraftAdmin {
   list(sessionKey: string): SkillServiceResult<SkillListing>;
   /** The session's model-visible skills (see `SkillCatalogItem`). */
   catalog(sessionKey: string): Promise<SkillServiceResult<readonly SkillCatalogItem[]>>;
+  /** The shared and project skills left out of the catalog because a requirement is missing. */
+  unmet(sessionKey: string): Promise<SkillServiceResult<readonly UnmetSkill[]>>;
   listTrash(sessionKey: string): SkillServiceResult<readonly string[]>;
   restore(sessionKey: string, trashEntry: string): SkillServiceResult<{ skillName: string }>;
   show(sessionKey: string, name: string): Promise<SkillServiceResult<SkillShown>>;

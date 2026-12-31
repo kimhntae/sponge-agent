@@ -189,14 +189,6 @@ describe("사진 글의 관문 (T-2229)", () => {
     t.runs[2]!.reply("끝");
     await t.settled();
   });
-
-  it("G11 파일로 보낸 이미지와 스티커는 받지 않는다", async () => {
-    const t = await start();
-    t.api.sendFromUser(DM, { document: { file_id: "d", file_unique_id: "d", mime_type: "image/jpeg" }, caption: "봐" });
-    t.api.sendFromUser(DM, { sticker: { file_id: "s", file_unique_id: "s", width: 1, height: 1 } });
-    expect(await t.runsThroughNext()).toEqual([NEXT]);
-    expect(getFiles(t)).toBe(0);
-  });
 });
 
 describe("받지 못한 사진 (T-2229)", () => {

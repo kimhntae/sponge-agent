@@ -33,7 +33,9 @@
   "read_file": {
     "path": "File path to read. Relative paths resolve against the working directory.",
     "offset": "1-based line number to start reading from.",
-    "limit": "Maximum number of lines to read."
+    "limit": "Maximum number of lines to read.",
+    "pages": "PDF only: a page or a range, like \"3\" or \"3-7\". Starts at page 1 when absent.",
+    "text_only": "PDF only: return the text without page pictures, to skim a long document."
   },
   "write_file": {
     "path": "File path to write. Relative paths resolve against the working directory.",
@@ -108,6 +110,10 @@
   },
   "picture_view": {
     "id": "The id of the picture to see, exactly as the list gives it. Leave it out to get the list."
+  },
+  "received_file": {
+    "id": "The id of the file, exactly as the list or the note about the file gives it. Leave it out to get the list.",
+    "copy_to": "Copy the file here instead of reading it: a new path, including the file name, never directly in the project folder but in a folder of it. Relative paths resolve against the working directory."
   },
   "browser_open": {
     "url": "The http or https address to open.",

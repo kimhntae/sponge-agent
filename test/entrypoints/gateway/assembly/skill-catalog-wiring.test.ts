@@ -113,4 +113,24 @@ describe("assembleState — skill.list 카탈로그가 모델이 보는 스킬�
     if (!listing.ok) throw new Error("list failed");
     expect(listing.value.active).toContain("gated");
   });
+
+  it("T-2420 A1 조건을 못 채운 공용·프로젝트 스킬은 catalog 가 아니라 unmet 이 답한다 (프로젝트는 폴더 이름)", async () => {
+    const { state, projectRoot, approvalsFile, sharedRoot } = await assemble();
+    const needs = '{"sponge": {"requires": {"bins": ["sponge-no-such-bin-t2420"]}}}';
+    await writeSkill(sharedRoot, "s-gated", "공용", needs);
+    await writeSkill(projectRoot, "p-folder", "프로젝트", needs);
+    const file = path.join(projectRoot, "p-folder", "SKILL.md");
+    await writeFile(file, (await readFile(file, "utf-8")).replace("name: p-folder", "name: p-name"));
+    await recordApproval(approvalsFile, "p-folder");
+
+    const missing = { missingBins: ["sponge-no-such-bin-t2420"], missingEnvs: [] };
+    const unmet = await state.skillDraftService.unmet("project:alpha:cli:main");
+    expect(unmet).toEqual({ ok: true, value: [
+      { name: "s-gated", source: "user", ...missing },
+      { name: "p-folder", source: "project", ...missing },
+    ] });
+    const catalog = await state.skillDraftService.catalog("project:alpha:cli:main");
+    if (!catalog.ok) throw new Error("catalog failed");
+    for (const name of ["s-gated", "p-folder", "p-name"]) expect(catalog.value.map((s) => s.name)).not.toContain(name);
+  });
 });

@@ -162,17 +162,38 @@ describe("꺼진 내장 스킬의 `/이름` (T-2242)", () => {
   it("U12 사진 캡션은 안내하고 사진은 쓰지 않았다고 알린다", async () => {
     const t = await start();
     t.api.sendPhoto(DM, { files: [{ bytes: jpeg("a") }], caption: "/weather 서울" });
-    await t.api.until("사진 안내", () => count(t, T.photo.unused) === 1);
-    expect(t.texts()).toEqual([OFF, T.photo.unused]);
+    await t.api.until("사진 안내", () => count(t, T.photo.commandNotRun) === 1);
+    expect(t.texts()).toEqual([OFF, T.photo.commandNotRun]);
     for (let i = 0; i < 3; i++) {
       const sent = t.api.sendPhoto(DM, { files: [{ bytes: jpeg(`g${i}`) }], group: "g", ...(i === 1 ? { caption: "/weather" } : {}) });
       await t.api.handled(sent.updateId);
     }
     while (t.timers.length > 0) t.fireTimer();
-    await t.api.until("앨범 안내", () => count(t, T.photo.unused) === 2);
+    await t.api.until("앨범 안내", () => count(t, T.photo.commandNotRun) === 2);
     expect(count(t, OFF)).toBe(2);
+    expect(count(t, T.photo.unused)).toBe(0);
     expect(t.api.calls("getFile")).toHaveLength(0);
     expect(t.pictures.saved).toEqual([]);
+    expect(await t.runsThroughNext()).toEqual([NEXT]);
+  });
+
+  it("T-2391 C3 파일 캡션은 안내하고 파일은 받지 않았다고만 알린다", async () => {
+    const t = await start();
+    t.api.sendDocument(DM, { file: { bytes: jpeg("a") }, caption: "/weather 서울" });
+    await t.api.until("파일 안내", () => t.texts().length === 2);
+    expect(t.texts()).toEqual([OFF, T.file.commandNotRun]);
+    expect(t.api.calls("getFile")).toHaveLength(0);
+    expect(t.files.saved).toEqual([]);
+    expect(await t.runsThroughNext()).toEqual([NEXT]);
+  });
+
+  it.each(["photo", "file"] as const)("T-2391 C6 그룹의 다른 사람의 %s 캡션에는 소유자 1:1 전용이라고 알린다", async (kind) => {
+    const t = await start();
+    if (kind === "photo") t.api.sendPhoto(OTHER, { files: [{ bytes: jpeg("a") }], caption: "/weather 서울" });
+    else t.api.sendDocument(OTHER, { file: { bytes: jpeg("a") }, caption: "/weather 서울" });
+    await t.api.until("안내 둘", () => t.texts(OTHER).length === 2);
+    expect(t.texts(OTHER)).toEqual([OFF, T[kind].ownerOnly]);
+    expect(t.api.calls("getFile")).toHaveLength(0);
     expect(await t.runsThroughNext()).toEqual([NEXT]);
   });
 
@@ -214,7 +235,7 @@ describe("/skills on|off 의 예상 밖 실패 (T-2244)", () => {
     setEnabled.mockRejectedValueOnce(new Error("disk"));
     const t = await startTelegram({
       skills: {} as SkillDraftAdmin,
-      builtinSkills: { list: async () => [], isTurnedOff: async () => false, setEnabled },
+      builtinSkills: { list: async () => [], unused: async () => undefined, isTurnedOff: async () => false, setEnabled },
     });
     await sayAndHandle(t, DM, "/skills off weather");
     expect(t.texts()).toEqual([T.handlerFailed]);

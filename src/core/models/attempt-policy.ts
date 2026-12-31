@@ -21,13 +21,15 @@ export type AttemptDecision =
 /**
  * Sending to the same provider again yields the same failure. Request format (400), key (auth),
  * and billing are provider-level, so other provider candidates may succeed → judge with the provider.
- * A connection that was never made (network) is the same: every model of the provider is behind the same server.
+ * A connection that was never made (network) is the same: every model of the provider is behind the same server. So is a
+ * stored key that cannot be read (key_unreadable): the provider has one key.
  */
 const PROVIDER_DETERMINISTIC_REASONS: ReadonlySet<FailoverReason> = new Set([
   "format",
   "auth",
   "billing",
   "network",
+  "key_unreadable",
 ]);
 
 export function decideNextAttempt(params: {

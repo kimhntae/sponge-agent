@@ -16,6 +16,7 @@ import { TelegramOwnerConfirm } from "./components/setup/TelegramOwnerConfirm.js
 import { ReviewStep } from "./components/setup/ReviewStep.js";
 import { RunModeStep } from "./components/setup/RunModeStep.js";
 import { RestartStep } from "./components/setup/RestartStep.js";
+import { SecretPlaceStep } from "./components/setup/SecretPlaceStep.js";
 import { SetupResult } from "./components/setup/SetupResult.js";
 import { setupText, type SetupText } from "./components/setup/setup-text.js";
 import { createConfirm } from "./setup-confirm.js";
@@ -41,6 +42,14 @@ import {
   type WizardStep,
 } from "../../../core/setup/wizard-machine.js";
 import { prefillFromConfig, type WizardPrefill } from "../../../core/setup/wizard-prefill.js";
+import { handledSecrets, keptUnreadable, secretChanges } from "../../../core/setup/setup-secrets.js";
+import { TELEGRAM_TOKEN_SECRET, providerSecretName, searchSecretName } from "../../../contracts/secrets/secret-name.js";
+import {
+  SetupSecretError,
+  type SaveSetup,
+  type SetupLeftover,
+  type SetupStart,
+} from "../../../platform/config/save-setup.js";
 import { readSavedSetup } from "../../../contracts/config/saved-setup.js";
 import { localeFromOsTag } from "../../../core/locale/resolve-locale.js";
 import type { Locale } from "../../../contracts/config/locale.js";
@@ -54,7 +63,7 @@ import type {
 import { staticModelProfiles } from "../../../core/models/static-profiles.js";
 import { isKeyedProvider, type ProviderCredentials, type ProviderId } from "../../../contracts/providers/descriptor.js";
 import type { ModelProfileEntry } from "../../../contracts/gateway/payloads.js";
-import { loadWizardConfig, saveWizardConfig } from "../../../platform/config/wizard-config-store.js";
+import { loadWizardConfig } from "../../../platform/config/wizard-config-store.js";
 import { readOsLocaleTag } from "../../../platform/locale/os-locale.js";
 import { getDefaultConfigPath } from "../../../platform/config/default-paths.js";
 import { describeConfigWriteRefusal, isConfigWriteRefusal } from "../../../platform/config/config-file.js";
@@ -91,6 +100,11 @@ export type WizardAppProps = {
   gateway: SetupGatewayPort;
   /** Initial values read from the saved settings. */
   prefill: WizardPrefill;
+  /**
+   * Saves the settings and puts the keys where they are kept (`openSetup`). Required, so that a test cannot reach the
+   * real keychain by leaving it out.
+   */
+  saveSetup: SaveSetup;
   /** Language of the OS — the starting choice when the saved settings name none. */
   defaultLanguage: Locale;
   /**
@@ -124,7 +138,7 @@ export type WizardAppProps = {
 const STEP_PADDING = 2;
 
 /** The wizard itself. Exported so a test can drive it through a fake terminal; `runSetupWizard` is the entry. */
-export function WizardApp({ onDone, onAbort, configPath, environment, gateway, prefill, defaultLanguage, fetchLiveModels, checkProviderKey, listBuiltinSkills, channelSetup, savedOwner, createClaimBot, randomBytes, claimHold }: WizardAppProps) {
+export function WizardApp({ onDone, onAbort, configPath, environment, gateway, prefill, saveSetup, defaultLanguage, fetchLiveModels, checkProviderKey, listBuiltinSkills, channelSetup, savedOwner, createClaimBot, randomBytes, claimHold }: WizardAppProps) {
   const [state, setState] = useState<WizardState>(() => createInitialState(channelSetup.displayName, environment, prefill, defaultLanguage));
   const [outcome, setOutcome] = useState<SetupGatewayOutcome | null>(null);
   const [providerCursor, setProviderCursor] = useState(0);
@@ -295,8 +309,17 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
     );
   }
 
-  const saveConfig = () =>
-    saveWizardConfig(configPath, buildWizardConfig(state, channelSetup), state.skillSwitches);
+  const handled = handledSecrets(state).map((secret) => secret.name);
+  const unreadable = keptUnreadable(state);
+  let leftovers: readonly SetupLeftover[] = [];
+  const saveConfig = async () => {
+    leftovers = await saveSetup({
+      config: buildWizardConfig(state, channelSetup),
+      skillSwitches: state.skillSwitches,
+      changes: secretChanges(state),
+      place: handled.length > 0 ? state.secretPlace : undefined,
+    });
+  };
 
   // Save, then apply. createConfirm enforces the order and "exactly once" (repeated Enter presses).
   const handleConfirm = async () => {
@@ -309,8 +332,10 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
     const confirm = createConfirm<SetupGatewayOutcome>({
       save: saveConfig,
       // A refused write is worded in the language the screens use; any other failure keeps the OS's own text.
-      onSaveError: (error) =>
-        isConfigWriteRefusal(error) ? describeConfigWriteRefusal(error, state.language) : errorMessage(error),
+      onSaveError: (error) => {
+        if (error instanceof SetupSecretError) return describeSecretError(error, text.secretPlace.failed);
+        return isConfigWriteRefusal(error) ? describeConfigWriteRefusal(error, state.language) : withoutKeys(errorMessage(error), state);
+      },
       onSaved: () => {
         setSaving(false);
         dispatch({ type: "next" });
@@ -335,7 +360,8 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
       return;
     }
     if (result.status === "applied") {
-      setOutcome(result.outcome);
+      const notices = [...(result.outcome.notices ?? []), ...leftoverNotices(leftovers, text.secretPlace.leftover)];
+      setOutcome(notices.length > 0 ? { ...result.outcome, notices } : result.outcome);
       dispatch({ type: "apply_done" });
     }
   };
@@ -381,6 +407,7 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
               key={provider}
               provider={provider}
               kept={isKeyKept(state, provider)}
+              unreadable={unreadable.includes(providerSecretName(provider))}
               // The raw settings value is not passed down; the screen only shows "configured".
               currentValue={isKeyKept(state, provider) ? "" : state.apiKeys[provider] ?? ""}
               onKeep={() => leaveKeyStep(provider)}
@@ -424,7 +451,7 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
             webSearchEnabled={state.tools.webSearch.enabled}
             keyedBackends={KEYED_SEARCH_BACKENDS.map(({ id, displayName, envVar }) => {
               const kept = state.keptSecrets.searchApiKeys.has(id);
-              return { id, displayName, envVar, kept, key: kept ? "" : (state.tools.webSearch.apiKeys[id] ?? "") };
+              return { id, displayName, envVar, kept, unreadable: unreadable.includes(searchSecretName(id)), key: kept ? "" : (state.tools.webSearch.apiKeys[id] ?? "") };
             })}
             claudeCodeSelected={state.selectedProviders.has("claudecode")}
             onToggleWebSearch={() => dispatch({ type: "toggle_web_search" })}
@@ -452,6 +479,7 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
             telegramEnabled={state.channel.enabled}
             telegramToken={state.keptSecrets.channelToken ? "" : state.channel.token}
             tokenKept={state.keptSecrets.channelToken}
+            tokenUnreadable={unreadable.includes(TELEGRAM_TOKEN_SECRET)}
             onToggleTelegram={() => dispatch({ type: "toggle_channel" })}
             onSetToken={(token) => dispatch({ type: "set_channel_token", token })}
             text={text}
@@ -493,6 +521,17 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
             onPrev={() => dispatch({ type: "prev" })}
           />
         )}
+        {state.step === "secretplace" && (
+          <SecretPlaceStep
+            selected={state.secretPlace}
+            keychainAvailable={state.secrets.keychainAvailable}
+            names={handled}
+            onSelect={(place) => dispatch({ type: "set_secret_place", place })}
+            text={text.secretPlace}
+            onNext={handleNext}
+            onPrev={() => dispatch({ type: "prev" })}
+          />
+        )}
         {state.step === "review" && (
           <ReviewStep
             state={state}
@@ -502,6 +541,7 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
                 ? skillListing.skills.filter((s) => !isSkillOn(s, state.skillSwitches)).map((s) => s.name)
                 : []
             }
+            unreadable={unreadable}
             text={text}
             onConfirm={handleConfirm}
             onPrev={() => dispatch({ type: "prev" })}
@@ -511,6 +551,34 @@ export function WizardApp({ onDone, onAbort, configPath, environment, gateway, p
       <FooterHint cols={cols} hint={LISTENS_FOR_SPACE.has(state.step) ? text.footerHint : text.footerHintNoSpace} />
     </Box>
   );
+}
+
+/** The message without any key the wizard holds: an error from the outside could quote what was being saved. */
+function withoutKeys(message: string, state: WizardState): string {
+  const keys = [...Object.values(state.apiKeys), state.channel.token, ...Object.values(state.tools.webSearch.apiKeys)];
+  return keys.reduce((shown, key) => (key.trim() === "" ? shown : shown.replaceAll(key.trim(), "***")), message);
+}
+
+/** Why a key was not stored, and what the store took before that. */
+function describeSecretError(error: SetupSecretError, text: SetupText["secretPlace"]["failed"]): string {
+  const reason = error.detail ?? "unknown";
+  const why =
+    error.problem === "not_storable"
+      ? text.notStorable(error.secretName)
+      : error.problem === "list_unreadable"
+        ? text.listUnreadable(reason)
+        : text.storeFailed(error.secretName, reason);
+  return error.saved.length > 0 ? why + text.alreadySaved(error.saved.join(", ")) : why;
+}
+
+/** One notice per kind, written once the wizard has closed. */
+function leftoverNotices(
+  leftovers: readonly SetupLeftover[],
+  text: SetupText["secretPlace"]["leftover"],
+): string[] {
+  const names = new Map<SetupLeftover["kind"], string[]>();
+  for (const { kind, name } of leftovers) names.set(kind, [...(names.get(kind) ?? []), name]);
+  return [...names].map(([kind, listed]) => text[kind](listed.join(", ")));
 }
 
 type ClaimState =
@@ -704,6 +772,8 @@ function FooterHint({ cols, hint }: { cols: number; hint: SetupText["footerHint"
 export interface SetupWizardOptions {
   readonly gateway: SetupGatewayPort;
   readonly configPath?: string;
+  /** Reads the saved settings and the stored keys (`openSetup`). Called once there is a terminal to ask at. */
+  readonly openSetup: (configPath: string) => Promise<SetupStart>;
   readonly fetchLiveModels?: FetchLiveModels;
   readonly checkProviderKey?: CheckProviderKey;
   readonly listBuiltinSkills: ListBuiltinSkills;
@@ -716,16 +786,20 @@ export interface SetupWizardOptions {
 export async function runSetupWizard(options: SetupWizardOptions): Promise<{ outcome: SetupGatewayOutcome }> {
   const resolvedPath = options.configPath ?? getDefaultConfigPath();
   // Starts from saved settings. The entrypoint already rejects broken ones, so only readable values arrive.
-  const saved = readSavedSetup(await loadWizardConfig(resolvedPath));
-  const prefill = prefillFromConfig(saved, options.channelSetup);
-  const savedOwner = options.channelSetup.readSavedOwner(saved.channels);
+  const savedLanguage = readSavedSetup(await loadWizardConfig(resolvedPath)).language;
   const defaultLanguage = localeFromOsTag(await readOsLocaleTag());
 
   // Without a terminal no screen is drawn, so this error is the whole output. It is worded in the
   // language the wizard would start in: the saved one, or the OS language.
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    throw new Error(setupText(prefill.language ?? defaultLanguage).needsTty);
+    throw new Error(setupText(savedLanguage ?? defaultLanguage).needsTty);
   }
+
+  // After the terminal check: reading a stored key can bring up the keychain's own prompt.
+  const start = await options.openSetup(resolvedPath);
+  const saved = readSavedSetup(start.config);
+  const prefill = prefillFromConfig(saved, options.channelSetup, start.secrets);
+  const savedOwner = options.channelSetup.readSavedOwner(saved.channels);
 
   // The run-mode question's default and choices come from this state, so it is read once before drawing.
   const environment = await options.gateway.probe();
@@ -744,6 +818,7 @@ export async function runSetupWizard(options: SetupWizardOptions): Promise<{ out
         environment={environment}
         gateway={options.gateway}
         prefill={prefill}
+        saveSetup={start.save}
         defaultLanguage={defaultLanguage}
         {...(options.fetchLiveModels ? { fetchLiveModels: options.fetchLiveModels } : {})}
         {...(options.checkProviderKey ? { checkProviderKey: options.checkProviderKey } : {})}

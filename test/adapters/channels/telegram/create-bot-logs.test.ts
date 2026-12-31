@@ -5,6 +5,7 @@
  * 로그는 `inspect` 로 끝까지 펼쳐 본다 — `JSON.stringify` 는 오류 객체의 글을 빠뜨릴 수 있다.
  * 토큰은 가짜 글자이고, 서버는 이 파일이 띄운 `127.0.0.1` 서버뿐이다.
  */
+import { CLI_OWNER_COMMANDS } from "../../../../src/adapters/channels/cli/builtin-commands.js";
 import http from "node:http";
 import type net from "node:net";
 import { inspect } from "node:util";
@@ -105,6 +106,7 @@ describe("실패 로그에 토큰이 없다 (T5)", () => {
     const waits: Array<() => void> = [];
     const told: string[] = [];
     const adapter = new TelegramChannelAdapter({
+      cliCommands: CLI_OWNER_COMMANDS,
       token: TOKEN,
       loopbackApiRoot: root,
       locale: "ko",

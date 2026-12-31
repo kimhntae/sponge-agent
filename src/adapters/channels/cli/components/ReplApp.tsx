@@ -24,6 +24,9 @@ import { marked } from "../restore-entries.js";
 import type { ApprovalChoice } from "../../../../contracts/security/approval.js";
 import { ModelPicker } from "./ModelPicker.js";
 import { releaseHeldMessages } from "./held-messages.js";
+import { shownLine } from "../outgoing.js";
+import type { AttachedPicture, DroppedPictureReader } from "../input/dropped-pictures.js";
+import { withPictureMark } from "../../../../core/sessions/turn-picture-mark.js";
 import { SkillPicker } from "./SkillPicker.js";
 import { SessionPicker } from "./SessionPicker.js";
 import { UsageOverlay } from "./UsageOverlay.js";
@@ -110,13 +113,15 @@ function modalIdOf(modal: Modal | null): string | null {
 export type ReplAppProps = {
   emitter: ReplEventEmitter;
   onSendMessage: SendMessageFn;
+  /** Reads a pasted chunk as image files (T-2395). Without it a path is only text. */
+  readDroppedPictures?: DroppedPictureReader;
   onShellCommand: (cmd: string) => void;
   /** Esc while a `!command` is running: ends the command (T-1067). */
   onShellAbort?: () => void;
   onRespondPermission: (requestId: string, answer: ApprovalChoice | "deny") => void;
   onFetchModels: () => void;
   onProjectCommand?: (args: string) => void;
-  onSkillCommand?: (args: string) => void;
+  onSkillCommand?: (args: string, onNotSent?: () => void) => void;
   onUsageCommand?: () => void;
   onContextCommand?: (args: string) => void;
   onGrantsCommand?: (args: string) => void;
@@ -295,8 +300,35 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
     dispatch({ type: "ADD_SYSTEM_ENTRY", text: text.repl.abortRequested });
   };
 
+  // The pictures of the message being written. Held here, not in the input box: a submit sends them and the paste
+  // handler numbers them. The ref is ahead of the render, for an Enter in the same stdin chunk as the paste.
+  const [attachments, setAttachments] = useState<readonly AttachedPicture[]>([]);
+  const attachmentsRef = useRef(attachments);
+  const attach = useCallback((next: readonly AttachedPicture[]) => {
+    attachmentsRef.current = next;
+    setAttachments(next);
+  }, []);
+  const readDroppedPictures = props.readDroppedPictures;
+  const handlePasteFiles = useCallback((pasted: string): boolean => {
+    const dropped = readDroppedPictures?.(pasted, attachmentsRef.current.length);
+    if (dropped === undefined) return false;
+    if (dropped.attached.length > 0) attach([...attachmentsRef.current, ...dropped.attached]);
+    for (const { name, reason } of dropped.rejected) {
+      dispatch({ type: "ADD_SYSTEM_ENTRY", text: text.repl.pictureRejected[reason](name), severity: "warning" });
+    }
+    return true;
+  }, [readDroppedPictures, attach, text]);
+  const hasAttachments = useCallback(() => attachmentsRef.current.length > 0, []);
+  const removeAttachments = useCallback((which: "last" | "all") => {
+    if (attachmentsRef.current.length > 0) attach(which === "all" ? [] : attachmentsRef.current.slice(0, -1));
+  }, [attach]);
+  const attachmentNames = useMemo(() => attachments.map((a) => a.name), [attachments]);
+
   const handleSubmit = (input: string): SubmitOutcome => {
     let outcome: SubmitOutcome = "taken";
+    // Set when the input turned out to be a message to the agent and took the pictures with it.
+    let took = false;
+    const pictures = attachmentsRef.current.map((a) => a.picture);
     runSlashAction(slashHandler.handle(input, state.skillCatalog), {
       state,
       text: text.repl,
@@ -306,6 +338,11 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
       exitApp: () => { onExit(); exit(); },
       fetchModels: onFetchModels,
       sendMessage: onSendMessage,
+      compose: (message) => {
+        if (pictures.length === 0) return message;
+        took = true;
+        return { text: message, pictures, shown: withPictureMark(props.locale, pictures.length, message) };
+      },
       keepInput: () => { outcome = "kept"; },
       shellCommand: onShellCommand,
       compact: onCompact,
@@ -320,6 +357,8 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
       structureCommand: props.onStructureCommand,
       browserCommand: props.onBrowserCommand,
     });
+    // `outcome` is set from a callback, which the compiler does not follow.
+    if (took && (outcome as SubmitOutcome) === "taken") attach([]);
     return outcome;
   };
 
@@ -334,15 +373,15 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
     prevPendingMismatchRef.current = state.pendingModelMismatch;
     prevModelSetCountRef.current = state.modelSetCount;
     if (prev === null || mismatchResendMessage(prev, state.pendingModelMismatch, chosen) === null) return;
-    resendAfterMismatch(prev, { sendMessage: onSendMessage, dispatch, currentModel: state.currentModel, isRunning: state.isRunning });
-  }, [state.pendingModelMismatch, state.modelSetCount, state.currentModel, state.isRunning, onSendMessage]);
+    resendAfterMismatch(prev, { sendMessage: onSendMessage, dispatch, pickedModel: state.pickedModel, isRunning: state.isRunning });
+  }, [state.pendingModelMismatch, state.modelSetCount, state.pickedModel, state.isRunning, onSendMessage]);
 
   // When compaction ends (success, skip, or failure all clear isCompacting), held input is sent in order.
   // Releasing empties heldMessages, so re-running the effect has nothing to send; no double send.
   useEffect(() => {
     if (state.isCompacting || state.heldMessages.length === 0) return;
-    releaseHeldMessages(state.heldMessages, { sendMessage: onSendMessage, dispatch, currentModel: state.currentModel });
-  }, [state.isCompacting, state.heldMessages, state.currentModel, onSendMessage]);
+    releaseHeldMessages(state.heldMessages, { sendMessage: onSendMessage, dispatch, pickedModel: state.pickedModel });
+  }, [state.isCompacting, state.heldMessages, state.pickedModel, onSendMessage]);
 
   const handleConfirm = (answer: ApprovalChoice | "deny") => {
     const { modal } = state;
@@ -489,7 +528,8 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
     runningTools.length === 0;
   const showWaiting = showActivity || state.isCompacting || state.queuedMessages.length > 0 ||
     state.heldMessages.length > 0;
-  // A window that asks takes the input box's place.
+  // A window that asks takes the input box's place: the box is hidden, not unmounted, so the draft, its cursor, the
+  // input history and the last applied prefill are still there when the window closes (T-2412).
   const showInput = modal?.kind !== "confirm" && !(modal?.kind === "project-prompt" && modal.prompt.kind !== "pick");
 
   // The live area is kept one row short of the terminal and shows its end. Of the rows above, an answer's are printed
@@ -600,7 +640,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
     (state.isCompacting ? 1 : 0) +
     (showActivity ? 1 : 0) +
     [...state.queuedMessages, ...state.heldMessages].reduce(
-      (sum, msg) => sum + wrappedRows(waitingLine(msg), terminalColumns),
+      (sum, msg) => sum + wrappedRows(waitingLine(shownLine(msg)), terminalColumns),
       0,
     ) +
     (contextWarning.level === "none" ? 0 : 1) +
@@ -692,7 +732,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
             <Text key={i} dimColor>{waitingLine(msg)}</Text>
           ))}
           {state.heldMessages.map((msg, i) => (
-            <Text key={`held-${i}`} dimColor>{waitingLine(msg)}</Text>
+            <Text key={`held-${i}`} dimColor>{waitingLine(shownLine(msg))}</Text>
           ))}
         </Box>
       ) : null}
@@ -829,9 +869,13 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
         </Box>
         <Box ref={footRef} flexDirection="column" flexShrink={0}>
           <FootHeightProbe target={footRef} onHeight={setFootRows} />
-          {showInput && (
+          <Box flexDirection="column" display={showInput ? "flex" : "none"}>
             <MultilineInput
               onSubmit={stableHandleSubmit}
+              onPasteFiles={handlePasteFiles}
+              attachments={attachmentNames}
+              hasAttachments={hasAttachments}
+              onRemoveAttachments={removeAttachments}
               onExit={handleExit}
               isActive={isInputActive(state)}
               commands={slashCommands}
@@ -842,7 +886,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
               isRunning={state.isRunning || shellLive !== null}
               onCancelRun={stableCancelRun}
             />
-          )}
+          </Box>
           <TokenWarning warning={contextWarning} text={text} />
           <StatusBar
             tokenInput={state.tokenInput}
@@ -853,7 +897,7 @@ export function ReplApp(props: ReplAppProps): React.ReactElement {
             model={state.currentModelDisplay ?? props.model}
             sessionKey={state.sessionKey}
             lastRunModel={state.lastRunModel}
-            lastRunAttempt={state.lastRunAttempt}
+            lastRunSubstituted={state.lastRunSubstituted}
             sessionTrust={state.sessionTrust}
             telegramBound={state.telegramBound}
             cronJobs={state.cronJobs}

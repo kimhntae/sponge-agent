@@ -6,7 +6,7 @@
  * `test/platform/skills/loader.test.ts`, 셸 재시작은 `persistent-shell-manager.test.ts` 가 지킨다.
  */
 import fs from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MODEL_COPY } from "../../src/contracts/model-copy/catalog.js";
 import { dataLayout } from "../../src/core/config/data-layout.js";
@@ -66,6 +66,65 @@ describe("내장 스킬 켜고 끄기 배선 (T-2233)", () => {
     expect(namesIn(on[0])).toContain(SKILL);
     expect(toolResultOf(on)).toContain(MODEL_COPY.results.skillView.folder.split("{{dir}}")[0]);
     expect(toolResultOf(on)).not.toContain(JSON.stringify(OFF).slice(1, -1));
+  });
+
+  it("T-2388 W1 끈 내장 스킬도 skill.show 로 읽히고 꺼져 있다고 답한다", async () => {
+    const { client } = await launch();
+    const show = async () => {
+      const response = await client.request("skill.show", { sessionKey: OWNER_KEY, name: SKILL });
+      expect(failureOf(response), "skill.show").toBeUndefined();
+      return response["payload"] as Frame;
+    };
+    await setEnabled(client, SKILL, false);
+    const off = await show();
+    expect(off).toMatchObject({ tier: "bundled", unused: { enabled: false } });
+    expect(off["content"]).toContain(`name: ${SKILL}`);
+    await setEnabled(client, SKILL, true);
+    expect(await show()).not.toHaveProperty("unused");
+  });
+
+  it("T-2389 E1 조건이 안 맞는 공용 스킬이 내장을 가리면 둘 다 쓰이지 않는다고 답한다", async () => {
+    const absent = "T2389_ABSENT_KEY";
+    const { client } = await launch({
+      prepare: () => writeFileInto(
+        join(dataLayout(process.env["SPONGE_DATA_DIR"]!).userSkillsDir, SKILL, "SKILL.md"),
+        `---\nname: ${SKILL}\ndescription: 공용 날씨\nmetadata: {"sponge": {"requires": {"env": ["${absent}"]}}}\n---\n공용 본문\n`,
+      ),
+    });
+    expect(namesIn((await run(client, OWNER_KEY))[0])).not.toContain(SKILL);
+    const shadow = { shadowedBy: "user", shadowUnmet: { missingBins: [], missingEnvs: [absent] } };
+    const listed = (await client.request("skill.list", { sessionKey: OWNER_KEY }))["payload"] as Frame;
+    expect((listed["builtin"] as Frame[]).find((skill) => skill["name"] === SKILL)).toMatchObject(shadow);
+    const shown = (await client.request("skill.show", { sessionKey: OWNER_KEY, name: SKILL }))["payload"] as Frame;
+    expect(shown).toMatchObject({ tier: "user", unused: { enabled: true, missingEnvs: [absent] } });
+    expect(shown["content"]).toContain("공용 본문");
+    const off = await client.request("skill.setEnabled", { sessionKey: OWNER_KEY, name: SKILL, enabled: false });
+    expect(off["payload"]).toMatchObject({ enabled: false, changed: true, ...shadow });
+  });
+
+  it("T-2420 E1 조건을 못 채운 공용·프로젝트 스킬은 skill.list 의 unmet 에 있고 skill.show 가 원문과 사유를 준다", async () => {
+    const absent = "T2420_ABSENT_KEY";
+    const skill = (name: string) => `---\nname: ${name}\ndescription: d\nmetadata: {"sponge": {"requires": {"env": ["${absent}"]}}}\n---\n${name} 본문\n`;
+    const { client } = await launch({
+      prepare: () => writeFileInto(join(dataLayout(process.env["SPONGE_DATA_DIR"]!).userSkillsDir, "s-gated", "SKILL.md"), skill("s-gated")),
+    });
+    const project = OWNER_KEY.split(":")[1]!;
+    writeFileInto(join(dataLayout(process.env["SPONGE_DATA_DIR"]!).projectSkillsDir(project), "p-gated", "SKILL.md"), skill("p-gated"));
+    expect(failureOf(await client.request("skill.approve", { sessionKey: OWNER_KEY, name: "p-gated" }))).toBeUndefined();
+
+    const names = namesIn((await run(client, OWNER_KEY))[0]);
+    const listed = (await client.request("skill.list", { sessionKey: OWNER_KEY }))["payload"] as Frame;
+    const missing = { missingBins: [], missingEnvs: [absent] };
+    expect(listed["unmet"]).toEqual([
+      { name: "s-gated", source: "user", ...missing },
+      { name: "p-gated", source: "project", ...missing },
+    ]);
+    for (const [name, tier] of [["s-gated", "user"], ["p-gated", "active"]] as const) {
+      expect(names).not.toContain(name);
+      const shown = (await client.request("skill.show", { sessionKey: OWNER_KEY, name }))["payload"] as Frame;
+      expect(shown).toMatchObject({ tier, unused: { enabled: true, ...missing } });
+      expect(shown["content"]).toContain(`${name} 본문`);
+    }
   });
 
   it("T-2233 E2 끈 스킬이 요구한 환경 변수는 떠 있던 셸에서도 사라진다", async () => {

@@ -10,6 +10,7 @@
  */
 import type { KeyedSearchBackendId, WebSearchConfig } from "../../../../contracts/tools/web-config.js";
 import type { WebSearchExtraArg } from "../../../../contracts/tools/web-input.js";
+import type { StoredSecret, StoredSecretReader } from "../../../../contracts/secrets/secret-store.js";
 import type { ProviderId } from "../../../../contracts/providers/descriptor.js";
 import type { StructuredLogger } from "../../../../platform/observability/structured-logger.js";
 import type { WebToolKeys } from "../../../../platform/config/env.js";
@@ -48,7 +49,17 @@ export type SearchAvailabilityContext = {
    * is absent there are no env keys and only config keys count.
    */
   envKeys?: WebToolKeys;
+  /** The keys kept in the secret store. Absent: none is. */
+  storedKeys?: StoredSearchKeys;
 };
+
+/**
+ * The stored search keys, by secret name. `peek` answers from the last read, for deciding which backends exist without
+ * waiting; `read` asks again, so a search uses the key of the moment.
+ */
+export interface StoredSearchKeys extends StoredSecretReader {
+  peek(name: string): StoredSecret["kind"];
+}
 
 export type WebSearchHit = {
   title: string;
@@ -75,6 +86,7 @@ export type SearchRunParams = {
   logger?: StructuredLogger;
   /** Same injected env-var keys as `SearchAvailabilityContext.envKeys`. */
   envKeys?: WebToolKeys;
+  storedKeys?: StoredSearchKeys;
 };
 
 export type SearchFailureReason = "timeout" | "auth" | "rate_limit" | "unavailable" | "bad_response";

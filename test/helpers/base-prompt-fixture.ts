@@ -34,6 +34,8 @@ export function basePromptFixtureText(attitudeExtra = ""): string {
     "FIXTURE_NO_TABLES {{channel}} 은 표를 못 보인다.",
     "<!-- section: today -->",
     "FIXTURE_TODAY {{date}} ({{weekday}})",
+    "<!-- section: model -->",
+    "FIXTURE_MODEL {{model}}",
   ].join("\n");
 }
 

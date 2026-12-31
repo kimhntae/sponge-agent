@@ -314,7 +314,7 @@ describe("실행 방식 스텝 (3단계)", () => {
     s = { ...s, step: "applying" };
     expect([...path, reduce(s, { type: "apply_done" }).step]).toEqual([
       "welcome", "provider", "apikey", "model", "tools", "skills", "channel", "owner_claim",
-      "runmode", "review", "applying", "done",
+      "runmode", "secretplace", "review", "applying", "done",
     ]);
   });
 
@@ -437,7 +437,7 @@ describe("실행 방식 스텝 (3단계)", () => {
     expect(restartAnswer(s)).toBe("restart");
     // 사용자가 예전에 "그대로 두기"를 골라 뒀어도 따르지 않는다.
     expect(restartAnswer(reduce(s, { type: "set_restart", answer: "keep" }))).toBe("restart");
-    expect(reduce(s, { type: "next" }).step).toBe("review");
+    expect(reduce(s, { type: "next" }).step).toBe("secretplace");
   });
 
   it("S-33 owner 확인이 돈 setup이어도 Gateway가 꺼져 있거나 질문 대상이 아니면 재시작을 넘기지 않는다", () => {
@@ -492,13 +492,13 @@ describe("언어 단계", () => {
     expect(STEP_ORDER[1]).toBe("welcome");
     expect(STEP_ORDER).toEqual([
       "language", "welcome", "provider", "apikey", "model", "tools", "skills", "channel", "owner_claim",
-      "runmode", "restart", "review", "applying", "done",
+      "runmode", "restart", "secretplace", "review", "applying", "done",
     ]);
     expect(STEP_NUMBER.language).toBeUndefined();
     expect(stepProgress("language")).toBeUndefined();
     expect(TOTAL_STEPS).toBe(8);
     expect(STEP_NUMBER).toEqual({
-      provider: 1, apikey: 2, model: 3, tools: 4, skills: 5, channel: 6, runmode: 7, restart: 7, review: 8,
+      provider: 1, apikey: 2, model: 3, tools: 4, skills: 5, channel: 6, runmode: 7, restart: 7, secretplace: 7, review: 8,
     });
   });
 

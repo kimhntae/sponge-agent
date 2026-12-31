@@ -61,6 +61,8 @@ function build(locale: Locale) {
       missingVars: picker.missingVars,
       shadowedShared: picker.shadowedShared,
       shadowedProject: picker.shadowedProject,
+      shadowedSharedUnmet: picker.shadowedSharedUnmet,
+      shadowedProjectUnmet: picker.shadowedProjectUnmet,
       cautionWebAccess: shared.cautionWebAccess,
     },
     claim: {
@@ -74,8 +76,27 @@ function build(locale: Locale) {
         ownerChanges: (id: number): string => fillTemplate(c.claim.confirm.ownerChanges, { id: String(id) }),
       },
     },
+    secretPlace: {
+      ...c.secretPlace,
+      place: CATALOGS[locale].secret.place,
+      names: (names: string): string => fillTemplate(c.secretPlace.names, { names }),
+      failed: {
+        notStorable: (name: string): string => fillTemplate(c.secretPlace.failed.notStorable, { name }),
+        storeFailed: (name: string, reason: string): string => fillTemplate(c.secretPlace.failed.storeFailed, { name, reason }),
+        listUnreadable: (reason: string): string => fillTemplate(c.secretPlace.failed.listUnreadable, { reason }),
+        alreadySaved: (names: string): string => fillTemplate(c.secretPlace.failed.alreadySaved, { names }),
+      },
+      leftover: {
+        unreadable: (names: string): string => fillTemplate(c.secretPlace.leftover.unreadable, { names }),
+        not_storable: (names: string): string => fillTemplate(c.secretPlace.leftover.not_storable, { names }),
+        changed_meanwhile: (names: string): string => fillTemplate(c.secretPlace.leftover.changed_meanwhile, { names }),
+        old_copy: (names: string): string => fillTemplate(c.secretPlace.leftover.old_copy, { names }),
+        not_removed: (names: string): string => fillTemplate(c.secretPlace.leftover.not_removed, { names }),
+      },
+    },
     review: {
       ...c.review,
+      unreadable: (names: string): string => fillTemplate(c.review.unreadable, { names }),
       ownerId: (id: number): string => fillTemplate(c.review.ownerId, { id: String(id) }),
       noBackend: (names: string): string => fillTemplate(c.review.noBackend, { names }),
     },

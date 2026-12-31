@@ -268,5 +268,49 @@ describe("T-2377 셋업의 내장 스킬 행과 사유 줄", () => {
     expect(same(picker)).toHaveLength(3);
     expect(same(still(list, 120))).toEqual(same(picker));
   });
-});
 
+  const GH = { missingBins: ["gh"], missingEnvs: [] };
+
+  it("T-2389 K1~K4 가린 스킬이 조건을 못 갖췄으면 그렇게 말하고, Space 는 내장 자신의 조건만 따른다", async () => {
+    const t = start([
+      item("weather", { shadowedBy: "user", shadowUnmet: GH }),
+      item("notion", { shadowedBy: "user", shadowUnmet: GH, missingEnvs: ["KEY"] }),
+      item("github"),
+    ]);
+    await t.shows(`> [x] weather  (${ko.skills.shadowedSharedUnmet})`);
+    expect(t.frame()).toContain("weather — 설정 필요: 실행 파일 gh 가 없어");
+    t.press(" ");
+    await t.shows("> [ ] weather");
+    expect(t.onToggle).toHaveBeenCalledExactlyOnceWith("weather", true);
+    t.press(DOWN);
+    await t.shows("> [-] notion");
+    expect(t.frame()).toContain("notion — 설정 필요: 실행 파일 gh 가 없어");
+    expect(t.frame()).not.toContain("KEY");
+    t.press(" ");
+    t.press(DOWN);
+    await t.shows("> [x] github");
+    expect(t.frame()).not.toContain("설정 필요: 실행 파일");
+    expect(t.onToggle).toHaveBeenCalledTimes(1);
+    t.app.unmount();
+  });
+
+  it.each([120, 80, 40])("T-2389 K5 셋업과 피커의 글자가 같고 행은 한 줄이다 (폭 %i)", (columns) => {
+    const list = [
+      item("weather", { shadowedBy: "user", shadowUnmet: GH }),
+      item("notion", { shadowedBy: "project", shadowUnmet: GH, enabled: false }),
+      item("github", { shadowedBy: "user", shadowUnmet: GH, missingEnvs: ["KEY"] }),
+    ];
+    const picker = renderToString(React.createElement(SkillPicker, {
+      skills: list.map((s) => builtinPickerEntry(s)), onSelect: noop, onCancel: noop, onToggle: noop, text: cliText("ko").skillPicker, columns,
+    }), { columns }).split("\n");
+    const setup = still(list, columns);
+    const same = (lines: string[]) => {
+      const at = lines.findIndex((l) => l.startsWith("> ["));
+      return lines.slice(at, at + list.length + 2).map((l) => l.trimEnd());
+    };
+    expect(same(picker)[0]).toContain("[x] weather");
+    expect(same(picker)[list.length]).toContain("weather — 설정 필요");
+    expect(same(setup)).toEqual(same(picker));
+    for (const line of [...setup, ...picker]) expect(stringWidth(line)).toBeLessThanOrEqual(columns);
+  });
+});

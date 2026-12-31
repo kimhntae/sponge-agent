@@ -11,6 +11,8 @@
  * - 승인 120초와 grammy 가 `getUpdates` 실패 뒤 쉬는 3초에는 주입할 자리가 없다. 그 테스트만 **조립 전에**
  *   `fakeGlobalTimeouts()` 를 부른다. 조립 뒤에 부르면 진짜로 걸린 타이머를 가짜 `clearTimeout` 이 지우지 못한다.
  */
+import { receivedFileId } from "../../src/platform/received-files/received-file-id.js";
+import { CLI_OWNER_COMMANDS } from "../../src/adapters/channels/cli/builtin-commands.js";
 import { connect } from "node:net";
 import { onTestFinished, vi } from "vitest";
 import { TelegramChannelAdapter, type TelegramAdapterOptions } from "../../src/adapters/channels/telegram/adapter.js";
@@ -24,6 +26,8 @@ import type { SkillDraftAdmin } from "../../src/contracts/skills/draft-admin.js"
 import type { SessionBypassAdmin } from "../../src/contracts/security/session-bypass.js";
 import { projectNameRuleRefusal } from "../../src/core/projects/project-name-rule.js";
 import { InMemoryStructuredLogger } from "../../src/platform/observability/structured-logger.js";
+import type { ReceivedFileStore } from "../../src/contracts/sessions/received-file.js";
+import { numberedFileName } from "../../src/core/sessions/received-file-name.js";
 import type { TurnPictureStore } from "../../src/contracts/sessions/turn-picture.js";
 import type { ToolPicture } from "../../src/contracts/tools/tool-picture.js";
 import { FAKE_TOKEN, startFakeTelegramApi, type FakeTelegramOptions, type FakeUser } from "./fake-telegram-api.js";
@@ -106,6 +110,26 @@ function memoryPictures() {
   return { saved, store };
 }
 
+/** 메모리 받은 파일 저장소. 같은 세션의 같은 이름에는 진짜처럼 번호를 붙인다. */
+function memoryFiles() {
+  const saved: { readonly sessionKey: string; readonly name: string; readonly bytes: Buffer }[] = [];
+  const store: ReceivedFileStore = {
+    save: async (sessionKey, file) => {
+      const taken = (name: string) => saved.some((s) => s.sessionKey === sessionKey && s.name === name);
+      let name = file.name;
+      for (let n = 2; taken(name); n += 1) name = numberedFileName(file.name, n);
+      saved.push({ sessionKey, name, bytes: Buffer.from(file.bytes) });
+      return { day: "2026-12-28", name };
+    },
+    read: async (sessionKey, ref) => saved.find((s) => s.sessionKey === sessionKey && s.name === ref.name)?.bytes,
+    find: async (sessionKey, id) => {
+      const found = saved.find((s) => s.sessionKey === sessionKey && receivedFileId({ day: "2026-12-28", name: s.name }) === id);
+      return found && { day: "2026-12-28", name: found.name, size: found.bytes.length };
+    },
+  };
+  return { saved, store };
+}
+
 export type StartTelegramOptions = {
   readonly api?: FakeTelegramOptions;
   readonly projects?: { names?: readonly string[]; bindings?: Record<string, string> };
@@ -126,7 +150,8 @@ export async function startTelegram(options: StartTelegramOptions = {}) {
   const logger = new InMemoryStructuredLogger();
   const sessionStore = new InMemorySessionStore();
   const pictures = memoryPictures();
-  const runtime = new SpongeAgentRuntime({ sessionStore, locale: "ko", logger, turnPictures: pictures.store });
+  const files = memoryFiles();
+  const runtime = new SpongeAgentRuntime({ sessionStore, locale: "ko", logger, turnPictures: pictures.store, receivedFiles: files.store });
   const projects = memoryProjects(options.projects ?? {});
   const ownerCommands = new OwnerCommandService({
     locale: "ko",
@@ -162,6 +187,7 @@ export async function startTelegram(options: StartTelegramOptions = {}) {
 
   const timers: { fn: () => void; ms: number }[] = [];
   const adapter = new TelegramChannelAdapter({
+    cliCommands: CLI_OWNER_COMMANDS,
     token: FAKE_TOKEN,
     loopbackApiRoot: api.root,
     locale: "ko",
@@ -185,6 +211,7 @@ export async function startTelegram(options: StartTelegramOptions = {}) {
       },
     },
     turnPictures: pictures.store,
+    receivedFiles: files.store,
     logger,
     ...options.adapter,
   });
@@ -215,6 +242,7 @@ export async function startTelegram(options: StartTelegramOptions = {}) {
     runtime,
     sessionStore,
     pictures,
+    files,
     projects,
     runs,
     timers,

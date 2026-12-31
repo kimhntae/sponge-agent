@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { shownLine, type Outgoing } from "../../../../../src/adapters/channels/cli/outgoing.js";
 import { releaseHeldMessages } from "../../../../../src/adapters/channels/cli/components/held-messages.js";
 import { createReplReducer, initialState } from "../../../../../src/adapters/channels/cli/components/repl-reducer.js";
 import type { ReplAction, ReplState } from "../../../../../src/adapters/channels/cli/components/repl-reducer.js";
@@ -7,7 +8,7 @@ import { cliText } from "../../../../../src/adapters/channels/cli/cli-text.js";
 const NOT_SENT = "메시지를 보내지 못했습니다";
 
 /** `unsent`: 1-based call numbers whose frame is not written — the client then calls `onNotSent` and its notice. */
-function makeDeps(opts: { failAt?: number; currentModel?: string; unsent?: number[] } = {}) {
+function makeDeps(opts: { failAt?: number; pickedModel?: string; unsent?: number[] } = {}) {
   const log: string[] = [];
   const dispatched: ReplAction[] = [];
   let n = 0;
@@ -15,10 +16,10 @@ function makeDeps(opts: { failAt?: number; currentModel?: string; unsent?: numbe
     log,
     dispatched,
     deps: {
-      sendMessage: (text: string, model?: string, onNotSent?: () => void) => {
+      sendMessage: (message: Outgoing, model?: string, onNotSent?: () => void) => {
         n += 1;
         if (opts.failAt === n) throw new Error("send failed");
-        log.push(`send:${text}:${model ?? "-"}`);
+        log.push(`send:${shownLine(message)}:${model ?? "-"}`);
         if (opts.unsent?.includes(n)) {
           onNotSent?.();
           log.push("notice:not-sent");
@@ -30,7 +31,7 @@ function makeDeps(opts: { failAt?: number; currentModel?: string; unsent?: numbe
         dispatched.push(a);
         log.push(`dispatch:${a.type}${"text" in a ? `:${a.text}` : ""}`);
       },
-      currentModel: opts.currentModel,
+      pickedModel: opts.pickedModel,
     },
   };
 }
@@ -75,7 +76,7 @@ describe("releaseHeldMessages", () => {
   });
 
   it("D3 H6 보류분은 해제 시점의 모델로 나간다", () => {
-    const { log, deps } = makeDeps({ currentModel: "m2" });
+    const { log, deps } = makeDeps({ pickedModel: "m2" });
     releaseHeldMessages(["a"], deps);
     expect(log[0]).toBe("send:a:m2");
   });
@@ -118,12 +119,12 @@ describe("releaseHeldMessages", () => {
     let state: ReplState = { ...initialState(), heldMessages: ["a", "b"] };
     const dispatch = (a: ReplAction) => { state = reducer(state, a); };
     // Mirrors the client: on a closed socket, onNotSent runs and then the notice is dispatched synchronously.
-    const sendMessage = (_text: string, _model?: string, onNotSent?: () => void) => {
+    const sendMessage = (_message: Outgoing, _model?: string, onNotSent?: () => void) => {
       onNotSent?.();
       dispatch({ type: "SYSTEM_MESSAGE", text: NOT_SENT });
       return false;
     };
-    releaseHeldMessages(state.heldMessages, { sendMessage, dispatch, currentModel: undefined });
+    releaseHeldMessages(state.heldMessages, { sendMessage, dispatch, pickedModel: undefined });
     expect(state.entries.map((e) => `${e.type}:${"text" in e ? e.text : ""}`)).toEqual([
       "user:a", `system:${NOT_SENT}`,
       "user:b", `system:${NOT_SENT}`,
@@ -138,14 +139,14 @@ describe("releaseHeldMessages", () => {
     const dispatch = (a: ReplAction) => { state = reducer(state, a); };
     const answers: (() => void)[] = [];
     // Mirrors the client: the refusal arrives later; onRejected runs, then the warning notice.
-    const sendMessage = (_text: string, _model?: string, _onNotSent?: () => void, onRejected?: (r: "project-deleted") => void) => {
+    const sendMessage = (_message: Outgoing, _model?: string, _onNotSent?: () => void, onRejected?: (r: "project-deleted") => void) => {
       answers.push(() => {
         onRejected?.("project-deleted");
         dispatch({ type: "SYSTEM_MESSAGE", text: "deleted" });
       });
       return true;
     };
-    releaseHeldMessages(state.heldMessages, { sendMessage, dispatch, currentModel: undefined });
+    releaseHeldMessages(state.heldMessages, { sendMessage, dispatch, pickedModel: undefined });
     expect(state.queuedMessages).toEqual(["a", "b"]);
     for (const answer of answers) answer();
     expect(state.entries.map((e) => `${e.type}:${"text" in e ? e.text : ""}`)).toEqual([

@@ -3,9 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { SkillDraftStore } from "../../../src/platform/skills/draft-store.js";
 import { skillFileIn, skillDirIn, tierDirIn } from "../../../src/core/skills/skill-paths.js";
+import { writeFileAtomic } from "../../../src/platform/fs/atomic.js";
+import { realpathOrSelf } from "../../../src/platform/sandbox/normalize.js";
 import { makeTempDir, cleanupDir } from "../../helpers/temp-dir.js";
 import { testApprovalsFileFor } from "../../helpers/skill-approvals.js";
 import { newerApprovalManifestFormat } from "../../../src/contracts/skills/approval.js";
+import { seedDraft } from "../../helpers/skill-draft-seed.js";
 
 const FIXED = new Date("2026-08-10T12:00:00.000Z");
 const STAMP = "2026-08-10T12-00-00-000Z";
@@ -29,32 +32,121 @@ describe("SkillDraftStore (AC-5)", () => {
     fs.writeFileSync(path.join(dir, "SKILL.md"), content);
   }
 
+  const write = (name: string, content: string) =>
+    store.writeDraft(name, realpathOrSelf(skillFileIn(root, "pending", name)), content);
+
   // ── 쓰기·조회 ──────────────────────────────────────────────────────────────
 
-  it("초안을 pending 티어에 기록한다", () => {
-    expect(store.writeDraft(root, "deploy", "초안 내용").ok).toBe(true);
+  it("초안을 pending 티어에 기록한다", async () => {
+    expect((await write("deploy", "초안 내용")).ok).toBe(true);
     expect(fs.readFileSync(skillFileIn(root, "pending", "deploy"), "utf-8")).toBe("초안 내용");
     expect(store.listDrafts(root)).toEqual(["deploy"]);
     expect(store.listActive(root)).toEqual([]);
   });
 
-  it("같은 이름 초안은 덮어쓴다 — 재작성은 정상 흐름", () => {
-    store.writeDraft(root, "deploy", "v1");
-    store.writeDraft(root, "deploy", "v2");
+  it("같은 이름 초안은 덮어쓴다 — 재작성은 정상 흐름", async () => {
+    await write("deploy", "v1");
+    await write("deploy", "v2");
     expect(store.readDraft(root, "deploy")).toBe("v2");
   });
 
-  it("C12 초안을 다시 쓰면 둘째 내용이 남고 초안 폴더에 임시 파일이 없다 (T-1543)", () => {
-    expect(store.writeDraft(root, "deploy", "v1").ok).toBe(true);
-    expect(store.writeDraft(root, "deploy", "v2").ok).toBe(true);
+  it("C12 초안을 다시 쓰면 둘째 내용이 남고 초안 폴더에 임시 파일이 없다 (T-1543)", async () => {
+    expect((await write("deploy", "v1")).ok).toBe(true);
+    expect((await write("deploy", "v2")).ok).toBe(true);
     expect(fs.readFileSync(skillFileIn(root, "pending", "deploy"), "utf-8")).toBe("v2");
     expect(fs.readdirSync(skillDirIn(root, "pending", "deploy")).filter((f) => f.includes(".tmp-"))).toEqual([]);
   });
 
-  it("잘못된 이름은 거부하고 파일을 만들지 않는다", () => {
-    const result = store.writeDraft(root, "../escape", "x");
+  it("잘못된 이름은 거부하고 파일을 만들지 않는다", async () => {
+    const result = await write("../escape", "x");
     expect(result.ok).toBe(false);
     expect(fs.existsSync(tierDirIn(root, "pending"))).toBe(false);
+  });
+
+  // ── 판정한 경로에만 쓴다 (T-2437) ──────────────────────────────────────────
+
+  describe("writeDraft 가 여는 길", () => {
+    const LEAKS = /\.nofollow|\/proc\/self\/fd|\/\.vol\//;
+    let file: string;
+    let folder: string;
+    let outside: string;
+
+    beforeEach(() => {
+      file = realpathOrSelf(skillFileIn(root, "pending", "deploy"));
+      folder = path.dirname(file);
+      outside = path.join(path.dirname(root), "outside");
+      fs.mkdirSync(path.join(outside, "deploy"), { recursive: true });
+      fs.writeFileSync(path.join(outside, "deploy/SKILL.md"), "바깥");
+    });
+    const names = (dir: string): string[] => (fs.readdirSync(dir, { recursive: true }) as string[]).sort();
+    const temps = (): string[] => fs.readdirSync(folder).filter((name) => name.includes(".tmp-"));
+
+    it.each<[string, () => string, () => string]>([
+      ["바로 위 폴더", () => folder, () => path.join(outside, "deploy")],
+      ["그 위 폴더", () => path.dirname(folder), () => outside],
+    ])("PM-06 DS-1 %s 가 밖으로 가는 링크면 쓰지 않는다", async (_name, link, to) => {
+      await write("deploy", "v1");
+      fs.renameSync(link(), `${link()}-aside`);
+      fs.symlinkSync(to(), link());
+      const before = names(outside);
+      const result = await store.writeDraft("deploy", file, "v2");
+      expect(result.ok).toBe(false);
+      expect(JSON.stringify(result)).not.toMatch(LEAKS);
+      expect(names(outside)).toEqual(before);
+      expect(fs.readFileSync(path.join(outside, "deploy/SKILL.md"), "utf-8")).toBe("바깥");
+    });
+
+    it.each([0o022, 0o002])("DS-2 새 폴더는 소유자만, 파일 권한은 writeFileAtomic 과 같다 (umask %o)", async (mask) => {
+      const before = process.umask(mask);
+      try {
+        expect((await store.writeDraft("deploy", file, "v1")).ok).toBe(true);
+        const beside = path.join(outside, "beside");
+        writeFileAtomic(beside, "v1");
+        expect(fs.statSync(file).mode).toBe(fs.statSync(beside).mode);
+        for (const dir of [root, tierDirIn(root, "pending"), folder]) expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+      } finally {
+        process.umask(before);
+      }
+    });
+
+    it("DS-3 있던 폴더의 권한은 그대로다", async () => {
+      fs.mkdirSync(folder, { recursive: true });
+      fs.chmodSync(folder, 0o755);
+      expect((await store.writeDraft("deploy", file, "v1")).ok).toBe(true);
+      expect(fs.statSync(folder).mode & 0o777).toBe(0o755);
+    });
+
+    it("DS-4 옛 초안은 제자리에서 덮이지 않고 교체된다", async () => {
+      await store.writeDraft("deploy", file, "v1");
+      const kept = path.join(outside, "kept");
+      fs.linkSync(file, kept);
+      expect((await store.writeDraft("deploy", file, "v2")).ok).toBe(true);
+      expect([file, kept].map((each) => fs.readFileSync(each, "utf-8"))).toEqual(["v2", "v1"]);
+      expect(temps()).toEqual([]);
+    });
+
+    it("DS-5 초안 자리가 폴더면 실패하고 임시 파일을 남기지 않는다", async () => {
+      fs.mkdirSync(file, { recursive: true });
+      fs.writeFileSync(path.join(file, "x"), "x");
+      expect((await store.writeDraft("deploy", file, "v1")).ok).toBe(false);
+      expect(fs.readFileSync(path.join(file, "x"), "utf-8")).toBe("x");
+      expect(temps()).toEqual([]);
+    });
+
+    it("DS-5 같은 대상의 오래된 임시 파일을 치운다", async () => {
+      fs.mkdirSync(folder, { recursive: true });
+      const stale = `${file}.tmp-1-1-deadbeef`;
+      fs.writeFileSync(stale, "half");
+      const old = new Date(Date.now() - 2 * 3_600_000);
+      fs.utimesSync(stale, old, old);
+      expect((await store.writeDraft("deploy", file, "v1")).ok).toBe(true);
+      expect(fs.readdirSync(folder)).toEqual(["SKILL.md"]);
+    });
+
+    it.each(["../escape", "a/b", "..", ""])("DS-6 이름이 %j 면 멀쩡한 경로에도 쓰지 않는다", async (name) => {
+      expect((await store.writeDraft(name, file, "x")).ok).toBe(false);
+      expect(fs.existsSync(folder)).toBe(false);
+    });
   });
 
   it("없는 초안 읽기는 undefined", () => {
@@ -70,7 +162,7 @@ describe("SkillDraftStore (AC-5)", () => {
   // ── promote ────────────────────────────────────────────────────────────────
 
   it("초안만 있으면 활성으로 옮기고 pending을 비운다", () => {
-    store.writeDraft(root, "deploy", "내용");
+    seedDraft(root, "deploy", "내용");
     expect(store.promote(root, "deploy").ok).toBe(true);
 
     expect(fs.readFileSync(skillFileIn(root, "active", "deploy"), "utf-8")).toBe("내용");
@@ -80,7 +172,7 @@ describe("SkillDraftStore (AC-5)", () => {
 
   it("기존 활성본이 있으면 trash로 백업하고 교체한다", () => {
     seedActive("deploy", "구버전");
-    store.writeDraft(root, "deploy", "신버전");
+    seedDraft(root, "deploy", "신버전");
 
     expect(store.promote(root, "deploy").ok).toBe(true);
     expect(fs.readFileSync(skillFileIn(root, "active", "deploy"), "utf-8")).toBe("신버전");
@@ -117,7 +209,7 @@ describe("SkillDraftStore (AC-5)", () => {
    */
   it("2단계 실패 시 백업을 되돌린다", () => {
     seedActive("deploy", "원본");
-    store.writeDraft(root, "deploy", "신버전");
+    seedDraft(root, "deploy", "신버전");
 
     // 첫 rename(백업)은 통과시키고 두 번째(승격)만 실패시킨다.
     let calls = 0;
@@ -159,7 +251,7 @@ describe("SkillDraftStore (AC-5)", () => {
 
     it("P1 딸린 파일은 그대로 두고 SKILL.md 만 초안 것으로 바꾼다", () => {
       seedWithFiles();
-      store.writeDraft(root, "deploy", "신버전");
+      seedDraft(root, "deploy", "신버전");
 
       const result = store.promote(root, "deploy");
 
@@ -173,7 +265,7 @@ describe("SkillDraftStore (AC-5)", () => {
 
     it("P2 백업은 이전 SKILL.md 하나만 든 휴지통 폴더다", () => {
       seedWithFiles();
-      store.writeDraft(root, "deploy", "신버전");
+      seedDraft(root, "deploy", "신버전");
       store.promote(root, "deploy");
 
       expect(trashEntries()).toEqual([`deploy-${STAMP}`]);
@@ -185,7 +277,7 @@ describe("SkillDraftStore (AC-5)", () => {
       let tick = 0;
       const ticking = new SkillDraftStore({ approvalsFileFor: testApprovalsFileFor, now: () => new Date(FIXED.getTime() + 1000 * tick++) });
       seedWithFiles();
-      ticking.writeDraft(root, "deploy", "신버전");
+      seedDraft(root, "deploy", "신버전");
       expect(ticking.promote(root, "deploy").ok).toBe(true);
       const [backup] = ticking.listTrash(root);
       expect(ticking.moveToTrash(root, "deploy").ok).toBe(true);
@@ -198,7 +290,7 @@ describe("SkillDraftStore (AC-5)", () => {
 
     it("P4 초안 폴더의 다른 파일은 옮기지 않고 초안 폴더째 지운다", () => {
       seedWithFiles();
-      store.writeDraft(root, "deploy", "신버전");
+      seedDraft(root, "deploy", "신버전");
       fs.writeFileSync(path.join(skillDirIn(root, "pending", "deploy"), "extra.txt"), "x");
 
       expect(store.promote(root, "deploy").ok).toBe(true);
@@ -209,7 +301,7 @@ describe("SkillDraftStore (AC-5)", () => {
 
     it("P5 교체(두 번째 rename)가 실패하면 원본으로 되돌리고 빈 휴지통 항목을 남기지 않는다", () => {
       seedWithFiles();
-      store.writeDraft(root, "deploy", "신버전");
+      seedDraft(root, "deploy", "신버전");
       let calls = 0;
       const real = fs.renameSync;
       const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
@@ -232,7 +324,7 @@ describe("SkillDraftStore (AC-5)", () => {
 
     it("P6 백업(첫 rename)이 실패하면 아무것도 바뀌지 않는다", () => {
       seedWithFiles();
-      store.writeDraft(root, "deploy", "신버전");
+      seedDraft(root, "deploy", "신버전");
       const spy = vi.spyOn(fs, "renameSync").mockImplementation(() => {
         throw new Error("injected backup failure");
       });
@@ -250,7 +342,7 @@ describe("SkillDraftStore (AC-5)", () => {
 
     it("P7 초안 폴더 삭제가 실패해도 승인은 성공이고 남은 경로를 돌려준다 · P7b 그 폴더는 초안 목록에 없다", () => {
       seedWithFiles();
-      store.writeDraft(root, "deploy", "신버전");
+      seedDraft(root, "deploy", "신버전");
       const spy = vi.spyOn(fs, "rmSync").mockImplementation(() => {
         throw new Error("injected rm failure");
       });
@@ -268,7 +360,7 @@ describe("SkillDraftStore (AC-5)", () => {
     });
 
     it("P8 새 스킬은 초안 폴더째 활성으로 옮긴다", () => {
-      store.writeDraft(root, "new", "새것");
+      seedDraft(root, "new", "새것");
       fs.writeFileSync(path.join(skillDirIn(root, "pending", "new"), "extra.txt"), "x");
 
       expect(store.promote(root, "new")).toEqual({ ok: true, value: {} });
@@ -282,7 +374,7 @@ describe("SkillDraftStore (AC-5)", () => {
     it("P9 활성 폴더에 SKILL.md 가 없으면 백업 없이 SKILL.md 를 넣고 딸린 파일은 둔다", () => {
       fs.mkdirSync(path.join(activeDir(), "scripts"), { recursive: true });
       fs.writeFileSync(path.join(activeDir(), "scripts", "run.sh"), "echo");
-      store.writeDraft(root, "deploy", "신버전");
+      seedDraft(root, "deploy", "신버전");
 
       expect(store.promote(root, "deploy").ok).toBe(true);
 
@@ -307,7 +399,7 @@ describe("SkillDraftStore (AC-5)", () => {
 
   it("discardDraft는 초안만 지우고 활성본은 남긴다", () => {
     seedActive("deploy", "활성 유지");
-    store.writeDraft(root, "deploy", "버릴 초안");
+    seedDraft(root, "deploy", "버릴 초안");
     expect(store.discardDraft(root, "deploy").ok).toBe(true);
     expect(store.listDrafts(root)).toEqual([]);
     expect(fs.readFileSync(skillFileIn(root, "active", "deploy"), "utf-8")).toBe("활성 유지");
@@ -316,7 +408,7 @@ describe("SkillDraftStore (AC-5)", () => {
   /** 목록은 점 접두 항목을 걸러 티어 디렉토리 자신이 스킬로 보이지 않게 한다. */
   it("활성 목록에 티어 디렉토리가 섞이지 않는다", () => {
     seedActive("deploy");
-    store.writeDraft(root, "draft-one", "x");
+    seedDraft(root, "draft-one", "x");
     expect(store.listActive(root)).toEqual(["deploy"]);
   });
 
@@ -365,7 +457,7 @@ describe("SkillDraftStore (AC-5)", () => {
     const TTL = 7 * 24 * 60 * 60 * 1000;
 
     it("TTL보다 오래된 초안을 제거하고 이름을 반환한다", () => {
-      store.writeDraft(root, "stale", "오래된 초안");
+      seedDraft(root, "stale", "오래된 초안");
       fs.utimesSync(skillFileIn(root, "pending", "stale"), FIXED, FIXED);
       const eightDaysLater = FIXED.getTime() + 8 * 24 * 60 * 60 * 1000;
 
@@ -376,7 +468,7 @@ describe("SkillDraftStore (AC-5)", () => {
     });
 
     it("TTL 이내 초안은 건드리지 않는다", () => {
-      store.writeDraft(root, "fresh", "최근 초안");
+      seedDraft(root, "fresh", "최근 초안");
       fs.utimesSync(skillFileIn(root, "pending", "fresh"), FIXED, FIXED);
       const sixDaysLater = FIXED.getTime() + 6 * 24 * 60 * 60 * 1000;
 
@@ -389,9 +481,9 @@ describe("SkillDraftStore (AC-5)", () => {
     it("여러 초안 중 만료분만 골라 제거한다", () => {
       // writeDraft는 실제 OS 시각으로 mtime을 찍는다(주입된 시계와 무관) — 두 초안의
       // mtime을 각각 명시적으로 고정해야 "오래됨/최근"이 결정적이다.
-      store.writeDraft(root, "old", "오래됨");
+      seedDraft(root, "old", "오래됨");
       fs.utimesSync(skillFileIn(root, "pending", "old"), FIXED, FIXED);
-      store.writeDraft(root, "new", "최근");
+      seedDraft(root, "new", "최근");
       const eightDaysLater = FIXED.getTime() + 8 * 24 * 60 * 60 * 1000;
       fs.utimesSync(skillFileIn(root, "pending", "new"), new Date(eightDaysLater), new Date(eightDaysLater));
 

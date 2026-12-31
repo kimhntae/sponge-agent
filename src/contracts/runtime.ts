@@ -13,6 +13,7 @@ import type { TranscriptEntrySchema } from "./sessions/transcript-entry.js";
 import type { ClosedSessionSnapshot } from "./sessions/closed-session.js";
 import type { SessionTrust } from "./projects/context.js";
 import type { RuntimeEvent } from "./runtime-events.js";
+import type { ReceivedFile } from "./sessions/received-file.js";
 import type { TurnPictureRef } from "./sessions/turn-picture.js";
 
 // ---------------------------------------------------------------------------
@@ -214,6 +215,11 @@ export type PipelineSubmitParams = Omit<RuntimeRunParams, "sessionKey"> & {
    */
   pictures?: readonly TurnPictureRef[];
   /**
+   * The file the user sent with this message, already saved (T-2398). The model is told of it in this turn only;
+   * `message` holds just the mark. In-process only, like `pictures`: a caller on the wire cannot make one up.
+   */
+  receivedFile?: ReceivedFile;
+  /**
    * The channel knows the sender typed this message rather than forwarding it (T-2289). Recorded on the user line,
    * where it makes the addresses in it ones the user gave (`contracts/sessions/transcript-entry.ts`). In-process only,
    * like `pictures`: a caller on the wire cannot claim it.
@@ -246,9 +252,18 @@ export type AgentServiceRunResult = {
   finalSnapshotPromise: Promise<WaitResultShape>;
 };
 
+/**
+ * What a gateway handler may submit: the wire's run params plus the pictures it saved itself (T-2394). Kept apart from
+ * `RuntimeRunParams`, which is also what the `agent` request parses to: a reference from the wire is never taken.
+ */
+export type SubmittedRunParams = RuntimeRunParams & {
+  /** See `PipelineSubmitParams.pictures`. */
+  pictures?: readonly TurnPictureRef[];
+};
+
 export interface AgentServiceLike {
-  runAgent(params: RuntimeRunParams): RuntimeRunResult;
-  startAgentRequest(params: RuntimeRunParams): AgentServiceRunResult;
+  runAgent(params: SubmittedRunParams): RuntimeRunResult;
+  startAgentRequest(params: SubmittedRunParams): AgentServiceRunResult;
   waitForRun(runId: string, options?: { timeoutMs?: number }): Promise<WaitResultShape>;
   abortRun(runId: string, options?: { reason?: string }): RuntimeAbortResult;
   getSession(sessionKey: string): SessionSnapshotShape | null;

@@ -15,7 +15,8 @@ import { WriteFileInputSchema, parseWriteFileInput } from "../../../contracts/to
 import type { PathAccess, PathDeclarer } from "../../../contracts/security/path-access.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 import { errorCode } from "../../../contracts/errors.js";
-import { toAbsolute, lexicalPath } from "./shared.js";
+import { WRITE_NO_LINK, linkFreeAccess } from "../../../platform/fs/link-free-path.js";
+import { judgedPath, toAbsolute, lexicalPath } from "./shared.js";
 import { defineTool, implementTool } from "../define-tool.js";
 
 export const WRITE_FILE_TOOL = defineTool(
@@ -58,14 +59,16 @@ export const declareWriteFilePaths =
 
 export function createWriteFileTool(workingDir: string, logger?: StructuredLogger): Tool {
   return implementTool(WRITE_FILE_TOOL, {
-    async execute(parsed): Promise<unknown> {
-      const target = toAbsolute(workingDir, parsed.path);
+    async execute(parsed, _signal, hooks): Promise<unknown> {
+      const target = judgedPath(hooks, "write", () => toAbsolute(workingDir, parsed.path));
 
       try {
-        // The policy decision is already made, so this path is inside the write allowance.
-        // If the order were reversed, only directories would remain at a rejected path.
-        await fs.promises.mkdir(path.dirname(target), { recursive: true });
-        await fs.promises.writeFile(target, parsed.content, "utf-8");
+        // The path the policy allowed, and no link can lead the folders or the file elsewhere since then.
+        const links = await linkFreeAccess();
+        await links.makeFolders(path.dirname(target));
+        await links.atPath(target, (opened) =>
+          fs.promises.writeFile(opened, parsed.content, { encoding: "utf-8", flag: WRITE_NO_LINK }),
+        );
       } catch (err) {
         throw new Error(
           `write_file: cannot write file — ${errorCode(err) ?? "unknown error"}`,

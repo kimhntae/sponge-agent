@@ -406,4 +406,17 @@ describe("builtinPickerEntry (T-2234)", () => {
       .toEqual({ tier: "builtin", name: "notion", enabled: false, description: "d", shadowedBy: "user" });
     expect(Object.keys(builtinPickerEntry(skill)).sort()).toEqual(["enabled", "name", "tier"]);
   });
+
+  it("T-2389 K6 가린 스킬이 못 갖춘 것도 옮긴다", () => {
+    expect(builtinPickerEntry({ ...skill, shadowedBy: "user", shadowUnmet: { missingBins: ["jq"], missingEnvs: ["KEY"] } }))
+      .toEqual({ tier: "builtin", name: "notion", enabled: true, shadowedBy: "user", shadowUnmet: { bins: ["jq"], envs: ["KEY"] } });
+  });
+});
+
+describe("formatSkillShow — 내장을 가린 공용 스킬 (T-2389)", () => {
+  it("S5 읽기 전용(공용) 머리 바로 뒤에 사유가 오고 꺼짐·승인 안내가 없다", () => {
+    expect(formatSkillShow("weather", "user", "본문", KO, { enabled: true, missingBins: [], missingEnvs: ["KEY"] })).toBe(
+      `${KO.showHeaderReadOnly(true, "weather")}\n아직 조건이 맞지 않아 쓰이지 않습니다 — 없는 환경 변수: KEY\n│ 본문`,
+    );
+  });
 });

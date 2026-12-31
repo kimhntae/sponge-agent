@@ -21,6 +21,8 @@
  * config written by a newer build still loads in an older one.
  */
 
+import type { KeyUnreadable } from "./key-unreadable.js";
+
 /** Wire family: which adapter speaks to this provider. Providers in one family differ only by data. */
 export type ProviderApi = "anthropic-messages" | "openai-responses" | "openai-chat" | "gemini" | "claude-cli";
 
@@ -101,7 +103,16 @@ interface DescriptorShape {
    * Not a promise about every model: one that refuses them gets the text alone (`_common/run-loop.ts`, T-2230).
    */
   readonly takesTurnPictures?: true;
+  /**
+   * sponge sends the user's PDF to this provider as it is, up to `maxBytes` of the file (T-2410). Absent: the router
+   * leaves it out and says so. Set only for a provider that was seen to read one, text and pictures both, in a real call
+   * — its documentation is not enough (decided by the user, 2026-12-28). Measured in the project's experiment records.
+   */
+  readonly turnPdf?: { readonly maxBytes: number };
 }
+
+/** The largest file Telegram gives a bot, which is the only way a PDF comes in; a file just under it was read. */
+const TELEGRAM_FILE_LIMIT = 20 * 1024 * 1024;
 
 const DESCRIPTORS = [
   {
@@ -122,6 +133,8 @@ const DESCRIPTORS = [
     defaultContextWindow: 200_000,
     modelListing: "static",
     takesTurnPictures: true,
+    // The CLI drops a larger one without a word: 18.76 MB was read and 19.29 MB was not (claude 2.1.358).
+    turnPdf: { maxBytes: 18_000_000 },
   },
   {
     id: "anthropic",
@@ -142,6 +155,7 @@ const DESCRIPTORS = [
     defaultContextWindow: 200_000,
     modelListing: "live",
     takesTurnPictures: true,
+    turnPdf: { maxBytes: TELEGRAM_FILE_LIMIT },
   },
   {
     id: "openai",
@@ -199,6 +213,7 @@ const DESCRIPTORS = [
     defaultContextWindow: 1_048_576,
     modelListing: "live",
     takesTurnPictures: true,
+    turnPdf: { maxBytes: TELEGRAM_FILE_LIMIT },
   },
   // openai-chat vendors (T-137). Appended after the first four so the `default` route and the model-list
   // head stay as they were. Gateways and hosts claim no name prefix: the same model is sold by several,
@@ -416,8 +431,8 @@ export interface ProviderDescriptor extends DescriptorShape {
 
 export const PROVIDER_DESCRIPTORS: readonly ProviderDescriptor[] = DESCRIPTORS;
 
-/** How a provider is switched on: its API key, or `true` for a keyless provider. */
-export type ProviderCredential = string | true;
+/** How a provider is switched on: its API key, `true` for a keyless provider, or a stored key that cannot be read now. */
+export type ProviderCredential = string | true | KeyUnreadable;
 /** The switched-on providers. A provider missing here is off. */
 export type ProviderCredentials = Partial<Record<ProviderId, ProviderCredential>>;
 

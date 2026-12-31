@@ -21,6 +21,7 @@ import { getDefaultConfigPath } from "../../../../src/platform/config/default-pa
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import { WriteFailureCount } from "../../../../src/platform/observability/write-failure-count.js";
 import { assembleFoundationRecorded } from "../../../helpers/log-sink.js";
+import type { SecretHealth } from "../../../../src/platform/secrets/stored-secrets.js";
 import { cleanupDir, cleanupDirAsync, makeTempDir, makeTempDirAsync } from "../../../helpers/temp-dir.js";
 
 const DAMAGE: UserStoreProblem = { store: "conversationList", kind: "corrupt", projectId: "alpha", path: "/d/conv.json.corrupt-1" };
@@ -45,14 +46,27 @@ describe("상태 알림 등록 — assembleStatusNotices (T-1824)", () => {
     });
     let unreadable = registryUnreadable;
     let buildUnreadable = false;
-    notices.register({ registryUnreadable: () => unreadable, buildIdentityUnreadable: () => buildUnreadable });
+    const secretHealth = new Map<string, SecretHealth>();
+    let secretListReadable = true;
+    notices.register({
+      registryUnreadable: () => unreadable,
+      buildIdentityUnreadable: () => buildUnreadable,
+      storedSecrets: { lastHealth: () => ({ listReadable: secretListReadable, names: secretHealth }) },
+    });
     return {
       notices,
       logWriteFailures,
+      secretHealth,
+      setSecretListUnreadable: () => (secretListReadable = false),
       setUnreadable: (v: boolean) => (unreadable = v),
       setBuildUnreadable: (v: boolean) => (buildUnreadable = v),
     };
   }
+
+  const writeConfigKey = (): void => {
+    fs.mkdirSync(path.dirname(layout.configFile), { recursive: true });
+    fs.writeFileSync(layout.configFile, JSON.stringify({ providers: { anthropic: { apiKey: "FAKE-SECRET-old" } } }));
+  };
 
   type Built = ReturnType<typeof build>;
   /** How to make each registered notice appear. A new id without a row here fails SN-A1. */
@@ -63,6 +77,12 @@ describe("상태 알림 등록 — assembleStatusNotices (T-1824)", () => {
       const file = layout.projectState("a").cronFile;
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, JSON.stringify({ version: 99, jobs: [] }));
+    },
+    secretsUnreadable: (b) => b.secretHealth.set("provider.anthropic", "unreadable"),
+    secretsMissing: (b) => b.secretHealth.set("provider.anthropic", "missing"),
+    secretsConfigUnused: (b) => {
+      b.secretHealth.set("provider.anthropic", "found");
+      writeConfigKey();
     },
     gatewayLog: (b) => b.logWriteFailures.record(),
     transcript: (b) => b.notices.writeFailures.transcript.record(),
@@ -85,6 +105,28 @@ describe("상태 알림 등록 — assembleStatusNotices (T-1824)", () => {
       expect(current.map((n) => n.id), id).toEqual([id]);
       expect(current[0]!.text.length, id).toBeGreaterThan(0);
     }
+  });
+
+  it("T-2430 H10·H11·Q6·Q7 비밀 값 알림 셋은 문구가 다르고 이름만 말하며, 풀리면 사라진다", async () => {
+    const b = build();
+    const texts = async () => (await b.notices.board.current()).map((n) => n.text);
+    b.secretHealth.set("provider.anthropic", "unreadable");
+    writeConfigKey();
+    // 못 읽어 설정의 옛 값을 쓰는 중이다 — "쓰이지 않는 평문 키"가 아니다.
+    const [locked, ...rest] = await texts();
+    expect(rest).toEqual([]);
+    expect(locked).toMatch(/provider\.anthropic.*sponge secret list/s);
+    b.secretHealth.set("provider.anthropic", "missing");
+    const [missing] = await texts();
+    expect(missing).toMatch(/비어 있는.*provider\.anthropic.*sponge secret set/s);
+    b.secretHealth.set("provider.anthropic", "found");
+    const [unused] = await texts();
+    expect(unused).toContain(layout.configFile);
+    expect([locked, missing, unused].join()).not.toContain("FAKE-SECRET-old");
+    fs.writeFileSync(layout.configFile, "{}");
+    expect(await texts()).toEqual([]);
+    b.setSecretListUnreadable();
+    expect(await texts()).toEqual([expect.stringContaining(layout.secretListFile)]);
   });
 
   it("SN-A2 아무 문제 없는 기동에서는 notices 가 없다", async () => {

@@ -1,11 +1,14 @@
 /** T-1242 RD — CLI 가 읽던 남은 응답(resume·history·skill·project)의 리더: 정상·필드 없음·틀린 타입·null. */
 import { describe, expect, it } from "vitest";
 import {
+  parseBuiltinSkills,
+  parseUnmetSkills,
   parseProjectSwitchResponse,
   parseSessionHistoryResponse,
   parseSessionsResumeResponse,
   parseSkillApproveResponse,
   parseSkillRestoreResponse,
+  parseSkillSetEnabledResponse,
   parseSkillShowResponse,
   readTranscriptLines,
 } from "../../../src/contracts/gateway/command-responses.js";
@@ -107,5 +110,66 @@ describe("RD-7 parseSessionHistoryResponse", () => {
     ]);
     expect(parseSessionHistoryResponse({})).toEqual([]);
     expect(parseSessionHistoryResponse(null)).toEqual([]);
+  });
+});
+
+describe("RD-3 parseSkillShowResponse — unused (T-2388)", () => {
+  const state = { enabled: false, missingBins: ["gh"], missingEnvs: [] };
+  it("맞는 모양은 그대로 싣는다", () => {
+    expect(parseSkillShowResponse({ tier: "bundled", content: "b", unused: state })).toEqual({ tier: "bundled", content: "b", unused: state });
+  });
+  it.each([["x"], [null], [[]], [{}], [{ ...state, enabled: "no" }], [{ ...state, missingBins: "gh" }], [{ ...state, missingBins: [3] }]])(
+    "틀린 모양 %j 은 그 칸만 버린다",
+    (unused) => {
+      expect(parseSkillShowResponse({ tier: "bundled", content: "b", unused })).toEqual({ tier: "bundled", content: "b" });
+    },
+  );
+});
+
+describe("내장 스킬을 가린 스킬이 못 갖춘 것 (T-2389)", () => {
+  const base = { name: "weather", enabled: true, missingBins: [], missingEnvs: ["OWN"] };
+  const shadowUnmet = { missingBins: ["gh"], missingEnvs: ["KEY"] };
+  /** 같은 항목을 `skill.list` 와 `skill.setEnabled` 답으로 읽는다. */
+  const read = (item: Record<string, unknown>) => [
+    parseBuiltinSkills({ builtin: [item] })[0],
+    parseSkillSetEnabledResponse({ ...item, changed: true }),
+  ];
+
+  it("P1 맞는 칸은 그대로 실린다", () => {
+    for (const got of read({ ...base, shadowedBy: "user", shadowUnmet })) expect(got).toMatchObject({ ...base, shadowedBy: "user", shadowUnmet });
+  });
+
+  it.each([
+    "x", null, [], {}, { missingBins: "gh", missingEnvs: [] }, { missingBins: [3], missingEnvs: [] }, { missingBins: ["gh"] },
+    { missingBins: [], missingEnvs: [] }, undefined,
+  ])("P2·P4 틀리거나 없는 칸(%j)만 버리고 항목은 남긴다", (broken) => {
+    for (const got of read({ ...base, shadowedBy: "project", shadowUnmet: broken })) {
+      expect(got).toMatchObject({ ...base, shadowedBy: "project" });
+      expect(got).not.toHaveProperty("shadowUnmet");
+    }
+  });
+
+  it.each([{}, { shadowedBy: "elsewhere" }])("P3 가린 층을 모르면(%j) 칸도 없다", (shadow) => {
+    for (const got of read({ ...base, ...shadow, shadowUnmet })) {
+      expect(got).toMatchObject(base);
+      expect(got).not.toHaveProperty("shadowedBy");
+      expect(got).not.toHaveProperty("shadowUnmet");
+    }
+  });
+});
+
+describe("skill.list 의 unmet (T-2420)", () => {
+  it.each([undefined, null, "x", 3, [], {}, { unmet: null }, { unmet: "x" }, { unmet: { name: "a" } }])("G2 칸이 없거나 목록이 아니면(%j) 빈 목록", (payload) => {
+    expect(parseUnmetSkills(payload)).toEqual([]);
+  });
+
+  it("G3 틀린 항목만 빠진다", () => {
+    const good = { name: "a", source: "user", missingBins: ["gh"], missingEnvs: [] };
+    const { name: _name, ...nameless } = good;
+    const unmet = [
+      nameless, { ...good, name: "" }, { ...good, name: 3 }, { ...good, source: "bundled" }, { ...good, source: "elsewhere" },
+      { ...good, missingBins: "gh" }, { ...good, missingEnvs: [3] }, null, "a", good,
+    ];
+    expect(parseUnmetSkills({ unmet })).toEqual([good]);
   });
 });

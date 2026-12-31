@@ -642,6 +642,7 @@ describe("/skills 와 초안 버튼 (T-067)", () => {
     const fake: SkillDraftAdmin = {
       list,
       catalog: async () => ({ ok: true, value: [] }),
+      unmet: async () => ({ ok: true, value: [] }),
       show,
       approve,
       listTrash: () => ({ ok: true, value: [] }),
@@ -863,7 +864,7 @@ describe("/skills 와 초안 버튼 (T-067)", () => {
     const setEnabled = vi.fn<BuiltinSkillAdmin["setEnabled"]>(async (_key, name, enabled) => ({
       ok: true, value: { name, enabled, changed: true, missingBins: [], missingEnvs: [] },
     }));
-    const fake: BuiltinSkillAdmin = { list: async () => [], isTurnedOff: async () => false, setEnabled };
+    const fake: BuiltinSkillAdmin = { list: async () => [], unused: async () => undefined, isTurnedOff: async () => false, setEnabled };
     return { fake, setEnabled };
   };
 

@@ -73,13 +73,16 @@
  *   (`seccomp-unix.ts`). An unsupported architecture refuses the plan instead of dropping the filter.
  * - otherwise, with a gateway port to keep away → slirp4netns with host loopback hidden: the outside is
  *   reachable, the host's 127.0.0.1 (and so the gateway) is not.
- * - otherwise (no gateway, tests) → the host network is shared, like the Seatbelt profile emitting no rule.
+ * - otherwise (no gateway, tests) → the host network is shared.
  *
  * The unix-socket filter also goes with `narrowRead`, network or not (T-1178). A narrowed shell (a scheduled run)
  * that reaches the network must still not reach a local daemon through a path socket — an ssh agent signs with
- * the user's keys, the docker socket is root (spec PM-25: no secret store). Seatbelt keeps the same exit closed
- * for a narrowed shell with the network (`sandbox-profile.ts`); measured here by DK-28 on bubblewrap. Its DNS
- * needs no unix socket: glibc falls back to the resolver over UDP when nscd or nss-resolve cannot be reached.
+ * the user's keys, the docker socket is root (spec PM-25: no secret store); measured by DK-28. Its DNS needs no unix
+ * socket: glibc falls back to the resolver over UDP when nscd or nss-resolve cannot be reached.
+ *
+ * Seatbelt goes further: it refuses unix sockets in every shell, the live owner's included, and reopens only the DNS
+ * resolver's where the shell has the network (`sandbox-profile.ts`, T-2360). Here a live owner's shell gets no filter,
+ * with or without slirp4netns.
  *
  * Capabilities are always dropped (`--cap-drop ALL`): a shell started by a root gateway would otherwise keep
  * CAP_DAC_OVERRIDE and list straight through the `0111` tmpfs (measured 2026-10-24).

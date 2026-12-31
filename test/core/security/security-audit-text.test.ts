@@ -36,7 +36,6 @@ describe("T-1644·T-1645 securityAuditText — 파일 권한·hook 문장과 보
       ["summary", text.summary(11, 22, 33), ["11", "22", "33"]],
       ["criticalExit", text.criticalExit, ["1"]],
       ["uncheckedExit", text.uncheckedExit, ["2"]],
-      ["fixFlagRenamed", text.fixFlagRenamed, ["--how-to-fix"]],
     ];
   };
 

@@ -45,6 +45,7 @@ const SECTION_KEYS = [
   "conversationThirdParty",
   "conversationNoTables",
   "today",
+  "model",
 ] as const;
 
 /** 파일을 표지 줄로 나눈 원문 — 구획 이름 → 본문 줄. */
@@ -66,7 +67,7 @@ const languageLine = (locale: Locale): string => real().language.replace("{{resp
 const count = (text: string, needle: string): number => text.split(needle).length - 1;
 
 describe("prompts/base-prompt.md — 영어 한 벌", () => {
-  it("B1 파싱되고, 구획 표지는 코드 키 열네 개와 글자까지 같으며, 한글이 한 글자도 없다", () => {
+  it("B1 파싱되고, 구획 표지는 코드 키 열다섯 개와 글자까지 같으며, 한글이 한 글자도 없다", () => {
     expect(parseBasePrompt(RAW).ok).toBe(true);
     expect([...rawSections(RAW).keys()].sort()).toEqual([...SECTION_KEYS].sort());
     expect(RAW.split("\n").filter((line) => HANGUL.test(line))).toEqual([]);
@@ -132,6 +133,7 @@ describe("응답 언어 줄은 모든 세션에 한 번, 세션 부분의 맨 �
       guideOffered: false,
       contextEntries: [],
       provider: "anthropic",
+      model: "claude-x",
       clock: { atMs: Date.parse("2026-12-14T03:00:00Z"), timeZone: "Asia/Seoul" },
     });
     return { body, stable: composed?.stable ?? "", variable: composed?.variable ?? "" };

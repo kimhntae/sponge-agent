@@ -736,4 +736,28 @@ describe("브라우저 단계 로그 날짜 폴더 (T-1868)", () => {
     expect(fs.readdirSync(layout.projectState("fine").turnPicturesDir)).toEqual(["2020-01-01"]);
     expect(String((result as { summary?: string }).summary)).toContain(" · 1 picture days");
   });
+
+  // T-2398 — 사용자가 보낸 파일의 날짜 폴더.
+  const received = (project: string, name: string) => path.join(layout.projectState(project).receivedFilesDir, name);
+
+  it("T3 받은 파일과 사진의 지난 폴더만 지우고 요약에 따로 센다 (T-2398)", async () => {
+    for (const name of ["2026-11-20", "2026-11-21", "2026-12-10", "keep-me"]) write(path.join(received("alpha", name), "report.pdf"), "x");
+    write(path.join(shots("alpha", "2026-11-20"), "x.jpg"), "x");
+    const result = await stepJob().run(ctx, signal());
+    expect(result).toMatchObject({ outcome: "done", summary: "delete: 0 files · 0 history lines · 1 picture days · 2 received file days" });
+    expect(fs.readdirSync(layout.projectState("alpha").receivedFilesDir).sort()).toEqual(["2026-12-10", "keep-me"]);
+    expect(fs.readdirSync(layout.projectState("alpha").turnPicturesDir)).toEqual([]);
+  });
+
+  it("T4 WM-03 정리는 집의 같은 이름 폴더를 건드리지 않고, 링크를 따라가지 않는다 (T-2398)", async () => {
+    const inHome = path.join(layout.projectHome("alpha"), "received-files", "2020-01-01", "a.txt");
+    write(inHome, "x", 400 * DAY);
+    const outside = path.join(dataDir, "elsewhere-files");
+    write(path.join(outside, "2020-01-01", "x.pdf"), "x");
+    fs.mkdirSync(layout.projectState("linked").dir, { recursive: true });
+    fs.symlinkSync(outside, layout.projectState("linked").receivedFilesDir);
+    await stepJob(["alpha", "linked"]).run(ctx, signal());
+    expect(fs.existsSync(inHome)).toBe(true);
+    expect(fs.existsSync(path.join(outside, "2020-01-01", "x.pdf"))).toBe(true);
+  });
 });

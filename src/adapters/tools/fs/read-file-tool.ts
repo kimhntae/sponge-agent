@@ -1,29 +1,31 @@
 /**
  * adapters/tools/fs/read-file-tool.ts
  *
- * Reads file contents. No side effects (read-only).
+ * Reads file contents. No side effects (read-only). What the model is shown of the bytes — text, a picture (T-2396), the
+ * pages of a PDF (T-2397) — is `file-content.ts`, shared with `received_file`.
  *
  * Unlike `bash cat`, offset/limit control the result size — this closes the path where one large file
  * consumes the entire context.
  *
  * The result passes through the `sanitizeToolResult` funnel in `_common/tool-executor.ts`, so the
- * injection scan applies without separate wiring. The line numbers are ours, so the shown lines are also
- * reported without them (`onUnmarkedResult`): a number between two lines would hide a phrase split over them.
+ * injection scan applies without separate wiring.
  */
 import { MODEL_COPY } from "../../../contracts/model-copy/catalog.js";
 import fs from "node:fs";
+import { fillTemplate } from "../../../core/text/template.js";
 import type { Tool } from "../../../contracts/tools/registry.js";
 import { ReadFileInputSchema, parseReadFileInput } from "../../../contracts/tools/fs-input.js";
 import type { PathAccess, PathDeclarer } from "../../../contracts/security/path-access.js";
+import type { PdfReader } from "../../../contracts/tools/pdf.js";
+import { createPdfReader } from "../../../platform/pdf/pdf-reader.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 import { errorCode } from "../../../contracts/errors.js";
-import { looksBinary, toAbsolute, lexicalPath } from "./shared.js";
+import { fileContent } from "./file-content.js";
+import { READ_NO_LINK, linkFreeAccess } from "../../../platform/fs/link-free-path.js";
+import { judgedPath, toAbsolute, lexicalPath } from "./shared.js";
 import { defineTool, implementTool } from "../define-tool.js";
 
-/** Default number of lines returned at once. */
-const DEFAULT_LINE_LIMIT = 2000;
-/** Per-line length limit — prevents one minified line from filling the entire result. */
-const MAX_LINE_LENGTH = 2000;
+const copy = MODEL_COPY.results.readFile;
 
 export const READ_FILE_TOOL = { ...defineTool(
   "read_file",
@@ -53,44 +55,29 @@ export const declareReadFilePaths =
     return [{ path: toAbsolute(workingDir, parsed.value.path), mode: "read", asWritten: lexicalPath(workingDir, parsed.value.path) }];
   };
 
-export function createReadFileTool(workingDir: string, logger?: StructuredLogger): Tool {
+/** `readPdf`: without one, a reader whose time limits count wall time. */
+export function createReadFileTool(workingDir: string, logger?: StructuredLogger, readPdf: PdfReader = createPdfReader()): Tool {
   return implementTool(READ_FILE_TOOL, {
-    async execute(parsed, _signal, hooks): Promise<unknown> {
-      const unmarkedAs = (result: string): string => {
-        hooks?.onUnmarkedResult?.(result);
-        return result;
-      };
-      const target = toAbsolute(workingDir, parsed.path);
+    async execute(parsed, signal, hooks): Promise<unknown> {
+      const target = judgedPath(hooks, "read", () => toAbsolute(workingDir, parsed.path));
 
-      let content: string;
+      let bytes: Buffer;
       try {
-        content = await fs.promises.readFile(target, "utf-8");
+        const links = await linkFreeAccess();
+        bytes = await links.atPath(target, (opened) => fs.promises.readFile(opened, { flag: READ_NO_LINK }));
       } catch (err) {
         // Path and permission errors tell the model what to do next — report them as-is.
         throw new Error(`read_file: cannot read file — ${errorCode(err) ?? "unknown error"}`);
       }
-      if (looksBinary(content.slice(0, 4096))) {
-        return unmarkedAs("[binary file — not shown]");
+      const content = await fileContent(bytes, parsed, { tool: "read_file", readPdf, signal, logger });
+      if (content.kind === "shown") {
+        hooks?.onUnmarkedResult?.(content.unmarked);
+        return content.result;
       }
-
-      const lines = content.split("\n");
-      const start = (parsed.offset ?? 1) - 1;
-      const limit = parsed.limit ?? DEFAULT_LINE_LIMIT;
-      const slice = lines.slice(start, start + limit);
-
-      logger?.info("tool.read_file.completed", {
-        totalLines: lines.length,
-        returnedLines: slice.length,
-        truncated: start + limit < lines.length,
-      });
-
-      if (slice.length === 0) return unmarkedAs("[no lines in the requested range]");
-
-      const shown = slice.map((line) => line.slice(0, MAX_LINE_LENGTH));
-      const remaining = lines.length - (start + slice.length);
-      const rest = remaining > 0 ? `\n… ${String(remaining)} more lines` : "";
-      hooks?.onUnmarkedResult?.(shown.join("\n") + rest);
-      return shown.map((line, i) => `${String(start + i + 1)}\t${line}`).join("\n") + rest;
+      const { binary } = content;
+      const text = binary === undefined ? copy.binaryUnknown : fillTemplate(copy.binary, { kind: copy.kinds[binary] });
+      hooks?.onUnmarkedResult?.(text);
+      return text;
     },
   });
 }

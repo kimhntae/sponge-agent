@@ -4,10 +4,12 @@
 
 | Item | Version |
 |------|------|
+| macOS (on a Mac) | **≥ 15.2** — on older versions [the file tools do not work](09-troubleshooting.md#the-file-tools-say-they-need-macos-152-or-later) |
 | Node.js | **≥ 22.12.0** |
 | pnpm | 10.23.0 (only when running from a repository checkout) |
 
 ```bash
+sw_vers -productVersion   # Mac: check for 15.2 or later
 node --version   # check for v22.12.0 or later
 pnpm --version   # check for 10.x (repository checkout only)
 ```
@@ -62,7 +64,7 @@ Start the Gateway automatically, check settings, and connect the CLI in one step
 sponge chat
 ```
 
-On first run, the setup wizard opens automatically when no usable provider environment variable is set and the settings are not complete. The environment variables are the provider API keys and `CLAUDE_CODE_PROVIDER=1`; the key of a provider you turned off with `enabled: false` in the settings file does not count. To run the wizard on its own:
+On first run, the setup wizard opens automatically when no usable provider environment variable is set and the settings are not complete. The environment variables are the provider API keys and `CLAUDE_CODE_PROVIDER=1`; the key of a provider you turned off with `enabled: false` in the settings file does not count. A provider key stored with [`sponge secret`](#stored-secrets-sponge-secret) also counts the settings as complete (also while a locked keychain keeps it from being read). To run the wizard on its own:
 
 ```bash
 sponge setup
@@ -97,10 +99,11 @@ All subcommands:
 | Command | Description |
 |--------|------|
 | `sponge chat` | Check settings → auto-start the Gateway → connect the CLI (the default way to use it) |
-| `sponge setup` | Run only the setup wizard (API key · model · tools · bundled skills · channels · Gateway run mode) |
+| `sponge setup` | Run only the setup wizard (API key · model · tools · bundled skills · channels · Gateway run mode · where keys are kept) |
 | `sponge project new <name> [description]` | Create a project right away — the description becomes what the project does (Identity); fill in the rest with the agent by entering it in `sponge chat` with `/project use <name>` |
 | `sponge gateway status\|start\|stop\|restart` | Show, start, stop, or restart the Gateway ([03-gateway.md](03-gateway.md#management-commands)) |
 | `sponge gateway install\|uninstall` | Register or remove the Gateway as an OS service — registering enables always-on mode ([03-gateway.md](03-gateway.md#running-continuously-os-service)) |
+| `sponge secret set\|list\|rm` | Store, list, and remove API keys, the bot token, and search keys, entered with hidden input ([Stored secrets](#stored-secrets-sponge-secret)) |
 | `sponge security audit` | Security audit — see below |
 | `sponge doctor` | Check your own text for names of tools that do not exist, the config file for wrong entries, files that cannot be read, and problems the running Gateway reports — see below |
 | `sponge --version` · `sponge -v` | Print the installed version on one line and exit — a release prints a version like `0.1.0`; a source checkout adds the commit |
@@ -128,7 +131,9 @@ The exit code tells you the result, so you can use it as a gate in CI.
 
 Critical means **someone else can reach it now**: a config file other users can read or write (`fs.config-world-readable`, `fs.config-world-writable`) and the keys in it, a hook file the group or other users can write (`hook.world-writable`), and a Gateway open beyond this computer without a token (`gateway.non-loopback-bind`). Such a bind with a token is a warning.
 
-A value in the config file shaped like an API key or a token is reported as `config.plain-secret`. In a config file only you can read and write (the way `sponge setup` saves it) it is a warning and does not change the exit code. When the file is open to other users it is critical. A key is named after the provider whose `providers.<provider>.apiKey` field holds it; when it is not known whose key it is, it is reported as just `api_key`. The config file is where keys and tokens belong — keep it readable only by you (mode 600), and leave it out of backups and anything you share. If the file was open, run `chmod 600` on it first, and issue a new key if someone may already have read it.
+A value in the config file shaped like an API key or a token is reported as `config.plain-secret`. In a config file only you can read and write (`sponge setup` saves it that way) it is a warning and does not change the exit code. When the file is open to other users it is critical. A key is named after the provider whose `providers.<provider>.apiKey` field holds it; when it is not known whose key it is, it is reported as just `api_key`. For provider, Telegram, and search keys, run `sponge setup` again: it moves them to the [secret store](#stored-secrets-sponge-secret) and removes them from the config file. While keys stay there, keep the file readable only by you (mode 600), and leave it out of backups and anything you share. If the file was open, run `chmod 600` on it first, and issue a new key if someone may already have read it.
+
+[Stored secrets](#stored-secrets-sponge-secret) are checked from the list and the file alone (the keychain is not read). Values in the dedicated file give the warning `secrets.plain-file`; that file open to other users is critical, `secrets.file-permissions`; a stored key still left in the config file is the warning `secrets.config-unused`; a key in the config file that is not stored and does not look like a key (so `config.plain-secret` does not catch it) is the warning `secrets.config-plain`; a list or file that cannot be read is the warning `secrets.unreadable` (something that could not be checked).
 
 When the group or other users can access the data folder (`~/.sponge`) or `config/`, `projects/` or `shared/` below it, each such folder gets the warning `fs.data-dir-permissions` (`state/` and `state/projects/` get `fs.state-dir-permissions` and `fs.sessions-dir-permissions`). sponge makes these folders accessible only to you (mode 700), and the Gateway narrows folders that were made wider before when it starts. It does not narrow a folder that is a symbolic link; run the suggested `chmod 700` yourself.
 
@@ -180,6 +185,71 @@ node dist/entrypoints/cli/index.js       # CLI REPL (terminal 2)
 
 ---
 
+## Stored secrets (`sponge secret`)
+
+Keeps API keys, the Telegram bot token, and search keys apart from the settings file instead of in it as plain text. On macOS the login keychain is the default.
+
+```bash
+sponge secret set provider.anthropic   # asks for the value with hidden input
+sponge secret list                     # name, place, state, and where the value in use comes from (never the value)
+sponge secret rm provider.anthropic    # shows what would stop, asks for confirmation, then removes
+```
+
+| Name | Value |
+|---|---|
+| `provider.<provider>` | Key of a provider that uses an API key — `anthropic`, `openai`, `google`, `openrouter`, `deepseek`, `groq`, `together`, `fireworks`, `minimax`, `kimi-coding` |
+| `telegram.bot-token` | Telegram bot token |
+| `search.brave` | Brave web search key |
+
+- **The only way in is hidden input at a terminal.** A value is not accepted as a command-line argument, from a pipe, or from a script, and no command shows or exports it. A value is up to 1024 letters, digits, and symbols without spaces; spaces and line breaks around it are dropped.
+- **Only the names above are accepted.** Values a skill uses (such as `NOTION_API_KEY`) are still passed as environment variables.
+- **Do not paste keys into a conversation.** What you paste is sent to the model and stays in the conversation record. The agent is instructed not to store it and to point you to this command, but if you have already pasted a key, revoke it and issue a new one.
+
+### Which value is used
+
+The first one found in this order: **stored value → settings file → environment variable.** A provider or Telegram turned off with `enabled: false` stays off even when a value is stored. The Gateway does not move or delete keys in the settings file by itself — `sponge setup` is what moves them ([below](#when-sponge-setup-moves-the-keys)). If the same key is still in the file after it is stored, the startup log, `sponge gateway status`, and `sponge security audit` report an unused plain-text key. If a plain-text key that is not stored remains there, the startup log (`secrets.config_value_plain`) and `sponge security audit` report it.
+
+Storing only the bot token connects Telegram, but the owner (`ownerId`) is registered through `sponge setup` ([05-telegram.md](05-telegram.md)).
+
+### When `sponge setup` moves the keys
+
+If there is at least one key to keep, the wizard asks **where to keep the keys** (the macOS keychain or a dedicated file; the keychain only on macOS) just before the final review. Saving stores the newly entered keys and the keys that were in the settings file (including those of a provider or Telegram you turned off) in that place, removes them from the settings file, and writes the choice to `secrets.store`. Values already stored move to the chosen place too. If you leave before saving, nothing changes.
+
+- **A stored key is not asked for again.** It shows as `set — press Enter to keep it`. A key that cannot be read shows as `stored — cannot be read now`, and you can pass it as it is.
+- **Removing a provider** keeps its stored value and writes `enabled: false`; picking it again later brings the value back. A key that was only in the settings file is deleted when you remove its provider. Emptying the search key field removes the stored value too.
+- **What could not be moved** is named when setup ends: a value that cannot be read, a value with characters the store does not take, and a value changed in the settings file while the wizard was open stay where they are.
+- If a value cannot be stored, the settings file is not changed. Values stored before it are already in use, and the screen names them.
+- If the list of stored values (`state/secrets.json`) cannot be read, the wizard does not start.
+
+### When a running Gateway picks it up
+
+| What you stored | Takes effect |
+|---|---|
+| A new key for a provider already in use | From the next request |
+| The first key for a provider | After `sponge gateway restart` |
+| Telegram token | Reconnects with the new token within 30 seconds |
+| Search key | Noticed within 30 seconds; used by conversations opened after that |
+
+### Where values are kept
+
+`secrets.store` at the top level of the settings file decides where newly entered values go: `"keychain"` (the default on macOS) or `"file"` (the default elsewhere).
+
+```json
+{ "secrets": { "store": "file" } }
+```
+
+- **Keychain**: the item's service name is `sponge-agent:<real path of the data folder>`. Each data folder has its own items, so if you move the folder or copy it to another computer, enter the values again. Deleting the data folder leaves the keychain items behind, so remove them with `sponge secret rm` first.
+- **Dedicated file**: `~/.sponge/state/secret-values.json`, readable only by you (mode 600). **It is not encrypted** — the Gateway startup log and `sponge security audit` say so.
+- After changing the place, enter a value again with `sponge secret set`, or choose the new place in `sponge setup`, to move it.
+
+### When a value cannot be read
+
+The Gateway starts even if the keychain is locked or the file is broken. A value in the settings file or environment is used if there is one; otherwise only the feature that needs the value stops. `sponge gateway status`, the `sponge chat` startup notice, and a Telegram notice to the owner name it. Once you unlock the keychain it resumes without a restart. If the list of stored values (`state/secrets.json`) is broken, fix the file and restart the Gateway. If a value is reported as listed but empty, enter it again with `sponge secret set`.
+
+**If you go back to an older version**, it cannot read stored values (keys moved by `sponge setup` included). Put the keys back in the settings file or environment variables.
+
+---
+
 ## Environment variables
 
 ### API keys (at least one required)
@@ -222,21 +292,21 @@ source ~/.zshrc
 
 | Variable | Default | Description |
 |------|--------|------|
-| `TELEGRAM_BOT_TOKEN` | (config `channels.telegram.botToken`) | Fallback used when the settings file has no bot token. When set, the Telegram bot is activated when the Gateway starts |
+| `TELEGRAM_BOT_TOKEN` | (config `channels.telegram.botToken`) | Fallback used when neither a stored value nor the settings file has a bot token. When set, the Telegram bot is activated when the Gateway starts |
 | `PORT` | `3000` | Gateway WebSocket server port |
 | `SPONGE_DATA_DIR` | `~/.sponge` | Storage path for session, profile, and settings data |
 | `SPONGE_HOST` | (config `gateway.host`, otherwise `127.0.0.1`) | Gateway bind host |
 | `SPONGE_GATEWAY_TOKEN` | (config `gateway.authToken`) | Auth token for remote connections. **Loopback connections are trusted without a token**, so it is only needed when connecting from outside |
 | `SPONGE_WORKING_DIR` | (the Gateway's cwd) | Working directory for the Gateway. When `sponge chat` starts a detached gateway, it **injects its own cwd** — you rarely need to set this yourself |
 | `SPONGE_DEBUG_TRANSCRIPT` | (none) | If `1`, enables transcript debug logging |
-| `BRAVE_API_KEY` | (config `tools.web.search.brave.apiKey`) | Brave web search key. Fallback used when the settings file has no key |
+| `BRAVE_API_KEY` | (config `tools.web.search.brave.apiKey`) | Brave web search key. Fallback used when neither a stored value nor the settings file has a key |
 
-> For API keys and the Telegram bot token, **the settings file takes precedence** — a value entered in `sponge setup` (the `providers` and `channels.telegram` sections of
-> `~/.sponge/config/sponge.config.json`) wins, and the environment variable is used only when the settings file has no such value.
+> API keys, the Telegram bot token, and search keys are taken in this order: **a value stored with [`sponge secret`](#stored-secrets-sponge-secret) → the settings file (`~/.sponge/config/sponge.config.json`) → the environment variable.**
+> The environment variable is used only when neither of the first two has the value.
 > Turning Telegram off in `sponge setup` records `enabled: false` in `channels.telegram`, so Telegram stays off even if `TELEGRAM_BOT_TOKEN` is exported in the shell.
 > For `SPONGE_HOST` and `SPONGE_GATEWAY_TOKEN`, **environment variables take precedence over the settings file** (the `gateway` section is the fallback).
 >
-> **A Gateway registered in always-on mode (OS service) receives almost none of the shell's environment variables** — the service definition carries only `SPONGE_DATA_DIR`, `PORT`, and `PATH`. In always-on mode, put API keys, the Telegram bot token, `gateway.host`, and `gateway.authToken` in the settings file (`sponge setup`). Use `providers.claudecode.enabled: true` instead of `CLAUDE_CODE_PROVIDER=1`.
+> **A Gateway registered in always-on mode (OS service) receives almost none of the shell's environment variables** — the service definition carries only `SPONGE_DATA_DIR`, `PORT`, and `PATH`. In always-on mode, store API keys and the Telegram bot token with `sponge setup` or `sponge secret`, and put `gateway.host` and `gateway.authToken` in the settings file. Use `providers.claudecode.enabled: true` instead of `CLAUDE_CODE_PROVIDER=1`.
 
 ---
 
@@ -254,6 +324,8 @@ On first run, `~/.sponge/` (or `SPONGE_DATA_DIR`) is created automatically:
 ├── state/                     ← state written by sponge — you will rarely need to edit it
 │   ├── projects.json          ← project registry + chat room bindings
 │   ├── profiles.json          ← model cooldown/availability state
+│   ├── secrets.json           ← names and places of values stored with sponge setup / sponge secret (no values)
+│   ├── secret-values.json     ← the values, when kept in the dedicated file (not encrypted)
 │   ├── system-jobs.json       ← last result of global system jobs (such as the state folder cleanup)
 │   ├── system-jobs-runs.jsonl ← run history of global system jobs
 │   ├── cache/model-cache.json ← cache of the live model list
@@ -268,6 +340,7 @@ On first run, `~/.sponge/` (or `SPONGE_DATA_DIR`) is created automatically:
 │   │   ├── browser-visits.jsonl ← the browser's visit history (`/browser history`)
 │   │   ├── browser-steps/     ← step log of the screens shown to the model (date folders, deleted after 7 days — the agent cannot read it)
 │   │   ├── turn-pictures/     ← photos you sent on Telegram (date folders — deleted by the daily cleanup once they are more than 7 days old, and the agent's file tools cannot read them)
+│   │   ├── received-files/    ← files you sent on Telegram (date folders — deleted the same way, and the agent opens them only with `received_file`, in the conversation that received them)
 │   │   └── …                  ← other state files — schedule run records, missed notices, system job records, copies taken before an overwrite, broken files moved aside (`*.corrupt-*`), etc.
 │   └── archive/<name>-<date>-<time>/ ← where a deleted project is moved as a whole (`home/`, `state/`, `shared/`) — there is no restore command; take it back from here by hand if you need it
 ├── logs/
@@ -302,7 +375,7 @@ The setup wizard creates it, but you can also edit it by hand. Top-level keys:
 | Key | Required | Description |
 |----|:----:|------|
 | `version` | ✅ | Schema version — currently `1` |
-| `providers` | ✅ | Per-provider API keys — `{apiKey}` for `anthropic`/`openai`/`google`/`openrouter`/`deepseek`/`groq`/`together`/`fireworks`/`minimax`/`kimi-coding`, `{enabled: true}` for `claudecode`, and `{enabled: true}` for local model servers (`ollama`, `lmstudio`, `vllm` — see "Local model servers" below). `openrouter`, `deepseek`, `groq`, `together`, `fireworks`, `minimax`, and `kimi-coding` list only the recommended models sponge has set, so add any other model with `"models": ["<model id>"]`. **At least one must be present** for setup to count as complete |
+| `providers` | ✅ | Per-provider API keys — `{apiKey}` for `anthropic`/`openai`/`google`/`openrouter`/`deepseek`/`groq`/`together`/`fireworks`/`minimax`/`kimi-coding`, `{enabled: true}` for `claudecode`, and `{enabled: true}` for local model servers (`ollama`, `lmstudio`, `vllm` — see "Local model servers" below). `openrouter`, `deepseek`, `groq`, `together`, `fireworks`, `minimax`, and `kimi-coding` list only the recommended models sponge has set, so add any other model with `"models": ["<model id>"]`. **At least one must be present** for setup to count as complete. A provider whose key is [stored](#stored-secrets-sponge-secret) has the section `{}` |
 | `defaultModel` | ✅ | Default model ID (the `/model` picker and the setup wizard write here) — the order that decides the default model → [Choosing the model](#choosing-the-model) |
 | `models` | — | `fallbacks[]` → [Choosing the model](#choosing-the-model) |
 | `modelAliases` | — | `{"<alias>": "provider:model"}` — pins an alias to a specific model or adds a new one → [Choosing the model](#choosing-the-model) |

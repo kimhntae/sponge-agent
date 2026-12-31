@@ -60,14 +60,14 @@ In Telegram you send the same two commands ([05-telegram.md](05-telegram.md)). I
 
 Move the cursor to a `[-]` row to see what is missing, on up to two lines under the list (longer text ends in `…` on the second line; a very short screen gets one line). On a narrow screen the legend moves under the key hint, and on a short screen it may be left out. The bundled skills step of `sponge setup` looks the same.
 
-A row whose skill is replaced by a shared or project skill of the same name says so. Enter fills `/name ` into the input box, as for other skills.
+A row whose skill is replaced by a shared or project skill of the same name says so. When that skill needs a program or environment variable that is missing, neither one is used: the row says it is replaced but not used, and what is missing appears under the list. Enter fills `/name ` into the input box, as for other skills.
 
 - A skill that is off is left out of the skill list in the system prompt, and an agent that asks for it is told that the owner turned it off. Scheduled runs behave the same way
 - Calling a skill that is off as `/name` in the CLI or in Telegram does not run the model — it shows right away that the skill is off and the command that turns it on. The Telegram reply can also appear in a group, so it names where the command works (the owner's 1:1 conversation or the CLI)
-- The environment variables the skill asks for in `requires.env` are also taken out of the agent's shell, unless another skill that is on asks for the same variable. A shell that is already running is started again once, at the next command, which resets its working folder and shell variables. After you turn the skill back on, the variables are there from the next new shell
-- Only bundled skills can be turned on and off. A user or project skill of the same name stays in use
+- The environment variables the skill asks for in `requires.env` are also taken out of the agent's shell, unless another skill that is on asks for the same variable. A shell that is already running is started again once, at the next command, which resets its working folder and shell variables and ends the background processes started in it. After you turn the skill back on, the variables are there from the next new shell
+- Only bundled skills can be turned on and off. A user or project skill of the same name replaces the bundled one whether it is on or off. If that skill lacks a requirement, the bundled one does not come back — neither is used
 - Turning off `web-access` shows a warning — the order for using search, page reading and the browser, and when to stop at a blocked site, is written in this skill. The web tools themselves stay on
-- `/skills list` in the CLI and `/skills` in Telegram show the bundled skills that are off, and those not used because a requirement is missing, with the reason (missing programs or environment variables)
+- `/skills list` in the CLI and `/skills` in Telegram show the bundled skills that are off, those not used because a requirement is missing, and those replaced by a user or project skill that lacks a requirement, with the reason (missing programs or environment variables)
 
 The names are saved in `skills.disabled` in the config file ([01-installation.md](01-installation.md)).
 
@@ -114,6 +114,8 @@ metadata: {"sponge": {"requires": {"bins": ["curl", "python3"], "env": ["NOTION_
 | `sponge.requires.env` | The skill activates only if these environment variables are set and non-empty |
 
 If `requires` is absent entirely, the skill is **always active**.
+
+A project or shared skill that lacks a requirement is not given to the model. `/skills list` in the CLI and `/skills` in Telegram name the missing programs and environment variables on a `⚠` line, and `/skills show <name>` puts the same reason above the source. The `/skills` picker marks such a project skill `⚠ needs setup` (shared skills do not appear in the picker). For a project skill that needs approval, the approval notice comes first.
 
 > ✅ **Misspelled field names inside `sponge` are rejected.** A wrong key such as `requiresBin` prevents the
 > skill from loading — sponge owns this namespace, so it knows every valid key (`requires.bins` ·
@@ -239,9 +241,9 @@ A draft that is not approved is cleaned up 7 days after it was last modified —
 
 | Command | Action |
 |---|---|
-| `/skills` | Skill picker — ↑↓ to select. Enter: for an active skill, fills the input with `/name `; for a draft (`✎ draft`), shows its full text and the approve command. A skill that is off because it has no approval record is marked `⚠ needs approval`. In the "Built-in skills" section below them, Space turns a skill on or off ([Turning bundled skills on and off](#turning-bundled-skills-on-and-off)). Esc to close |
+| `/skills` | Skill picker — ↑↓ to select. Enter: for an active skill, fills the input with `/name `; for a draft (`✎ draft`), shows its full text and the approve command. A skill that is off because it has no approval record is marked `⚠ needs approval`, and a project skill that lacks a requirement is marked `⚠ needs setup` (move the cursor onto it to see why below the list). In the "Built-in skills" section below them, Space turns a skill on or off ([Turning bundled skills on and off](#turning-bundled-skills-on-and-off)). Esc to close |
 | `/skills list` | Active skills + drafts awaiting approval (text). The shared and bundled skills the model also uses are listed too, marked `(shared · read-only)` or `(bundled · read-only)`, but cannot be approved or deleted (the picker shows project skills and bundled skills, not shared ones) |
-| `/skills show <name>` | Full text of a skill — the draft if one exists, otherwise the active skill, otherwise a shared or bundled skill the list shows, marked read-only (the output indicates which) |
+| `/skills show <name>` | Full text of a skill — the draft if one exists, otherwise the active skill, otherwise a shared or bundled skill the list shows, marked read-only (the output indicates which). A bundled skill that is off or lacks a requirement, or a project or shared skill that lacks a requirement, can be read too, with a note that it is not in use and why |
 | `/skills new <name> [purpose]` | Request a conversation-based draft. Text after the name is passed along as what the skill is for |
 | `/skills approve <name>` | Activate the draft — for an existing skill only `SKILL.md` changes (the previous `SKILL.md` goes to `.trash/`) and its scripts and reference files stay. The approval line is followed by the same list as `/skills list` |
 | `/skills approve <name> --user` | Activate it and copy its SKILL.md to `~/.sponge/shared/skills/<name>/` (only SKILL.md is copied; if the name already exists there, only the copy fails) |

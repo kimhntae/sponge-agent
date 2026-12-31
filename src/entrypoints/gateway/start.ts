@@ -54,6 +54,10 @@ import { assembleListen } from "./assembly/listen.js";
 import { assembleMaintenance } from "./assembly/maintenance.js";
 import { assembleSystemJobQueue } from "./assembly/system-jobs.js";
 import { assembleTelegram, createReceiveFailedNotice } from "./assembly/telegram.js";
+import { createTelegramTokenWatch } from "./assembly/telegram-token-watch.js";
+import { TELEGRAM_TOKEN_SECRET } from "../../contracts/secrets/secret-name.js";
+import { secretText } from "../../core/secrets/secret-text.js";
+import type { RunSecurity } from "../../platform/secrets/keychain-store.js";
 import type { GatewayCells } from "./assembly/cells.js";
 import { createLateBound } from "./assembly/late-bound.js";
 import { announceNewerFormatFiles } from "./assembly/newer-format-notice.js";
@@ -114,6 +118,8 @@ export interface GatewayHost {
    * Unset in production (the real Bot API). Never read from the config or the environment.
    */
   readonly telegramLoopbackApiRoot?: string;
+  /** Runs the macOS `security` command. Unset in production; tests pass a stand-in, never the real keychain. */
+  readonly runSecurity?: RunSecurity;
 }
 
 /**
@@ -149,6 +155,8 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
     logger,
     getLogWriteErrors,
     logWriteFailures,
+    storedSecrets,
+    secretSources,
     spongeConfig,
     injectionScan,
     gatewayWorkingDir,
@@ -190,11 +198,12 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
 
   // Which models exist and which is the default. Before state: the runtime's profile closures need the accessor.
   const { aliasMap, learnedContextWindows, modelProfiles, resolveDefaultModel, fetchProfiles, profilesAccessor } =
-    await assembleModelCatalog({ env, logger, spongeConfig, configPath, dataLayoutPaths });
+    await assembleModelCatalog({ env, logger, spongeConfig, configPath, dataLayoutPaths, secretSources });
 
   const {
     sessionStore,
     turnPictures,
+    receivedFiles,
     projectStore,
     projectIsLive,
     personalLayerWriter,
@@ -229,13 +238,14 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
     userStoreDamage,
     projectRegistryNotice,
   } = await assembleState(
-    { dataLayoutPaths, logger, locale, spongeConfig, injectionScan, hookRegistry, credentialMonitor, profilesAccessor, wakeSignal, globalToolRules, installRoot: host.installRoot },
+    { dataLayoutPaths, logger, locale, spongeConfig, injectionScan, hookRegistry, credentialMonitor, profilesAccessor, wakeSignal, globalToolRules, storedSecrets, installRoot: host.installRoot },
     statusNotices,
   );
   // Every notice laid out in display order, now that the project store exists.
   statusNotices.register({
     registryUnreadable: () => projectStore.registryUnreadable(),
     buildIdentityUnreadable: () => buildIdentity === undefined,
+    storedSecrets,
   });
   // The tool policy was built in the foundation, before the project records; its managed-names check reads them
   // from here on (T-1718).
@@ -258,6 +268,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
   const { mcpServer, router, claudeCodeSessions } = await assembleMcpAndRouter(
     {
       env,
+      secretSources,
       logger,
       locale,
       injectionScan,
@@ -313,6 +324,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
   const { sessionExecutor, projectContextService } = assembleSessionExecutor(
     {
       env,
+      storedSecrets,
       logger,
       injectionScan,
       spongeConfig,
@@ -344,6 +356,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
       sandboxAvailability,
       transcriptWriter,
       turnPictures,
+      receivedFiles,
       webAddressGate,
       channels,
       cronScheduler,
@@ -355,6 +368,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
       grantStore,
       browserGrantStore,
       browser,
+      mcpPort: mcpServer.port,
       bypassStore,
       shellManager,
       bashGate,
@@ -428,6 +442,13 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
       : {}),
   });
 
+  const telegramTokenWatch = createTelegramTokenWatch({
+    readToken: () => secretSources.telegramToken(),
+    recheck: () => storedSecrets.recheck(),
+    channels,
+    logger,
+  });
+
   // Shutdown `release` and `RunningGateway.dispose` share this one list, so new resources go in one place.
   const resources: readonly ShutdownResource[] = [
     { name: "mcp-server", dispose: () => mcpServer.close() },
@@ -436,6 +457,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
     browserShutdownResource(browser.fleet),
     claudeCodeSessionsShutdownResource(claudeCodeSessions),
     backgroundRefresh,
+    telegramTokenWatch,
   ];
 
   const { gateway, shutdown, recheckIdle, ownerCommands, sessionEnd } = assembleGatewayCore(
@@ -472,6 +494,7 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
       transcriptWriter,
       profileStore,
       structureReverted,
+      turnPictures,
       agentService,
       modelProfiles,
       fetchProfiles,
@@ -523,40 +546,53 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
     },
   );
 
-  await assembleTelegram(
-    {
-      env,
-      logger,
-      spongeConfig,
-      injectionScan,
-      gatewayWorkingDir,
-      locale,
-      configPath,
-      runtime,
-      turnPictures,
-      builtinSkillService,
-      projectStore,
-      missedInbox,
-      deliverMissed,
-      recordOutOfBand,
-      channels,
-      sessionExecutor,
-      ownerCommands,
-      profilesAccessor,
-      prompts,
-      router,
-      resolveDefaultModel,
-      wakeSignal,
-      onFetchSucceeded: () => networkSignal.noteReached(),
-      // Read at failure time: the gateway cell is filled by then, and the windows open then are the ones told.
-      onReceiveFailed: createReceiveFailedNotice({
-        logger, locale, deliverNotice, recordOutOfBand,
-        openProjects: () => cells.gateway.get()?.openProjects() ?? new Set<string>(),
-        logPath: dataLayoutPaths.gatewayLogFile,
-      }),
-      ...(host.telegramLoopbackApiRoot !== undefined ? { loopbackApiRoot: host.telegramLoopbackApiRoot } : {}),
-    },
-  );
+  const attachTelegram = async (telegramBotToken: string | null) => {
+    const telegramEnv = { ...env, telegramBotToken };
+    return await assembleTelegram(
+      {
+        env: telegramEnv,
+        logger,
+        spongeConfig,
+        injectionScan,
+        gatewayWorkingDir,
+        locale,
+        configPath,
+        runtime,
+        turnPictures,
+        receivedFiles,
+        builtinSkillService,
+        projectStore,
+        missedInbox,
+        deliverMissed,
+        recordOutOfBand,
+        channels,
+        sessionExecutor,
+        ownerCommands,
+        profilesAccessor,
+        prompts,
+        router,
+        resolveDefaultModel,
+        wakeSignal,
+        onFetchSucceeded: () => networkSignal.noteReached(),
+        // Read at failure time: the gateway cell is filled by then, and the windows open then are the ones told.
+        onReceiveFailed: createReceiveFailedNotice({
+          logger, locale, deliverNotice, recordOutOfBand,
+          openProjects: () => cells.gateway.get()?.openProjects() ?? new Set<string>(),
+          logPath: dataLayoutPaths.gatewayLogFile,
+        }),
+        ...(host.telegramLoopbackApiRoot !== undefined ? { loopbackApiRoot: host.telegramLoopbackApiRoot } : {}),
+      },
+    );
+  };
+  const telegram = await attachTelegram(env.telegramBotToken);
+  // From here on the token is followed: entered again, removed, or readable again (T-2430).
+  telegramTokenWatch.start({
+    running:
+      telegram !== undefined && env.telegramBotToken !== null ? { token: env.telegramBotToken, adapter: telegram } : undefined,
+    unreadableAtStart: telegram === undefined && storedSecrets.peek(TELEGRAM_TOKEN_SECRET) === "unreadable",
+    attach: attachTelegram,
+    onBack: () => void notifyOwner(secretText(locale).owner.telegramBack),
+  });
 
   // After Telegram is attached (or known not to be), so a notice collected at startup finds its adapter (T-1009).
   wireMissedRunNotice({ cronScheduler, deliverNotice, recordOutOfBand });
@@ -567,6 +603,10 @@ export async function startGateway(host: GatewayHost): Promise<RunningGateway> {
   projectRegistryNotice.connect(notifyOwner);
   // Same moment, same path: the first failed write of each counted store, held since start (T-1824).
   statusNotices.board.connect(notifyOwner);
+  // Same moment, same path: a stored secret that cannot be read or is gone, once each time it becomes so (T-2430).
+  storedSecrets.connect((name, health) => {
+    if (health !== "found") void notifyOwner(secretText(locale).owner[health](name));
+  });
   // Same moment, same path: state files a newer build wrote are kept read-only, told once per start (T-1542), and so
   // is a config file a newer build wrote, which this build starts on but does not write (T-1615).
   void announceNewerFormatFiles({

@@ -9,7 +9,7 @@ import { CdpError } from "../../../../src/platform/browser/cdp.js";
 import { BrowserFleet, type BrowserTab } from "../../../../src/platform/browser/fleet.js";
 import { fakeFleetDeps } from "../../../helpers/fake-browser.js";
 import { FakeBoxModel, FakeImagePage, type Captured, type FakeImageInput } from "../../../helpers/fake-image-page.js";
-import { PICTURE_TOKEN_BUDGET, pictureTokens } from "../../../../src/core/browser/screen-walk.js";
+import { PICTURE_TOKEN_BUDGET, pictureTokens } from "../../../../src/core/tools/picture-tokens.js";
 
 async function open(images: FakeImageInput[], height?: number) {
   const page = new FakeImagePage(images, height);

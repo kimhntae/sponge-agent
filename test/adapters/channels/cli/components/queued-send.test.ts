@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { sendQueued } from "../../../../../src/adapters/channels/cli/components/queued-send.js";
 import type { ReplAction } from "../../../../../src/adapters/channels/cli/components/repl-reducer.js";
 import type { ChatSendRejection } from "../../../../../src/adapters/channels/cli/ws-repl-client.js";
+import { shownLine, type Outgoing } from "../../../../../src/adapters/channels/cli/outgoing.js";
 
 /** A fake send: `outcome` decides what the client would do with the frame. */
 function makeDeps(outcome: "sent" | "not-sent" | ChatSendRejection) {
@@ -11,8 +12,8 @@ function makeDeps(outcome: "sent" | "not-sent" | ChatSendRejection) {
     log,
     dispatched,
     deps: {
-      sendMessage: (text: string, model?: string, onNotSent?: () => void, onRejected?: (r: ChatSendRejection) => void) => {
-        log.push(`send:${text}:${model ?? "-"}`);
+      sendMessage: (message: Outgoing, model?: string, onNotSent?: () => void, onRejected?: (r: ChatSendRejection) => void) => {
+        log.push(`send:${shownLine(message)}:${model ?? "-"}`);
         if (outcome === "not-sent") {
           onNotSent?.();
           log.push("notice:not-sent");
@@ -25,7 +26,7 @@ function makeDeps(outcome: "sent" | "not-sent" | ChatSendRejection) {
         dispatched.push(a);
         log.push(`dispatch:${a.type}`);
       },
-      currentModel: "m1",
+      pickedModel: "m1",
     },
   };
 }
@@ -48,5 +49,13 @@ describe("T-430 sendQueued — 대기열 송신", () => {
     const { dispatched, deps } = makeDeps(reason);
     sendQueued("hello", deps);
     expect(dispatched).toContainEqual({ type: "QUEUED_SEND_REJECTED", text: "hello", reason });
+  });
+});
+
+describe("T-2419 sendQueued — 고른 모델만 싣는다", () => {
+  it("U1 고른 모델이 없으면 모델 없이 보낸다", () => {
+    const { log, deps } = makeDeps("sent");
+    sendQueued("hello", { ...deps, pickedModel: undefined });
+    expect(log[0]).toBe("send:hello:-");
   });
 });

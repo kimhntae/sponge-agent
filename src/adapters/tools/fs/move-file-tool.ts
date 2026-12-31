@@ -30,7 +30,8 @@ import { MovedFileLeftBehindError, moveFileWithoutOverwrite } from "../../../pla
 import { isNotFound } from "../../../platform/fs/errors.js";
 import { errorCode, hasErrorCode } from "../../../contracts/errors.js";
 import { fillTemplate } from "../../../core/text/template.js";
-import { toAbsolute, toDeletionTarget, lexicalPath } from "./shared.js";
+import { linkFreeAccess, type LinkFreeAccess } from "../../../platform/fs/link-free-path.js";
+import { judgedPath, toAbsolute, toDeletionTarget, lexicalPath } from "./shared.js";
 import { defineTool, implementTool } from "../define-tool.js";
 
 export const MOVE_FILE_TOOL = defineTool(
@@ -53,9 +54,8 @@ export const MOVE_FILE_TOOL = defineTool(
 );
 
 /**
- * The two paths of a move. The declaration and the execution both use this one function, so the judged paths are
- * the moved ones. The source is resolved like a deletion target: its name is what goes away, so a symlink there is
- * not followed.
+ * The two paths of a move, as they are declared; the execution moves the judged ones (`judgedPath`). The source is
+ * resolved like a deletion target: its name is what goes away, so a symlink there is not followed.
  */
 function movePaths(workingDir: string, input: { from: string; to: string }): { from: string; to: string } {
   return { from: toDeletionTarget(workingDir, input.from), to: toAbsolute(workingDir, input.to) };
@@ -76,9 +76,9 @@ export const declareMoveFilePaths =
   };
 
 /** Whether anything is at the path, a symlink itself included. Throws when that cannot be told. */
-async function isOccupied(target: string): Promise<boolean> {
+async function isOccupied(target: string, links: LinkFreeAccess): Promise<boolean> {
   try {
-    await fs.promises.lstat(target);
+    await links.atPath(target, (opened) => fs.promises.lstat(opened));
     return true;
   } catch (err) {
     if (isNotFound(err)) return false;
@@ -103,12 +103,14 @@ export function createMoveFileTool(
   declaredMoves?: DeclaredFileMoves,
 ): Tool {
   return implementTool(MOVE_FILE_TOOL, {
-    async execute(parsed): Promise<unknown> {
-      const { from, to } = movePaths(workingDir, parsed);
+    async execute(parsed, _signal, hooks): Promise<unknown> {
+      const from = judgedPath(hooks, "delete", () => movePaths(workingDir, parsed).from);
+      const to = judgedPath(hooks, "write", () => movePaths(workingDir, parsed).to);
+      const links = await linkFreeAccess();
 
       let stat: fs.Stats;
       try {
-        stat = await fs.promises.lstat(from);
+        stat = await links.atPath(from, (opened) => fs.promises.lstat(opened));
       } catch (err) {
         if (isNotFound(err)) throw new Error("move_file: the source does not exist");
         throw new Error(`move_file: cannot inspect the source — ${errorCode(err) ?? "unknown error"}`);
@@ -118,8 +120,8 @@ export function createMoveFileTool(
       let occupied: boolean;
       try {
         // Only so that a refused move makes no folders; the move itself never overwrites.
-        occupied = await isOccupied(to);
-        if (!occupied) await fs.promises.mkdir(path.dirname(to), { recursive: true });
+        occupied = await isOccupied(to, links);
+        if (!occupied) await links.makeFolders(path.dirname(to));
       } catch (err) {
         // `EEXIST` here is a file where a parent folder should be, not an occupied destination.
         throw new Error(`move_file: cannot make the destination folder — ${errorCode(err) ?? "unknown error"}`);
@@ -127,12 +129,16 @@ export function createMoveFileTool(
       if (occupied) throw new Error(MODEL_COPY.results.fsErrors.moveExists);
 
       try {
-        await moveFileWithoutOverwrite(from, to);
+        await links.atPath(from, (source) =>
+          links.atPath(to, async (destination) => {
+            await moveFileWithoutOverwrite(source, destination);
+            // Right after the move, nothing awaited in between: a check that runs first puts the file back.
+            declaredMoves?.fileMoved(from, to);
+          }),
+        );
       } catch (err) {
         throw moveFailure(err);
       }
-      // Right after the move, nothing awaited in between: a check that runs first puts the file back.
-      declaredMoves?.fileMoved(from, to);
 
       // Paths are not logged: they leak personal paths.
       logger?.info("tool.move_file.completed", { bytes: stat.size });

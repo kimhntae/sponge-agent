@@ -409,6 +409,7 @@ describe("agent run 수명주기 — 완료 로그의 cutOff (T-1197)", () => {
   function setup() {
     const transcript: unknown[] = [];
     const finished: unknown[] = [];
+    const emitted: [string, unknown][] = [];
     const logger = new InMemoryStructuredLogger();
     const lifecycle = new AgentRunLifecycle({
       sessionStore: {
@@ -418,14 +419,27 @@ describe("agent run 수명주기 — 완료 로그의 cutOff (T-1197)", () => {
         getSession: () => ({ sessionId: "session-1", usage: { totalInputTokens: 0, totalOutputTokens: 0 } }),
       } as unknown as SessionStore,
       logger,
-      emit() {},
+      emit: (_record, stream, data) => { emitted.push([stream, data]); },
       appendTranscript: (_record, entry) => transcript.push(entry),
       resolveWaiters() {},
       clearTimeout() {},
     });
     const completedLogs = () => logger.snapshot().filter((e) => e.event === "agent.run.completed");
-    return { transcript, finished, lifecycle, completedLogs };
+    return { transcript, finished, emitted, lifecycle, completedLogs };
   }
+
+  it.each([
+    ["true", { substituted: true }, true],
+    ["false", { substituted: false }, false],
+    ["없음", {}, false],
+  ] as const)("L1·L2 substituted(%s) 는 true 일 때만 run.completed 에 실린다 (T-2408)", async (_name, given, sent) => {
+    const { emitted, lifecycle } = setup();
+    await lifecycle.complete(createRecord(), { attempt: 2, model: "m", text: "done", ...given });
+    const data = emitted.find(([stream]) => stream === "run.completed")![1];
+    expect(data).toMatchObject({ phase: "complete", attempt: 2, model: "m" });
+    if (sent) expect(data).toHaveProperty("substituted", true);
+    else expect(data).not.toHaveProperty("substituted");
+  });
 
   it("LC1 cutOff refusal → 완료 로그에 실리고, store 에는 쓰이지 않는다 (기록 줄은 LC4 — T-1198)", async () => {
     const { finished, lifecycle, completedLogs } = setup();

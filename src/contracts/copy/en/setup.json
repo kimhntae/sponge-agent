@@ -1,5 +1,6 @@
 {
   "keptSecret": "set — press Enter to keep it",
+  "keptUnreadable": "stored — cannot be read now (press Enter to keep it)",
   "typing": "(typing...)",
   "notSet": "(not set)",
   "editHint": "[e]dit",
@@ -12,6 +13,7 @@
     "channel": "Channels",
     "runmode": "Run mode",
     "restart": "Run mode",
+    "secretplace": "Key storage",
     "review": "Review"
   },
   "welcomeHint": "Enter to start setup  ·  Esc / Ctrl+C to cancel",
@@ -136,6 +138,32 @@
     "restart": "Restart",
     "keep": "Keep it running"
   },
+  "secretPlace": {
+    "title": "Where to keep the keys",
+    "hint": "↑↓ to choose, Enter to continue, Esc to go back",
+    "names": "Keys to store: {{names}}",
+    "leavesConfig": "Saving stores them there and removes the ones in the config file.",
+    "olderVersion": "If you go back to an older version of sponge afterwards, you have to enter the keys again.",
+    "description": {
+      "keychain": "macOS keeps them encrypted (recommended).",
+      "file": "A file of their own in the data folder. Only this account can read it."
+    },
+    "keychainUnavailable": "Only available on macOS.",
+    "fileWarning": "The file is plain text, not encrypted. Backups and sync copy it as it is.",
+    "failed": {
+      "notStorable": "The {{name}} value has a space, a line break or a character that cannot be used, or is too long. Copy just the key and enter it again. The settings were not changed.",
+      "storeFailed": "The {{name}} value could not be stored ({{reason}}). The config file was not changed. Try again, or choose the other place.",
+      "listUnreadable": "The list of stored secrets could not be read ({{reason}}). Nothing was changed.",
+      "alreadySaved": " Stored before that and already in use: {{names}}"
+    },
+    "leftover": {
+      "unreadable": "[sponge] ⚠ These stored values could not be read, so they were left where they are: {{names}}\n  If the keychain is locked, unlock it and run sponge setup again.\n",
+      "not_storable": "[sponge] ⚠ These hold characters that cannot be stored, so they were left in the config file: {{names}}\n  Copy the key again and enter it: sponge secret set <name>\n",
+      "changed_meanwhile": "[sponge] ⚠ The config file was given other values during setup, and those were not removed: {{names}}\n  A stored value is used first. To tidy up, run sponge setup again.\n",
+      "old_copy": "[sponge] ⚠ The copies in the former place could not be removed: {{names}}\n  They are no longer used.\n",
+      "not_removed": "[sponge] ⚠ These stored values could not be removed and are still used: {{names}}\n  To try again: sponge secret rm <name>\n"
+    }
+  },
   "review": {
     "title": "Review",
     "hint": "Enter to save and apply, Esc to go back",
@@ -150,6 +178,8 @@
     "channelsLabel": "Channels:",
     "webSearchLabel": "Web Search:",
     "skillsOffLabel": "Skills off:",
+    "unreadableLabel": "Unreadable:",
+    "unreadable": "{{names}} (the stored value is kept)",
     "runMode": "Run mode",
     "willRestart": "will restart",
     "willKeep": "kept running (new settings apply after a restart)",

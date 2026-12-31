@@ -105,6 +105,7 @@ describe("dataLayout — 데이터 폴더 배치", () => {
       browserVisitsFile: "/d/state/projects/daily/browser-visits.jsonl",
       browserStepsDir: "/d/state/projects/daily/browser-steps",
       turnPicturesDir: "/d/state/projects/daily/turn-pictures",
+      receivedFilesDir: "/d/state/projects/daily/received-files",
       webGrantsFile: "/d/state/projects/daily/web-grants.json",
     });
   });
@@ -115,6 +116,12 @@ describe("dataLayout — 데이터 폴더 배치", () => {
     expect(path.dirname(state.browserStepsDir)).toBe(path.dirname(state.browserVisitsFile));
     expect(state.browserStepsDir.startsWith(`${layout.projectHome("alpha")}/`)).toBe(false);
     expect(state.browserStepsDir.startsWith(`${path.dirname(state.browserProfileDir)}/`)).toBe(false);
+  });
+
+  it("L1 받은 파일 폴더는 프로젝트 상태 폴더 아래이고 집 밖이다 (T-2398)", () => {
+    const state = layout.projectState("alpha");
+    expect(path.dirname(state.receivedFilesDir)).toBe(state.dir);
+    expect(state.receivedFilesDir.startsWith(`${layout.projectHome("alpha")}/`)).toBe(false);
   });
 
   it("L2 단계 로그는 프로젝트마다 따로 (T-1868)", () => {
@@ -344,10 +351,11 @@ describe("시스템 작업 상태 경로 (run 20261025_system-job-queue)", () =>
 describe("quarantinedFiles — 격리되는 파일과 사용자 데이터 여부 (T-1229)", () => {
   const layout = dataLayout("/d");
 
-  it("QF-1 전역: system-jobs·profiles 는 다시 만들어지는 상태다", () => {
+  it("QF-1 전역: system-jobs·profiles 는 다시 만들어지는 상태, 비밀 목록은 사용자 데이터다", () => {
     expect(quarantinedFiles(layout)).toEqual([
       { file: layout.systemJobsFile, holdsUserData: false },
       { file: layout.profilesFile, holdsUserData: false },
+      { file: layout.secretListFile, holdsUserData: true },
     ]);
   });
 

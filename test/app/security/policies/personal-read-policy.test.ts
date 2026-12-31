@@ -155,6 +155,7 @@ describe("PM-25 링크 경유 읽기 (D8)", () => {
       spongeDataDir: data,
       trust: "deferred-owner",
       gatewayPort: null,
+      mcpPort: null,
       guideDir: null,
       bundledSkillsDir: null,
       bypassOn: false,

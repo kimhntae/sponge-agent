@@ -36,7 +36,7 @@ sponge chat
 
 > 저장소를 받아 직접 돌리는 길(개발용)은 [01-installation.md](01-installation.md) 를 보세요.
 > `sponge chat` 한 번으로 설정 확인 → Gateway 자동 시작 → CLI 연결까지 처리합니다.
-> 처음 실행 시 쓸 수 있는 공급자 환경변수(API 키 등)가 없고 설정도 끝나지 않았으면 설치 위자드가 자동으로 뜹니다.
+> 처음 실행 시 쓸 수 있는 공급자 환경변수(API 키 등)가 없고 설정도 끝나지 않았으면(`sponge secret` 으로 보관한 공급자 키가 있으면 끝난 것으로 봅니다) 설치 위자드가 자동으로 뜹니다.
 > 저장소를 받아 돌릴 때의 프로덕션 실행은 `pnpm build` 후 `node dist/entrypoints/gateway/index.js` / `node dist/entrypoints/cli/index.js` 사용.
 
 처음이라면 → [01-installation.md](01-installation.md)부터 시작하세요.

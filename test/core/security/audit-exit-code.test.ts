@@ -11,7 +11,7 @@ const UNCHECKED = Object.values(UNCHECKED_CHECK_ID);
 
 describe("T-2329 auditExitCode — 심각 1 · 검사하지 못함 2 · 그 밖 0", () => {
   it("X1 --json 에 실리는 이름은 그대로다", () => {
-    expect(UNCHECKED_CHECK_ID).toEqual({ config: "config.unreadable", path: "fs.path-unreadable", hook: "hook.unreadable" });
+    expect(UNCHECKED_CHECK_ID).toEqual({ config: "config.unreadable", path: "fs.path-unreadable", hook: "hook.unreadable", secrets: "secrets.unreadable" });
     expect(CONFIG_EXPOSED_CHECK_ID).toEqual({ readable: "fs.config-world-readable", writable: "fs.config-world-writable" });
   });
 

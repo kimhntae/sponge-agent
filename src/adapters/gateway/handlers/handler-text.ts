@@ -25,6 +25,11 @@ function build(locale: Locale) {
       missedFileTerminal: (path: string): string => fillTemplate(c.session.missedFileTerminal, { path }),
     },
 
+    pictures: {
+      /** `chat.send` with pictures alone on a session that is not a trust root. */
+      ownerOnly: c.pictures.ownerOnly,
+    },
+
     skill: {
       /** `chat.send` with `/name` of a bundled skill the owner turned off. */
       turnedOff: (name: string): string => fillTemplate(c.skill.turnedOff, { name }),

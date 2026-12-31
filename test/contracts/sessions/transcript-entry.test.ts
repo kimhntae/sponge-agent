@@ -161,3 +161,22 @@ describe("parseTranscriptEntry — 사용자 줄의 typed (T-2289)", () => {
     expect(TRANSCRIPT_LINE_VERSION).toBe(1);
   });
 });
+
+describe("parseTranscriptEntry — 사용자 줄의 files (T-2409)", () => {
+  const line = (rest: object) => parseTranscriptEntry({ role: "user", text: "x", runId: "r1", ...rest });
+
+  it("TE1 files 가 없는 옛 줄은 없는 채로 통과한다", () => {
+    const parsed = line({});
+    expect(parsed.ok && !("files" in parsed.value)).toBe(true);
+  });
+
+  it("TE2 files 는 pictures 와 함께도 그대로 남는다", () => {
+    expect(line({ files: [{ id: "a" }] })).toMatchObject({ ok: true, value: { files: [{ id: "a" }] } });
+    const both = { files: [{ id: "a" }], pictures: [{ id: "p" }] };
+    expect(line(both)).toMatchObject({ ok: true, value: both });
+  });
+
+  it("TE3 모양이 틀린 files 는 거절한다", () => {
+    for (const files of ["a", { id: "a" }, [{ id: 1 }], [{}], ["a"]]) expect(line({ files }).ok, JSON.stringify(files)).toBe(false);
+  });
+});

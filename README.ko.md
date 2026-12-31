@@ -16,7 +16,7 @@
 
 ## 🚀 빠른 시작
 
-**macOS 용입니다**(Linux·Windows → [상태](#-상태)). Node 22.12 이상과, 모델을 쓸 방법 하나가 필요합니다 — API 키, 로그인된 Claude Code CLI, 로컬 모델 서버 중 하나면 됩니다.
+**macOS 용입니다**(15.2 이상 — 그보다 낮으면 파일 도구가 동작하지 않습니다. Linux·Windows → [상태](#-상태)). Node 22.12 이상과, 모델을 쓸 방법 하나가 필요합니다 — API 키, 로그인된 Claude Code CLI, 로컬 모델 서버 중 하나면 됩니다.
 
 ```bash
 npm i -g sponge-agent
@@ -24,7 +24,7 @@ sponge setup
 sponge chat
 ```
 
-`sponge setup` 은 언어 · 공급자 · 모델 · 웹 검색 · Telegram · Gateway 실행 방식(세션 모드·상시 모드)을 차례로 묻습니다 — 고른 것에 해당하는 질문만 나옵니다. `sponge chat` 을 처음 열면 첫 프로젝트를 고릅니다 — Enter 만 치면 일상용 `daily` 가 생기고, `2` 를 고르면 이름을 직접 짓습니다.
+`sponge setup` 은 언어 · 공급자 · 모델 · 웹 검색 · Telegram · Gateway 실행 방식(세션 모드·상시 모드) · 키 보관 자리(macOS 는 키체인이 기본)를 차례로 묻습니다 — 고른 것에 해당하는 질문만 나옵니다. `sponge chat` 을 처음 열면 첫 프로젝트를 고릅니다 — Enter 만 치면 일상용 `daily` 가 생기고, `2` 를 고르면 이름을 직접 짓습니다.
 
 **다른 일이 생기면 프로젝트를 하나 더 만듭니다.** `blog` 로 시작했다면, 대화창에서 이렇게 오갑니다.
 

@@ -365,6 +365,13 @@ describe("T-2057 출력 한도를 빼도 되는 업체", () => {
 });
 
 describe("T-2229 U5 사용자 사진을 받는 provider", () => {
+  it("T-2410 T1 사용자의 PDF 는 원본을 읽는 것이 실측된 업체에만, 그 한도까지 간다", () => {
+    expect(PROVIDER_DESCRIPTORS.flatMap((d) => (d.turnPdf ? [[d.id, d.turnPdf.maxBytes]] : []))).toEqual(
+      expect.arrayContaining([["claudecode", 18_000_000], ["anthropic", 20_971_520], ["google", 20_971_520]]),
+    );
+    expect(PROVIDER_DESCRIPTORS.filter((d) => d.turnPdf)).toHaveLength(3);
+  });
+
   it("anthropic wire 의 다른 서버(minimax·kimi-coding)를 뺀 모두다 (T-2230)", () => {
     expect(PROVIDER_DESCRIPTORS.filter((d) => d.takesTurnPictures).map((d) => d.id)).toEqual([
       "claudecode", "anthropic", "openai", "google",

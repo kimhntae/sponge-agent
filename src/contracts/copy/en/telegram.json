@@ -148,7 +148,8 @@
     "partialDelivery": "⚠️ An error occurred while sending the reply, so part of it may be missing.",
     "partialDeliveryHeld": "⚠️ An error occurred while sending the reply, so part of it could not be sent. I will show you the rest before your next message.",
     "undeliveredHeader": "The rest of a reply that could not be sent:",
-    "skillTurnedOff": "The owner turned off the skill '{{name}}' — the message was not run. Turn it on with /skills on {{name}} in the owner's 1:1 chat or the sponge CLI and send it again."
+    "skillTurnedOff": "The owner turned off the skill '{{name}}' — the message was not run. Turn it on with /skills on {{name}} in the owner's 1:1 chat or the sponge CLI and send it again.",
+    "cliOnly": "This command works only in the CLI."
   },
   "toolBoard": {
     "earlierAttempt": "ran in an earlier attempt",
@@ -163,13 +164,19 @@
     "ownerOnly": "Only the owner can stop a run.",
     "nothingRunning": "Nothing is running."
   },
+  "unsupportedKind": "I do not take voice messages, videos, stickers and the like (any text sent with it was not read either) — send text, a picture or a file.",
+  "file": {
+    "ownerOnly": "I take files only in the owner's 1:1 chat — the file was left out and only the text is read.",
+    "unused": "The file sent with it was not taken — only the command was handled.",
+    "commandNotRun": "The file sent with it was not taken.",
+    "notKept": "The file sent with it was not taken — send it again once this topic has a project.",
+    "tooLarge": "⚠️ Could not receive the file: {{name}} — files over {{limit}} MB cannot be received on Telegram.",
+    "missed": "⚠️ Could not receive the file: {{name}} — please send it again."
+  },
   "photo": {
-    "mark": {
-      "one": "[{{count}} picture]",
-      "other": "[{{count}} pictures]"
-    },
     "ownerOnly": "I look at pictures only in the owner's 1:1 chat — the picture was left out and only the text is read.",
     "unused": "The picture sent with it was not used — only the command was handled.",
+    "commandNotRun": "The picture sent with it was not used.",
     "notKept": "The picture sent with it was not used — send it again once this topic has a project.",
     "missed": {
       "one": "⚠️ Could not receive {{count}} picture.",
@@ -193,6 +200,7 @@
     "expiredPopup": "This list has expired"
   },
   "commands": {
+    "model": "Show and change the default model (the same setting the CLI uses)",
     "project": "List, switch, create and delete projects; delete without a name lets you pick one",
     "skills": "List skills, show one, approve a draft, or turn a bundled skill on or off",
     "grants": "List and revoke approvals for folders outside the project",
@@ -271,6 +279,13 @@
     "failedPopup": "Could not approve"
   },
   "model": {
+    "choose": "Current default model: {{current}}\nPick a model or reply with its number:\n{{list}}",
+    "savedGone": "⚠️ The saved model ({{savedProfileId}}) is no longer available.",
+    "changed": "The model is now \"{{profileId}}\". It applies from your next message.",
+    "chooseNotRecognized": "The choice was not recognized. Send /model again.",
+    "chooseCancelled": "Model selection cancelled.",
+    "unavailable": "There is no model list to pick from.",
+    "chooseOwnerOnly": "Viewing and changing the model works only in the owner's 1:1 chat.",
     "reselect": "⚠️ The saved model ({{savedProfileId}}) is no longer available.\nPick a new model or reply with its number. Your last message will continue once you pick:\n{{list}}",
     "notRecognized": "The choice was not recognized. Send your message again to start over.",
     "saved": "The model is now \"{{profileId}}\". Continuing with your last message.",

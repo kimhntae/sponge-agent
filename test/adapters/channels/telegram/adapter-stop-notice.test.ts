@@ -4,6 +4,7 @@
  * 진짜 런타임·RunStore·파이프라인을 쓴다. 표시(STOP)는 글 전체가 `⏹ 중단됨` 인 새 메시지다 — 상태 메시지
  * `⏹ 중단됨 — …` 는 세지 않는다. "표시가 없다"는 그 실행의 종료 이벤트를 확인하고 전송을 흘린 뒤에 센다.
  */
+import { CLI_OWNER_COMMANDS } from "../../../../src/adapters/channels/cli/builtin-commands.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { TelegramChannelAdapter } from "../../../../src/adapters/channels/telegram/adapter.js";
 import { chatIdToSessionKey } from "../../../../src/adapters/channels/telegram/session-key.js";
@@ -171,6 +172,7 @@ async function world() {
     return (match?.[1] ?? done)(input);
   };
   const adapter = new TelegramChannelAdapter({
+    cliCommands: CLI_OWNER_COMMANDS,
     token: "bot-test-token",
     screenInbound: bindInboundScreen(undefined),
     locale: "ko",

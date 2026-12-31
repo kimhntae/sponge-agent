@@ -856,6 +856,14 @@ describe("handleFrame — run.completed 파싱", () => {
     expect(cbs.onRunEnd).toHaveBeenCalledWith("r1", "completed", VALID);
   });
 
+  it("V2 대체 모델이 답했다는 표시가 summary 에 담긴다 (T-2408)", () => {
+    const client = new WsReplClient({ locale: "ko" });
+    const cbs = makeCbs();
+    getHandleFrame(client)(completedFrame({ ...VALID, attempt: 1, substituted: true }), cbs);
+
+    expect(cbs.onRunEnd).toHaveBeenCalledWith("r1", "completed", expect.objectContaining({ model: "gpt-5", substituted: true }));
+  });
+
   it("TC-04-2: 스키마 위반 payload는 undefined로 넘어가되 onRunEnd는 호출된다", () => {
     const client = new WsReplClient({ locale: "ko" });
     const cbs = makeCbs();
@@ -996,5 +1004,17 @@ describe("WsReplClient — 이벤트 payload 검증", () => {
         expect(() => handleFrame(agentFrame(stream, bad), cbs)).not.toThrow();
       }
     }
+  });
+});
+
+describe("T-2419 WsReplClient.sendMessage — models 칸", () => {
+  it.each([["모델 없음", undefined], ["모델 있음", "m1"]] as const)("WC1 %s", (_name, model) => {
+    const client = new WsReplClient({ locale: "ko" });
+    const sentFrames: unknown[] = [];
+    mockSendFrame(client, sentFrames);
+    client.sendMessage("hello", "project:news:cli:main", model);
+    const { params } = sentFrames[0] as { params: Record<string, unknown> };
+    expect(params).toEqual({ sessionKey: "project:news:cli:main", message: "hello", ...(model === undefined ? {} : { models: [model] }) });
+    expect("models" in params).toBe(model !== undefined);
   });
 });

@@ -59,6 +59,7 @@ import type {
   ProjectDeletedBlockedPayload,
   SessionInitResult,
   SkillTurnedOffBlockedPayload,
+  PicturesOwnerOnlyBlockedPayload,
 } from "../../../contracts/gateway/payloads.js";
 
 /**
@@ -69,11 +70,13 @@ export type ChatSendRejection =
   | DefaultModelMismatchBlockedPayload["reason"]
   | ProjectDeletedBlockedPayload["reason"]
   | SkillTurnedOffBlockedPayload["reason"]
+  | PicturesOwnerOnlyBlockedPayload["reason"]
   | "rpc-error";
 import { readNewerLines, type TranscriptLine } from "../../../contracts/gateway/transcript-line.js";
 import { errorMessage } from "../../../contracts/errors.js";
 import { RpcChannel, type RpcHandlers, type RpcTimer, type Unanswered } from "./rpc-channel.js";
 import { RunView, type RunViewCallbacks } from "./run-view.js";
+import type { Outgoing } from "./outgoing.js";
 
 /**
  * The answer of `sessions.resume`. `messages` are the restored conversation's recent turns; a line that does
@@ -111,7 +114,7 @@ export type WsReplClientCallbacks = RunViewCallbacks & {
     savedProfileId: string;
     fallbackProfileId: string;
     profiles: ModelProfileEntry[];
-    originalMessage: string;
+    originalMessage: Outgoing;
   }): void;
   onModelsReceived?(models: ModelProfileEntry[], openPicker?: boolean): void;
   onModelSet?(profileId: string, model: string): void;
@@ -422,7 +425,7 @@ export class WsReplClient {
    * counts as not sent, without a frame the gateway would only refuse.
    */
   sendMessage(
-    message: string,
+    message: Outgoing,
     sessionKey: string,
     modelProfileId?: string,
     onNotSent?: () => void,
@@ -439,12 +442,22 @@ export class WsReplClient {
     // Normal progress of chat.send (accepted/final) arrives separately as runId-based event frames,
     // so here we only detect the block response caused by a defaultModel mismatch. A missing answer
     // says nothing about the run, so only a message that was never sent is reported.
+    const text = typeof message === "string" ? message : message.text;
+    const pictures = typeof message === "string" ? undefined : message.pictures;
     return this.request(
       "chat.send",
-      { sessionKey, message, ...(modelProfileId ? { models: [modelProfileId] } : {}) },
+      { sessionKey, message: text, ...(pictures ? { pictures } : {}), ...(modelProfileId ? { models: [modelProfileId] } : {}) },
       {
         onAnswer: (payload) => {
-          const blocked = this.readRunAnswer(payload, "cli.chat_send.rpc_error", onRejected);
+          const answer = this.readRunAnswer(payload, "cli.chat_send.rpc_error", onRejected);
+          const blocked = answer.blocked;
+          // A run started: say so when it did not get the pictures (an older Gateway, or not the owner's session).
+          if (pictures && answer.runId !== undefined && !blocked && answer.pictures !== pictures.length) {
+            const [kind, line] = answer.pictures === undefined
+              ? ["pictures-not-delivered", this.text.picturesNotDelivered]
+              : ["pictures-owner-only", this.text.picturesOwnerOnly];
+            this.callbacks?.onNotice?.(kind, line, { severity: "warning" });
+          }
           if (blocked?.kind === "default-model-mismatch") {
             this.callbacks?.onDefaultModelMismatchBlocked?.({
               savedProfileId: blocked.savedProfileId,
@@ -467,9 +480,15 @@ export class WsReplClient {
    * `/skills new <name> [purpose]`: asks the Gateway to put the "draft this skill" turn into the session. The sentence is
    * built there — it names a tool, and only the Gateway knows the name the session's model calls it by. The run
    * that follows is this window's own, like one `chat.send` started.
+   * Returns whether the frame was written; like `sendMessage`, a request without a conversation yet (an empty
+   * `sessionKey`) counts as not sent. The not-sent notice is shown here, before this returns.
    */
-  requestSkillNew(name: string, sessionKey: string, purpose?: string): void {
-    this.request(
+  requestSkillNew(name: string, sessionKey: string, purpose?: string): boolean {
+    if (sessionKey === "") {
+      this.notifyConnection(this.text.messageNotSent);
+      return false;
+    }
+    return this.request(
       "skill.new",
       { sessionKey, name, ...(purpose !== undefined ? { purpose } : {}) },
       {
@@ -495,13 +514,13 @@ export class WsReplClient {
     payload: unknown,
     rpcErrorEvent: string,
     onRejected?: (reason: ChatSendRejection) => void,
-  ): ReturnType<typeof parseChatSendResponse>["blocked"] {
+  ): ReturnType<typeof parseChatSendResponse> {
     const rpcError = readRpcErrorLog(payload);
     if (rpcError) {
       this.logger?.warn(rpcErrorEvent, rpcError);
       onRejected?.("rpc-error");
       this.callbacks?.onNotice?.("chat-send-failed", this.text.messageFailed, { severity: "warning" });
-      return undefined;
+      return {};
     }
     const answer = parseChatSendResponse(payload);
     if (answer.runId !== undefined) this.runs.markOwn(answer.runId);
@@ -512,7 +531,11 @@ export class WsReplClient {
       onRejected?.(blocked.kind);
       this.callbacks?.onNotice?.(blocked.kind, blocked.text, { severity: "warning" });
     }
-    return blocked;
+    if (blocked?.kind === "pictures-owner-only") {
+      onRejected?.(blocked.kind);
+      this.callbacks?.onNotice?.(blocked.kind, blocked.text ?? this.text.messageFailed, { severity: "warning" });
+    }
+    return answer;
   }
 
   /**

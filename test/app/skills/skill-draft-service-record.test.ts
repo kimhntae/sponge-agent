@@ -11,6 +11,7 @@ import { renderSkillFile, skillFileIn } from "../../../src/core/skills/skill-pat
 import { InMemoryStructuredLogger } from "../../../src/platform/observability/structured-logger.js";
 import { makeTempDir, cleanupDir } from "../../helpers/temp-dir.js";
 import { testApprovalsFileFor } from "../../helpers/skill-approvals.js";
+import { seedDraft } from "../../helpers/skill-draft-seed.js";
 
 const SESSION = "project:myproj:telegram:dm:42";
 const T = new Date("2026-10-30T06:54:00.000Z");
@@ -28,6 +29,8 @@ describe("SkillDraftService — 승인을 대화에 남긴다 (T-268)", () => {
   const service = (opts: { userSkillsRoot?: string; withRecorder?: boolean } = {}) =>
     new SkillDraftService({
       eligibleSkills: async () => [],
+      unmetSkills: async () => [],
+      unusedBuiltin: async () => undefined,
       locale: "ko",
       draftStore: store,
       skillsRootFor: () => root,
@@ -36,7 +39,7 @@ describe("SkillDraftService — 승인을 대화에 남긴다 (T-268)", () => {
       ...(opts.userSkillsRoot ? { userSkillsRoot: opts.userSkillsRoot } : {}),
       ...(opts.withRecorder === false ? {} : { recordInConversation: (k: string, t: string, r: string) => record(k, t, r) }),
     });
-  const draft = (name: string, body = "1. 한다") => store.writeDraft(root, name, renderSkillFile({ name, description: "d", body }));
+  const draft = (name: string, body = "1. 한다") => seedDraft(root, name, renderSkillFile({ name, description: "d", body }));
 
   beforeEach(() => {
     base = makeTempDir("sponge-approve-record-");
@@ -137,6 +140,8 @@ describe("SkillDraftService — 삭제·복구·버리기도 대화에 남긴다
   const service = () =>
     new SkillDraftService({
       eligibleSkills: async () => [],
+      unmetSkills: async () => [],
+      unusedBuiltin: async () => undefined,
       locale: "ko",
       draftStore: store,
       skillsRootFor: () => root,
@@ -144,7 +149,7 @@ describe("SkillDraftService — 삭제·복구·버리기도 대화에 남긴다
       logger,
       recordInConversation: (k: string, t: string, r: string) => record(k, t, r),
     });
-  const draft = (name: string) => store.writeDraft(root, name, renderSkillFile({ name, description: "d", body: "1. 한다" }));
+  const draft = (name: string) => seedDraft(root, name, renderSkillFile({ name, description: "d", body: "1. 한다" }));
 
   beforeEach(() => {
     base = makeTempDir("sponge-state-record-");

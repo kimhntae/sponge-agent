@@ -48,9 +48,9 @@ const bash = (command: string): ApprovalRequest => ({
   scopes: ["once", "session", "persistent"],
 });
 
-/** 글이 아닌 메시지 — 핸들러에 닿지 않는다. 지나가면 그 앞의 업데이트가 모두 처리됐다. */
+/** 서비스 메시지 — 핸들러에 닿지 않는다(스티커 같은 것은 T-2398 부터 답이 간다). 지나가면 그 앞의 업데이트가 모두 처리됐다. */
 async function passBoundary(t: Telegram): Promise<void> {
-  await t.api.handled(t.api.sendFromUser(DM, { sticker: { file_id: "s", file_unique_id: "s" } }).updateId);
+  await t.api.handled(t.api.sendFromUser(DM, { new_chat_title: "경계" }).updateId);
 }
 
 /** 도구(bash)를 쓰다 멈춘 답의 상태 글. */

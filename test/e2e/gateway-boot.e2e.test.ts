@@ -525,7 +525,7 @@ describe("Gateway 종료 — 띄운 것을 남기지 않는다", () => {
 
   /** 종료 절차만 거친 Gateway의 로그 — `dispose()`를 부르기 전이라 정리는 `shutdown`이 한 것이다. */
   /** The resources `start.ts` releases on shutdown. */
-  const RESOURCE_NAMES = ["browser", "claudecode-sessions", "mcp-server", "model-list-refresh", "shell-manager", "wake-signal"];
+  const RESOURCE_NAMES = ["browser", "claudecode-sessions", "mcp-server", "model-list-refresh", "shell-manager", "telegram-token-watch", "wake-signal"];
 
   async function shutdownLog() {
     const app = await boot();

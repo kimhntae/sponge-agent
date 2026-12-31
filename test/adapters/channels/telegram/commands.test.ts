@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  cliOnlyCommandIn,
   TELEGRAM_CONVERSATION_COMMANDS,
   TELEGRAM_OWNER_COMMANDS,
   TELEGRAM_OWNER_SERVICE_COMMANDS,
@@ -10,12 +11,12 @@ import { telegramText } from "../../../../src/adapters/channels/telegram/telegra
 import { isOwnerCommandName } from "../../../../src/adapters/channels/telegram/owner-command-handler.js";
 import { parseOwnerCommand, parseSkillsCommand } from "../../../../src/core/commands/owner-command-parse.js";
 import { ALL_CHANNEL_DESCRIPTORS, CHANNEL_DESCRIPTORS } from "../../../../src/adapters/channels/descriptors.js";
-import { cliOwnerCommands } from "../../../../src/adapters/channels/cli/builtin-commands.js";
+import { CLI_OWNER_COMMANDS, cliOwnerCommands } from "../../../../src/adapters/channels/cli/builtin-commands.js";
 import { cliText } from "../../../../src/adapters/channels/cli/cli-text.js";
 
 describe("Telegram 소유자 명령 원본 하나 — 처리와 프롬프트가 같은 목록을 읽는다 (T-1403)", () => {
-  it("T1 어댑터 직접 처리 = stop·resume, 서비스 = project·skills·grants·bypass·structure·browser, 합친 목록은 둘의 합(중복 없음)", () => {
-    expect([...TELEGRAM_CONVERSATION_COMMANDS].sort()).toEqual(["resume", "stop"]);
+  it("T1 어댑터 직접 처리 = model·stop·resume, 서비스 = project·skills·grants·bypass·structure·browser, 합친 목록은 둘의 합(중복 없음)", () => {
+    expect([...TELEGRAM_CONVERSATION_COMMANDS].sort()).toEqual(["model", "resume", "stop"]);
     expect([...TELEGRAM_OWNER_SERVICE_COMMANDS].sort()).toEqual(["browser", "bypass", "grants", "project", "skills", "structure"]);
     expect([...TELEGRAM_OWNER_COMMANDS].sort()).toEqual(
       [...TELEGRAM_CONVERSATION_COMMANDS, ...TELEGRAM_OWNER_SERVICE_COMMANDS].sort(),
@@ -135,5 +136,31 @@ describe("/project 설명은 이름을 생략하면 어떻게 되는지 말한�
     const cli = cliText("ko").slash.commands.project;
     expect(cli).toMatch(/이름 없이 delete.*골라/);
     expect(telegramText("ko").commands.project).toBe(cli);
+  });
+});
+
+describe("CLI 에만 있는 명령 판정 (T-2401)", () => {
+  const telegramNames: readonly string[] = TELEGRAM_OWNER_COMMANDS;
+  const cliOnly = CLI_OWNER_COMMANDS.filter((name) => !telegramNames.includes(name));
+  const give = (name: string, forwarded = false, cli: readonly string[] = CLI_OWNER_COMMANDS) =>
+    cliOnlyCommandIn({ name, args: "" }, forwarded, cli);
+
+  it("U1 CLI 에만 있는 이름은 그 이름을 돌려준다", () => {
+    expect(cliOnly).toEqual(expect.arrayContaining(["compact", "usage", "clear"]));
+    for (const name of cliOnly) expect(give(name), name).toBe(name);
+  });
+
+  it("U2·U3 Telegram 명령·모르는 이름·슬래시 줄이 아닌 글은 아니다", () => {
+    for (const name of [...TELEGRAM_OWNER_COMMANDS, "weather", "ghost", "start"]) expect(give(name), name).toBeUndefined();
+    expect(cliOnlyCommandIn(undefined, false, CLI_OWNER_COMMANDS)).toBeUndefined();
+  });
+
+  it("U4 전달한 글은 아니다", () => {
+    expect(give("compact", true)).toBeUndefined();
+  });
+
+  it("U5 이름은 받은 목록을 따른다", () => {
+    expect(give("newcmd", false, [...CLI_OWNER_COMMANDS, "newcmd"])).toBe("newcmd");
+    expect(give("newcmd")).toBeUndefined();
   });
 });

@@ -35,6 +35,7 @@ export function makeSandboxOptions(base: string, overrides: Partial<SandboxOptio
     homeDir: base,
     spongeDataDir: path.join(base, ".sponge"),
     gatewayPort: 39217,
+    mcpPort: 39218,
     guideDir: null,
     bundledSkillsDir: null,
     developerCacheFile: null,

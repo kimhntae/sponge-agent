@@ -195,7 +195,7 @@ describe("송신만 실패 (TG-54 5)", () => {
     expect(t.api.calls("sendMessage").map((r) => r.outcome)).toEqual(["dropped"]);
 
     // 폴링은 그동안에도 된다.
-    await t.api.handled(t.api.sendFromUser(DM, { sticker: { file_id: "s", file_unique_id: "s" } }).updateId);
+    await t.api.handled(t.api.sendFromUser(DM, { new_chat_title: "경계" }).updateId);
     expect(t.api.calls("sendMessage")).toHaveLength(1);
 
     t.fireTimer();

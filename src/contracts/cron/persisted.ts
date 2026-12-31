@@ -45,7 +45,7 @@ export const PersistedCronJobSchema = Type.Object(
      * Shared-zone paths whose changes gate each run (relative, normalized). Added without a version bump:
      * files of jobs without it stay byte-identical, so only a job that uses `watch` cannot be read by an
      * older build (which leaves that job alone in the file, does not run it and tells the owner — see
-     * `parsePersistedCronJobsEntries`). The cursor — runtime state
+     * `persistedCronJobsFormat`). The cursor — runtime state
      * — is not here but in the project's `cron-watch.json` (`contracts/cron/watch-cursor.ts`).
      */
     watch: Type.Optional(CronWatchPathsSchema),
@@ -84,7 +84,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * Strict check of the whole file: every job must fit. It answers "is this file clean?" — the doctor reports
- * a file that is not. Loading does not use it; it reads job by job (`parsePersistedCronJobsEntries`).
+ * a file that is not. Loading does not use it; it reads job by job (`persistedCronJobsFormat`).
  */
 export function validatePersistedCronJobs(raw: unknown): PersistedCronJobsParseResult {
   if (!Value.Check(PersistedCronJobsFileSchema, raw)) {
@@ -134,6 +134,9 @@ export type PersistedCronJobsEntriesResult =
  *
  * A rejected job's `origin` is offered when that field alone is valid: it is the conversation the notice
  * belongs in.
+ *
+ * The store does not call this; only tests do. It reads through `persistedCronJobsFormat` below, which sorts the jobs
+ * the same way but tells a newer build's file (a higher version, an unknown top-level field) from a broken one.
  */
 export function parsePersistedCronJobsEntries(raw: unknown): PersistedCronJobsEntriesResult {
   if (!Value.Check(PersistedCronJobsEnvelopeSchema, raw)) {

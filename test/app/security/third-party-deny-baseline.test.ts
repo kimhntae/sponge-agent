@@ -32,6 +32,8 @@ const BASELINE_THIRD_PARTY_DENIED: readonly string[] = [
   "project_delete",
   "project_distill",
   "project_list",
+  // T-2409: a new tool — the files the owner sent, likewise (readsOwnerRecords, mutates).
+  "received_file",
   // T-1863: a new tool that only the third-party axis denies (sendsFiles).
   "send_file",
   "skill_create",

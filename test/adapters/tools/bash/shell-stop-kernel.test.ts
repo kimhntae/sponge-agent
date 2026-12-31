@@ -1,18 +1,22 @@
 /**
  * 멈춘 셸 명령은 더 진행되지 않는다 — 실제 커널과 실제 프로세스 (명세 PM-34, T-2287, 합격선 K1~K7).
  * 셸이 스스로 끝난 때는 닫기를 부르지 않아도 배경이 끝난다 (T-2364, K8~K11).
+ * 접근 경계가 바뀌거나 끈 스킬의 키를 거둬 다시 뜰 때도 옛 셸의 배경이 끝난다 (T-2387, K12).
+ * 셸의 출력을 읽지 못하게 된 때도 같다 (T-2417, K13~K14).
  *
  * 두 백엔드 공통 단언은 파일로 한다: 명령이 적는 pid 는 bubblewrap 안에서는 네임스페이스 안의 번호라 밖에서 볼 수 없다.
  * pid 단언은 macOS 에만 둔다. 띄우는 것은 모두 30초 안에 스스로 끝난다.
  */
-import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { PersistentShellManager } from "../../../../src/adapters/tools/bash/persistent-shell-manager.js";
 import type { PersistentShell } from "../../../../src/adapters/tools/bash/persistent-shell.js";
+import { spawnSandboxed, type SandboxStarted } from "../../../../src/platform/sandbox/spawn-sandboxed.js";
 import { describeKernel, machineBackend, machineKernel } from "../../../helpers/kernel-backend.js";
 import { eventually, isAlive, readPid, reap } from "../../../helpers/process-liveness.js";
+import { withoutUncaught } from "../../../helpers/pipeless-child.js";
 import { makeSandboxSpec } from "../../../helpers/sandbox-spec.js";
 
 const never = new AbortController().signal;
@@ -24,9 +28,19 @@ describeKernel("PM-34 멈춘 명령은 더 진행되지 않는다", () => {
   let dir: string;
   let mgr: PersistentShellManager;
   const started: number[] = [];
+  /** 띄운 셸들 — 실제 `spawnSandboxed` 의 결과를 쥐어 둔다. */
+  let shells: Promise<SandboxStarted>[];
   beforeEach(() => {
     dir = realpathSync(mkdtempSync(path.join(tmpdir(), "sponge-shell-stop-")));
-    mgr = new PersistentShellManager({ workingDir: dir });
+    shells = [];
+    mgr = new PersistentShellManager({
+      workingDir: dir,
+      spawnSandboxed: (...args) => {
+        const result = spawnSandboxed(...args);
+        if (result.ok) shells.push(result.process.started);
+        return result;
+      },
+    });
   });
   afterEach(async () => {
     await mgr.disposeAll();
@@ -200,6 +214,61 @@ describeKernel("PM-34 멈춘 명령은 더 진행되지 않는다", () => {
     const error: unknown = await soon(own.execute("exit 0", LONG_MS, never).then(() => undefined, (e: unknown) => e));
     const stopped = error instanceof Error && "stopped" in error ? error.stopped : error;
     expect(stopped).toMatchObject({ message: expect.stringMatching(/^shell exited/) as string });
+  }, 60_000);
+
+  it.each(["접근 경계", "거둔 키"] as const)("PM-34 K12 %s 때문에 셸이 다시 뜨면 옛 셸의 배경이 끝난다", async (why) => {
+    const old = shell();
+    const server = await startServer("server");
+    if (why === "접근 경계") mkdirSync(file("more"));
+    const writePaths = why === "접근 경계" ? [dir, file("more")] : [dir];
+    const next = mgr.getOrCreate("s1", {
+      kernel: machineKernel(makeSandboxSpec({ writePaths })),
+      ...(why === "거둔 키" ? { withdrawnEnv: new Set(["SPONGE_T_KEY"]) } : {}),
+    });
+    expect(next).not.toBe(old);
+    expect(await next.execute("echo ok", LONG_MS, never)).toMatchObject({ stdout: "ok\n", exitCode: 0 });
+    if (mac) expect(await eventually(() => !isAlive(server), SOON_MS)).toBe(true);
+    else await sleep(1_000);
+    await staysStill("server");
+  }, 60_000);
+
+  /** 첫 셸의 출력을 Gateway 가 읽지 못하게 만든다. */
+  async function breakStream(stream: "stdout" | "stderr"): Promise<void> {
+    const first = await shells[0];
+    if (!first?.ok) throw new Error("셸이 뜨지 않았다");
+    first.child[stream]!.destroy(new Error("read EBADF"));
+  }
+
+  it.each(["stdout", "stderr"] as const)(
+    "PM-34 K13 %s 이(가) 깨지면 남은 단계도 배경도 끝난 뒤 답하고, 다음 명령은 새 셸에서 된다",
+    async (stream) => {
+      await withoutUncaught(async () => {
+        const server = await startServer("server");
+        const r = run(STEPS);
+        const child = await pid("pid");
+        await breakStream(stream);
+        await soon(expect(r.result).rejects.toMatchObject({ message: `shell ${stream} read failed: read EBADF` }));
+        if (mac) expect([isAlive(child), isAlive(server)]).toEqual([false, false]);
+        await sleep(3_000);
+        expect(existsSync(file("after"))).toBe(false);
+        await staysStill("server");
+        const out = await shell().execute("echo ok", LONG_MS, never);
+        expect(out).toMatchObject({ stdout: "ok\n", exitCode: 0 });
+      });
+    },
+    60_000,
+  );
+
+  it("PM-34 K14 쉬는 중에 깨진 셸의 배경도 닫지 않아도 끝난다", async () => {
+    await withoutUncaught(async () => {
+      const own = shell();
+      const server = await startServer("server");
+      await breakStream("stdout");
+      expect(await eventually(() => !own.alive, SOON_MS)).toBe(true);
+      if (mac) expect(await eventually(() => !isAlive(server), SOON_MS)).toBe(true);
+      else await sleep(1_000);
+      await staysStill("server");
+    });
   }, 60_000);
 
   it("PM-34 K7 멈춘 뒤 다음 명령은 새 셸에서 바로 된다", async () => {

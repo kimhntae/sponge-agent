@@ -34,6 +34,7 @@ import { PROJECT_ADMIN_TOOLS } from "./projects/project-admin-tools.js";
 import { SYSTEM_JOBS_HISTORY_TOOL } from "./projects/system-jobs-history-tool.js";
 import { USER_PROFILE_UPDATE_TOOL } from "./projects/user-profile-tool.js";
 import { PICTURE_VIEW_TOOL } from "./sessions/picture-view-tool.js";
+import { RECEIVED_FILE_TOOL } from "./sessions/received-file-tool.js";
 import { TOOL_OUTPUT_TOOL } from "./sessions/tool-output-tool.js";
 import { SKILL_STATUS_TOOL } from "./skills/skill-status-tool.js";
 import { SKILL_VIEW_TOOL } from "./skills/skill-view-tool.js";
@@ -79,6 +80,7 @@ export const TOOL_CATALOG: readonly ToolFacts[] = checkedCatalog([
   SYSTEM_JOBS_HISTORY_TOOL,
   TOOL_OUTPUT_TOOL,
   PICTURE_VIEW_TOOL,
+  RECEIVED_FILE_TOOL,
   USER_PROFILE_UPDATE_TOOL,
   ...PROJECT_ADMIN_TOOLS,
   ...BROWSER_TOOLS,

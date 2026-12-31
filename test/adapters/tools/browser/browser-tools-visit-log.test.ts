@@ -105,8 +105,8 @@ describe("browser_open 거절의 접속 기록 (T-1501 D4)", () => {
   it.each([
     ["deny", "user-denied"],
     ["unavailable", "approval-unavailable"],
-    // T-1929 D3: no answer is refused like a denial and keeps the persisted value — only the model's sentence differs.
-    ["unanswered", "user-denied"],
+    // T-1942: no answer is refused like a denial, but the log says nobody answered.
+    ["unanswered", "no-answer"],
   ])("T-03 승인 창의 답 %s → %s 한 줄", async (answer, reason) => {
     const { registry, lines, fake } = setup({ answer });
     await open(registry);

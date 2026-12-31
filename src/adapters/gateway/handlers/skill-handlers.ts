@@ -48,16 +48,20 @@ export function buildSkillHandlers(options: {
           // `catalog` is what the model sees (all tiers); the rest is the project tier `/skills` manages.
           const catalog = await draftService.catalog(p.sessionKey);
           if (!catalog.ok) throw rpcError(catalog.error);
+          // `unmet` is what the catalog leaves out of the shared and project tiers for a missing requirement.
+          const unmet = await draftService.unmet(p.sessionKey);
+          if (!unmet.ok) throw rpcError(unmet.error);
           // `builtin` is every bundled skill with its switch and what it lacks, for the owner's screens.
           const builtin = builtinSkills ? { builtin: await builtinSkills.list(p.sessionKey) } : {};
-          return { ...result.value, catalog: catalog.value, ...builtin };
+          return { ...result.value, catalog: catalog.value, unmet: unmet.value, ...builtin };
         },
 
         "skill.show": async (params: unknown) => {
           const p = readParams(params);
           const result = await draftService.show(p.sessionKey, p.name);
           if (!result.ok) throw rpcError(result.error);
-          return { name: p.name, content: result.value.content, tier: result.value.tier };
+          const { content, tier, unused } = result.value;
+          return { name: p.name, content, tier, ...(unused === undefined ? {} : { unused }) };
         },
 
         "skill.approve": async (params: unknown) => {

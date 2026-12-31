@@ -22,22 +22,27 @@
  * The adapter assembly makes one instance and hands it to every owner.
  */
 import type { PhotoSize } from "grammy/types";
+import type { TelegramDocument } from "./file-receive.js";
 import { PendingPrompts } from "./pending-prompts.js";
 
 /** Why a message is held. Each tag has one owning module, which alone holds and releases it. */
 export type HeldTurnReason = "topic-project" | "model-reselect";
 
 /**
- * The pictures of a message, not fetched yet (T-2229): Telegram's file ids per picture, and how many were over the limit.
- * They are fetched right before the run starts, once the project that keeps them is known.
+ * What came with a message besides its words, not fetched yet: Telegram's file ids per picture and how many were over the
+ * limit (T-2229), or one file (T-2398). It is fetched right before the run starts, once the project that keeps it is
+ * known. One type for both, so a step that lets go of it cannot forget one kind; `kind` is also the name of the copy that
+ * says so (`telegram-text.ts`).
  */
-export type TurnPhotos = { readonly pictures: readonly (readonly PhotoSize[])[]; readonly overLimit: number };
+export type TurnAttached = TurnPhotos | TurnFile;
+export type TurnPhotos = { readonly kind: "photo"; readonly pictures: readonly (readonly PhotoSize[])[]; readonly overLimit: number };
+export type TurnFile = { readonly kind: "file"; readonly document: TelegramDocument };
 
 /** What it takes to run the held message later, as if it had just arrived. */
 export type HeldTurn = {
   readonly message: string;
   readonly incomingMessageId: number | undefined;
-  readonly photos?: TurnPhotos | undefined;
+  readonly attached?: TurnAttached | undefined;
   /** Forwarded: once it is let go it still answers no question (T-2255), and the model is told so (T-2256). */
   readonly forwarded: boolean;
 };

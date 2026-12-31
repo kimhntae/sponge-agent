@@ -9,6 +9,8 @@
  * refuses every later request that carries them (T-1198, `app/agent/transcript-history.ts`), and a list with them in it
  * would bring them back. The picture itself stays listed: leaving it out would say there is none.
  *
+ * The files the user sent are listed by the same rule (`received-file-list.ts`, T-2409).
+ *
  * Pure.
  */
 import type { TranscriptEntryShape } from "../../contracts/runtime.js";
@@ -28,20 +30,32 @@ export type PictureMessage = {
   readonly said: string | undefined;
 };
 
+type UserEntry = Extract<TranscriptEntryShape, { role: "user" }>;
+
 /** The conversation's messages with pictures, newest first. */
 export function pictureMessages(entries: readonly TranscriptEntryShape[]): PictureMessage[] {
+  return userMessagesWith(entries, (entry) => entry.pictures).map(({ entry, refs, said }) => ({
+    pictures: refs,
+    atMs: sentAtMs(entry.at, refs),
+    said,
+  }));
+}
+
+/** The user lines that carry what `refsOf` reads from them, newest first, with the start of the user's words. */
+export function userMessagesWith<T>(
+  entries: readonly TranscriptEntryShape[],
+  refsOf: (entry: UserEntry) => readonly T[] | undefined,
+): { readonly entry: UserEntry; readonly refs: readonly T[]; readonly said: string | undefined }[] {
   const refused = new Set<string>();
   for (const entry of entries) {
     if (entry.role === "assistant" && entry.cutOff === "refusal") refused.add(entry.runId);
   }
-  const messages: PictureMessage[] = [];
+  const messages: { entry: UserEntry; refs: readonly T[]; said: string | undefined }[] = [];
   for (const entry of entries) {
-    if (entry.role !== "user" || entry.pictures === undefined || entry.pictures.length === 0) continue;
-    messages.push({
-      pictures: entry.pictures,
-      atMs: sentAtMs(entry.at, entry.pictures),
-      said: refused.has(entry.runId) ? undefined : startOf(entry.text),
-    });
+    if (entry.role !== "user") continue;
+    const refs = refsOf(entry) ?? [];
+    if (refs.length === 0) continue;
+    messages.push({ entry, refs, said: refused.has(entry.runId) ? undefined : startOf(entry.text) });
   }
   return messages.reverse();
 }
@@ -51,10 +65,15 @@ export function findPictureMessage(messages: readonly PictureMessage[], id: stri
   return messages.find((message) => message.pictures.some((picture) => picture.id === id));
 }
 
+export function lineTimeMs(at: string | undefined): number | undefined {
+  const ms = at === undefined ? Number.NaN : Date.parse(at);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
 /** The line's own time; a line without one was sent when its first picture was saved, to within the download. */
 function sentAtMs(at: string | undefined, pictures: readonly TurnPictureRef[]): number | undefined {
-  const ms = at === undefined ? Number.NaN : Date.parse(at);
-  if (Number.isFinite(ms)) return ms;
+  const ms = lineTimeMs(at);
+  if (ms !== undefined) return ms;
   const first = pictures[0];
   return first === undefined ? undefined : turnPictureSavedAtMs(first.id);
 }

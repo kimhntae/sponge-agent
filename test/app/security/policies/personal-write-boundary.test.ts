@@ -52,6 +52,7 @@ function boundaryFor(trust: InputTrust) {
     spongeDataDir: dataDir,
     trust,
     gatewayPort: null,
+    mcpPort: null,
     guideDir: null,
     bundledSkillsDir: null,
     bypassOn: false,

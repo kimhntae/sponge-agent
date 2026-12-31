@@ -1,6 +1,6 @@
 # Telegram bot integration
 
-Connects a Telegram bot to the agent. The bot token entered in `sponge setup` (`channels.telegram.botToken` in the settings file) takes precedence; the `TELEGRAM_BOT_TOKEN` environment variable on the Gateway server is used only when the settings file has no token. A `botToken` written without `enabled` also turns Telegram on — you may omit `enabled`. If the settings file has `enabled: false`, Telegram stays off even when the environment variable holds a token.
+Connects a Telegram bot to the agent. The bot token is taken in this order: the value stored with [`sponge secret`](01-installation.md#stored-secrets-sponge-secret) (`telegram.bot-token`; a token entered in `sponge setup` is kept here too) → `channels.telegram.botToken` in the settings file → the `TELEGRAM_BOT_TOKEN` environment variable on the Gateway server. A `botToken` written without `enabled` also turns Telegram on — you may omit `enabled`. If the settings file has `enabled: false`, Telegram stays off even when a stored value or the environment variable holds a token.
 
 ---
 
@@ -34,7 +34,7 @@ If you turned on Telegram in `sponge setup` and entered the bot token, there is 
 sponge gateway start
 ```
 
-To pass the keys through environment variables instead of the settings file, set them before starting the Gateway (they are used only when the settings file has no token). When running from a source checkout, `pnpm gateway` works too; to run the build output directly, use `node dist/entrypoints/gateway/index.js` after `pnpm build`.
+To pass the keys through environment variables instead of the settings file, set them before starting the Gateway (they are used only when neither a stored value nor the settings file has a token). When running from a source checkout, `pnpm gateway` works too; to run the build output directly, use `node dist/entrypoints/gateway/index.js` after `pnpm build`.
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-api03-...
@@ -62,11 +62,11 @@ When you send a message to the bot:
 3. The AutoReply Pipeline runs the agent
 4. A single message is updated in real time as the response is produced
 
-A typing indicator (...) is shown until the response starts. **Text and photos** are handled — voice, video, stickers and anything attached as a file (an image sent as a file included) are not received, and you get no reply to them. Send an image as a photo, not as a file.
+A typing indicator (...) is shown until the response starts. **Text, photos and files** are handled — voice, video, GIFs, stickers, contacts, locations, polls and the like are not received, and the bot says so when you send one. Any text sent with it is not read either.
 
 ### Showing photos
 
-Send a photo in your one-to-one (owner) conversation and the agent looks at it and answers. You can write a question in the caption or send the photo alone. Photos can be sent only on Telegram — the terminal (`sponge chat`) has no way to attach one.
+Send a photo in your one-to-one (owner) conversation and the agent looks at it and answers. You can write a question in the caption or send the photo alone. You can also send pictures from the terminal (`sponge chat`) by [dragging a file onto it](02-cli-repl.md#sending-pictures).
 
 - **Several photos (an album)** count as one message and get one answer. Up to 10 are looked at; the rest are left out and you are told.
 - **Any model that can see pictures sees your photos, whichever provider it comes from** — Claude (the Anthropic API and `claudecode`), OpenAI, Gemini, gateways such as OpenRouter, and local model servers. A photo you send is not passed directly to MiniMax and Kimi. An earlier photo that the agent opens again does go to them, the same way as a picture returned by a tool. When a model does not take photos, it answers from the text alone and a line after the answer says the photo could not be passed on. With `claudecode`, the Claude Code CLI may silently drop a photo it cannot read, and then there is no such line. When the provider says that the model does not support photos, that model gets the text alone until the Gateway restarts. When it refuses for another reason, such as too many photos or a problem with one of them, only this answer is made from the text and your next photo is sent again. If the provider answers with another kind of error, for example because the whole request is too large, sponge does not ask again with the text alone and reports a failed model call. The line says that pictures cannot be sent to the model when it does not support them, and that they could not be delivered this time when it refused for another reason.
@@ -78,6 +78,25 @@ Send a photo in your one-to-one (owner) conversation and the agent looks at it a
 - Photos in groups or from other people are not looked at. Only the caption is read, and the bot says so.
 
 Received photos are saved in the state folder on this computer (`state/projects/<name>/turn-pictures/`) and deleted by the daily cleanup once they are more than 7 days old. They are removed a whole day at a time, so a photo can stay a few days longer and may still open until then. Ask about a deleted photo and the agent says it is gone; send it again if you need it. When a `claudecode` model answers, the copies the Claude Code CLI makes for itself are deleted by sponge once the answer is done.
+
+### Sending files
+
+Send a file in your one-to-one (owner) conversation and it is kept on this computer. It looks at a PDF or a picture (PNG, JPEG) right in the message you send, and opens a text file with a tool (`received_file`) when it needs to. **Any other file, such as a zip or a spreadsheet, cannot be shown to it directly**; it copies the file out and works on it with commands.
+
+- Files up to 20 MB are received (the limit for Telegram bots). If one cannot be received, you are told its name and why, and a caption, if any, is answered on its own.
+- **`claudecode`, Anthropic and Gemini models read a PDF, text and pictures together.** The PDF itself cannot be sent to other models, so they are told to open the kept file with a tool (`received_file`) and read each page as text and a picture (text only for a model that takes no pictures). A line after the answer tells you so.
+  - Even these three cannot read the original of a PDF that is password-protected, damaged or too long, and a `claudecode` model cannot read one over 18 MB. You then get an answer without the PDF and a line saying so.
+  - Ask more about it later and the agent opens the kept PDF again, reading each page as text and a picture.
+- **A PNG or JPEG sent as a file is looked at like a photo** (up to 5 MB). A larger picture cannot be looked at until it is copied out and made smaller.
+- **You do not have to send an earlier file again.** Say something like "just the total from that file" and the agent lists the files this conversation received and opens the one you mean. Only files sent to that conversation open, and only where you are typing yourself.
+- **"Save it in the work folder" or "unzip it"** makes the agent copy the file out: straight away into a folder inside the project folder or a temporary folder, with your approval anywhere else. It is never put directly in the project folder, and never overwrites an existing file.
+- Several files sent together are answered one by one.
+- A caption works the same as a photo's — you can write a question, and if you write a command such as `/project`, only the command is handled and the file is not received. It never answers an approval window or a question.
+- From the next message on, the conversation keeps just a "[1 file]" mark and the caption.
+- If you send `/stop` while a file is being received and nothing is running, that file message is cancelled.
+- Files in groups or from other people are not received. Only the caption is read, and the bot says so.
+
+Received files are saved in the state folder (`state/projects/<name>/received-files/<date>/`) under the name you sent. Characters such as `/` in the name are replaced, and a second file of the same name on the same day gets a number, as in `report-2.pdf`. The daily cleanup deletes them a whole day at a time once they are more than 7 days old, so ask the agent to save a file you want to keep in the work folder before then. Ask about a deleted file and the agent says it is gone.
 
 ### Receiving files and screenshots
 
@@ -181,8 +200,8 @@ You can also do it with commands — they work only in the owner's 1:1 conversat
 
 | Command | Action |
 |---|---|
-| `/skills` (`/skills list`) | The active skills of the project this conversation uses, and drafts awaiting approval. The shared and bundled skills the model also uses are listed too, marked `(shared · read-only)` or `(bundled · read-only · on)`; they cannot be approved or deleted here. Bundled skills that are off, or not used because a requirement is missing, are listed with the reason |
-| `/skills show <name>` | The full text of a draft (the active skill if there is no draft, otherwise a shared or bundled skill the list shows, read-only) |
+| `/skills` (`/skills list`) | The active skills of the project this conversation uses, and drafts awaiting approval. The shared and bundled skills the model also uses are listed too, marked `(shared · read-only)` or `(bundled · read-only · on)`; they cannot be approved or deleted here. Bundled skills that are off, not used because a requirement is missing, or replaced by a user or project skill that lacks one, are listed with the reason. A project or shared skill that lacks a required program or environment variable has a `⚠` line saying what is missing |
+| `/skills show <name>` | The full text of a draft (the active skill if there is no draft, otherwise a shared or bundled skill the list shows, read-only). For a bundled skill that is off or lacks a requirement, or a project or shared skill that lacks a requirement, the reply says before the source that it is not in use, and why |
 | `/skills approve <name>` | Activate the draft |
 | `/skills on <name>` · `/skills off <name>` | [Turn a bundled skill on or off](06-skills.md#turning-bundled-skills-on-and-off). It applies from the next turn, without a restart, to every project and channel. Turning off `web-access` also shows a warning |
 
@@ -190,7 +209,7 @@ Deleting, the trash for deleted skills, restoring, and promoting to user level (
 
 ## Calling a skill directly (`/skill-name`)
 
-As in the CLI, `/skill-name <message>` (for example `/web-access find today's exchange rate`) points the agent at one skill. The bot passes the line to the agent as is, and the agent reads and follows that skill. The exception is a [bundled skill the owner turned off](06-skills.md#turning-bundled-skills-on-and-off): the line is not passed on, and the bot answers right away that the skill is off. So any slash line that is not one of the owner commands above (`/project`, `/skills`, `/grants`, `/bypass`, `/structure`, `/browser`, `/stop`, `/resume`) goes as an ordinary message — there is no "unknown command" notice, and skills do not appear in the Telegram command menu. The owner commands are registered in that menu (the `/` in the input box) with a one-line meaning when the bot starts — if registration fails, the bot still works as usual. Details → [06-skills.md](06-skills.md).
+As in the CLI, `/skill-name <message>` (for example `/web-access find today's exchange rate`) points the agent at one skill. The bot passes the line to the agent as is, and the agent reads and follows that skill. The exception is a [bundled skill the owner turned off](06-skills.md#turning-bundled-skills-on-and-off): the line is not passed on, and the bot answers right away that the skill is off. So a slash line that is not one of the owner commands above (`/project`, `/skills`, `/grants`, `/bypass`, `/structure`, `/browser`, `/model`, `/stop`, `/resume`) goes as an ordinary message. The exception is a command only the CLI has (`/compact`, `/usage`, `/clear`, `/context`, `/session`, `/abort`, `/help`, `/exit`): it is not passed to the agent, and the bot answers `This command works only in the CLI.` There is no "unknown command" notice, and skills do not appear in the Telegram command menu. The owner commands are registered in that menu (the `/` in the input box) with a one-line meaning when the bot starts — if registration fails, the bot still works as usual. Details → [06-skills.md](06-skills.md).
 
 **A forwarded message never runs as an owner command**, whether someone else or you wrote it. Forwarding a message that says `/bypass on` sends it to the agent as an ordinary message (photo captions too). Type the command yourself.
 
@@ -215,6 +234,12 @@ Works only in the owner's 1:1 chat.
 A conversation belongs to the project, so the owner's 1:1 chat attaches, when it first enters a project (the first message, `/project use`), to your most recent conversation in that project — if you were talking in the CLI, it carries on. If it attached to a conversation another channel wrote, or the conversation went on elsewhere after the last answer here, the model that answers next opens once with a short recap of what was done there and the last decision. Past history is not redrawn in Telegram, and answers given in the CLI are not sent here.
 
 `/resume` shows this project's conversations as `[channel] preview` lines with numbered buttons; pressing one moves this chat to that conversation (owner 1:1 chat only; a topic keeps its own conversation, so it is refused there). It does not move while a run in that conversation is in progress. With inline buttons off, only the list is shown, with a hint to pick from the CLI's `/resume`. The list buttons must be pressed within 2 minutes, and a new list expires the buttons of the previous one. `/stop` stops the run in this conversation whichever channel started it. `/bypass` and "this session" approvals are per channel (seat), so what you turned on in the CLI does not apply here.
+
+## Viewing and changing the model (`/model`)
+
+Send `/model` in the owner's 1:1 chat (topics included) to get the current default model and the list of models to pick from. Press a button or reply with a number, and that model becomes the new default. It is the same setting as the CLI's [`/model`](02-cli-repl.md#model-selection-model), so it applies to the CLI and other chats too, starting with your next message. With inline buttons off you pick by number. In a group, or for someone who is not the owner, the bot answers that this works only in the owner's 1:1 chat. Text after the command, such as `/model name`, is not read.
+
+The list expires after 2 minutes. If you send other text or a photo instead of picking, the list closes and that message is handled as usual. `/stop` or another command closes it with `Model selection cancelled.` A forwarded message is not an answer to the list and does not close it.
 
 ## Stopping a running task (`/stop`)
 
@@ -246,13 +271,13 @@ show them again (a result shown once does not appear again). The text of a sched
 
 ## Notes
 
-- Never commit the bot token to a public repository. Keep it in the config file (`~/.sponge/config/sponge.config.json`), readable only by you (mode 600).
+- Never commit the bot token to a public repository. Store it with `sponge secret set telegram.bot-token`, or if you keep it in the config file (`~/.sponge/config/sponge.config.json`), keep that file readable only by you (mode 600).
 
 ---
 
 ### Buttons on interactive lists
 
-`/project` (with no argument) sends a project list with selection buttons. The `/project` command works **only in the owner's 1:1 conversation**. The project pick and `/project delete` buttons also expire after 2 minutes; pressing an expired one shows a notice that the list has expired, so open `/project` again. `inlineButtons` decides whether lists come with buttons — it applies to the project list and selection buttons (including topic mode), to the pick and yes/no buttons of `/project delete`, to the approve/view buttons on skill drafts, to the conversation pick buttons of `/resume`, to the [Yes]/[No] buttons for creating a new project in topic mode, and to the model choice buttons asked when the default model is gone.
+`/project` (with no argument) sends a project list with selection buttons. The `/project` command works **only in the owner's 1:1 conversation**. The project pick and `/project delete` buttons also expire after 2 minutes; pressing an expired one shows a notice that the list has expired, so open `/project` again. `inlineButtons` decides whether lists come with buttons — it applies to the project list and selection buttons (including topic mode), to the pick and yes/no buttons of `/project delete`, to the approve/view buttons on skill drafts, to the conversation pick buttons of `/resume`, to the [Yes]/[No] buttons for creating a new project in topic mode, and to the model choice buttons of `/model` and of the question asked when the default model is gone.
 
 ```json
 { "channels": { "telegram": { "inlineButtons": "on" } } }

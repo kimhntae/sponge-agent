@@ -108,6 +108,18 @@ describe("SLASH_ACTIONS — 디스패치 테이블", () => {
     expect(calls).toEqual(["project:new stocks", "skill:approve github"]);
   });
 
+  it.each([["못 보냈으면", true], ["보냈으면", false]])("T-2390 K9 skill 명령이 %s 입력 줄에 남길지가 갈린다", (_name, unsent) => {
+    const { ctx, calls } = makeCtx();
+    runSlashAction({ kind: "skill", args: "new x 목적" }, {
+      ...ctx,
+      skillCommand: (args, onNotSent) => {
+        calls.push(`skill:${args}`);
+        if (unsent) onNotSent?.();
+      },
+    });
+    expect(calls).toEqual(["skill:new x 목적", ...(unsent ? ["keepInput"] : [])]);
+  });
+
   it("선택 콜백(project·skill·compact)이 없어도 throw하지 않는다", () => {
     const { ctx } = makeCtx();
     const bare: SlashActionContext = {
@@ -190,20 +202,26 @@ describe("SLASH_ACTIONS — 디스패치 테이블", () => {
     });
 
     it("실행 중이면 전송하되 사용자 엔트리 대신 큐 표시를 남긴다", () => {
-      const { ctx, dispatched, calls } = makeCtx({ isRunning: true, currentModel: "m1" });
+      const { ctx, dispatched, calls } = makeCtx({ isRunning: true, pickedModel: "m1" });
       runSlashAction({ kind: "submit", message: "hello" }, ctx);
       expect(calls).toEqual(["sendMessage:hello:m1"]);
       expect(dispatched).toEqual([{ type: "QUEUE_MESSAGE", text: "hello" }]);
     });
 
+    it.each([["실행 중", true], ["한가할 때", false]] as const)("T-2419 U4 %s 고른 적이 없으면 화면의 기본 모델을 싣지 않는다", (_name, isRunning) => {
+      const { ctx, calls } = makeCtx({ isRunning, currentModel: "m1", pickedModel: undefined });
+      runSlashAction({ kind: "submit", message: "hello" }, ctx);
+      expect(calls).toEqual(["sendMessage:hello:-"]);
+    });
+
     it("T-181 C4 실행 중 보낸 입력은 큐에만 오르고 사용자 줄은 없다", () => {
-      const { ctx, dispatched } = makeCtx({ isRunning: true, currentModel: "m1" }, { sent: true });
+      const { ctx, dispatched } = makeCtx({ isRunning: true, pickedModel: "m1" }, { sent: true });
       runSlashAction({ kind: "submit", message: "hello" }, ctx);
       expect(dispatched).toEqual([{ type: "QUEUE_MESSAGE", text: "hello" }]);
     });
 
     it.each([["실행 중", true], ["한가할 때", false]] as const)("T-2273 C3·C4 %s 못 보낸 입력은 안내보다 먼저 입력 줄에 남기고 사용자 줄·큐는 없다", (_name, isRunning) => {
-      const { ctx, dispatched, calls } = makeCtx({ isRunning, currentModel: "m1" }, { sent: false });
+      const { ctx, dispatched, calls } = makeCtx({ isRunning, pickedModel: "m1" }, { sent: false });
       runSlashAction({ kind: "submit", message: "hello" }, ctx);
       const before = { ...ctx.state };
       const after = dispatched.reduce(createReplReducer(ctx.text), before);
@@ -213,7 +231,7 @@ describe("SLASH_ACTIONS — 디스패치 테이블", () => {
     });
 
     it("T-430 D4 실행 중 보낸 입력이 거부되면 그 글자·사유로 QUEUED_SEND_REJECTED 를 낸다", () => {
-      const { ctx, dispatched } = makeCtx({ isRunning: true, currentModel: "m1" });
+      const { ctx, dispatched } = makeCtx({ isRunning: true, pickedModel: "m1" });
       let reject: ((reason: "project-deleted") => void) | undefined;
       ctx.sendMessage = (_text, _model, _onNotSent, onRejected) => { reject = onRejected; return true; };
       runSlashAction({ kind: "submit", message: "hello" }, ctx);
@@ -225,7 +243,7 @@ describe("SLASH_ACTIONS — 디스패치 테이블", () => {
     });
 
     it("T-465 Q1 실행 중 입력이 RPC 오류로 거부되면 rpc-error 로 QUEUED_SEND_REJECTED 를 낸다", () => {
-      const { ctx, dispatched } = makeCtx({ isRunning: true, currentModel: "m1" });
+      const { ctx, dispatched } = makeCtx({ isRunning: true, pickedModel: "m1" });
       let reject: ((reason: "rpc-error") => void) | undefined;
       ctx.sendMessage = (_text, _model, _onNotSent, onRejected) => { reject = onRejected; return true; };
       runSlashAction({ kind: "submit", message: "hello" }, ctx);
@@ -237,7 +255,7 @@ describe("SLASH_ACTIONS — 디스패치 테이블", () => {
     });
 
     it("T-465 Q1 유휴 상태 입력은 사용자 줄을 보내기 전에 그리고, RPC 오류 거부 뒤에도 지우지 않는다", () => {
-      const { ctx, dispatched } = makeCtx({ isRunning: false, currentModel: "m1" });
+      const { ctx, dispatched } = makeCtx({ isRunning: false, pickedModel: "m1" });
       const order: string[] = [];
       const dispatch = ctx.dispatch;
       ctx.dispatch = (a) => { order.push(`dispatch:${a.type}`); dispatch(a); };
@@ -248,20 +266,20 @@ describe("SLASH_ACTIONS — 디스패치 테이블", () => {
     });
 
     it("T-430 D5 유휴 상태 입력은 대기열을 쓰지 않는다", () => {
-      const { ctx, dispatched } = makeCtx({ isRunning: false, currentModel: "m1" });
+      const { ctx, dispatched } = makeCtx({ isRunning: false, pickedModel: "m1" });
       runSlashAction({ kind: "submit", message: "hello" }, ctx);
       expect(dispatched.some((a) => a.type === "QUEUE_MESSAGE")).toBe(false);
     });
 
     it("유휴 상태면 사용자 엔트리를 남기고 전송한다", () => {
-      const { ctx, dispatched, calls } = makeCtx({ isRunning: false, currentModel: "m1" });
+      const { ctx, dispatched, calls } = makeCtx({ isRunning: false, pickedModel: "m1" });
       runSlashAction({ kind: "submit", message: "hello" }, ctx);
       expect(dispatched).toEqual([{ type: "ADD_USER_ENTRY", text: "hello" }]);
       expect(calls).toEqual(["sendMessage:hello:m1"]);
     });
 
     it("D2 S1 압축 중이면 보내지 않고 보류한다", () => {
-      const { ctx, dispatched, calls } = makeCtx({ isCompacting: true, currentModel: "m1" });
+      const { ctx, dispatched, calls } = makeCtx({ isCompacting: true, pickedModel: "m1" });
       runSlashAction({ kind: "submit", message: "hi" }, ctx);
       expect(calls).toEqual([]);
       expect(dispatched).toEqual([{ type: "HOLD_MESSAGE", text: "hi" }]);

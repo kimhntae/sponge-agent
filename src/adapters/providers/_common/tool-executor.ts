@@ -31,7 +31,8 @@ import { readShellCommandReadings } from "../../../core/security/shell-command-r
 import type { PathAccess } from "../../../contracts/security/path-access.js";
 import { boundaryDenyHint, boundaryHintAfterApproval } from "../../../core/security/boundary-guidance.js";
 import { APPROVAL_DENY_REASON } from "../../../contracts/security/approval.js";
-import { errorMessage } from "../../../contracts/errors.js";
+import { errorMessage, hasErrorCode } from "../../../contracts/errors.js";
+import { NEEDS_NEWER_MACOS, linkFreeAccess } from "../../../platform/fs/link-free-path.js";
 import {
   bareToolName,
   renderToolDefinition,
@@ -115,8 +116,10 @@ function reportResult(
 
 /**
  * Each picture with the notice that goes before it on every provider (T-1481). A page's text is wrapped only when the
- * injection scan finds a signature; a picture cannot be scanned, so its notice is always there and says so. A picture
- * the user sent themselves gets its own words (T-2231): calling it an outside page would be false.
+ * injection scan finds a signature; a picture cannot be scanned, so its notice is always there and says so. The notice
+ * goes before a page's screen, a picture file and a PDF page alike, so it names the tool and claims no place: told
+ * that a local file was a web page's picture, cc-sonnet passed that on 7 times out of 7 (T-2421). A picture the user
+ * sent themselves gets its own words (T-2231): saying someone else may have made it would cast doubt on the user.
  */
 function picturesForModel(
   pictures: readonly ToolPicture[],
@@ -314,17 +317,20 @@ function formatPolicyDenial(detail: PolicyDenyDetail, boundaryHint = ""): string
 
 /**
  * Hooks for one registry call: a refusal decided inside the registry (the bash gate) reaches `onToolDenied` for this call, like a policy refusal does through `emitDeniedCall`.
+ * `judgedPaths` is the very list the policy judged, so the tool acts on the file that was approved.
  */
 function registryHooks(
   attemptInput: AttemptInput,
   toolCall: { id: string; name: string; input: unknown },
   onDenied: () => void,
   onUnmarkedResult: ((result: unknown) => void) | undefined,
+  judgedPaths: readonly PathAccess[] | undefined,
 ): ToolCallHooks | undefined {
-  // No listener, no hooks: the registry is called exactly as before.
+  // Nothing to hand over, no hooks: the registry is called exactly as before.
   const onToolDenied = attemptInput.onToolDenied;
-  if (!onToolDenied && !onUnmarkedResult) return undefined;
+  if (!onToolDenied && !onUnmarkedResult && !judgedPaths) return undefined;
   return {
+    ...(judgedPaths ? { judgedPaths } : {}),
     ...(onToolDenied ? { onDenied: (denial: ToolDenial) => { onDenied(); onToolDenied(toolCall, denial); } } : {}),
     ...(onUnmarkedResult ? { onUnmarkedResult } : {}),
   };
@@ -457,6 +463,22 @@ async function checkInput(
   return { definition };
 }
 
+/**
+ * Why this machine cannot open the paths a call declared, or `undefined` when it can (T-2441). A judged path is opened
+ * only without following a link (`platform/fs/link-free-path.ts`), and a macOS before 15.2 has no way to do that.
+ *
+ * Asked here, once for every tool that declares a path, and before the approval window: an approval cannot make such a
+ * call succeed (spec PM-07). A tool that got past this would still open nothing; it only could not say why.
+ */
+async function cannotOpenPaths(): Promise<string | undefined> {
+  try {
+    await linkFreeAccess();
+    return undefined;
+  } catch (error) {
+    return hasErrorCode(error, NEEDS_NEWER_MACOS) ? MODEL_COPY.results.fsErrors.needsNewerMacos : errorMessage(error);
+  }
+}
+
 export async function executeToolCall(
   toolCall: { id: string; name: string; input: unknown },
   attemptInput: AttemptInput,
@@ -472,14 +494,14 @@ export async function executeToolCall(
   // pre-check would otherwise read it as "blocked by policy". With no registry there is nothing to check
   // against; the order below is unchanged and ends at "no tool registry".
   const checked = registry ? await checkInput(toolCall, registry, naming) : undefined;
-  if (checked !== undefined && !("definition" in checked)) {
-    const rejection = checked;
-    logger?.warn(rejection.event, { tool: toolCall.name });
-    const result = `[Tool execution error: ${rejection.text}]`;
+  const failBeforeRun = (text: string, event: string): ToolOutcome => {
+    logger?.warn(event, { tool: toolCall.name });
+    const result = `[Tool execution error: ${text}]`;
     attemptInput.onToolCall?.(toolCall.id, toolCall.name, toolCall.input);
     const recorded = reportResult(attemptInput, toolCall, result, true, naming);
     return toolOutcome(result, true, toolCall.name, logger, [], recorded);
-  }
+  };
+  if (checked !== undefined && !("definition" in checked)) return failBeforeRun(checked.text, checked.event);
 
   // Paths are declared **once, here**. The policy and the hook both take this value; if each computed
   // it, they could diverge, and then the two would judge different files.
@@ -506,6 +528,11 @@ export async function executeToolCall(
     );
     return toolOutcome(denial, false, toolCall.name, logger, [], recorded);
   }
+  // After the policy, so a sealed path keeps its own reason. A fact about the machine, not a refusal by policy: it ends
+  // like a call that cannot run as written, and `onToolDenied` does not fire.
+  const unopenable = declaredPaths?.length ? await cannotOpenPaths() : undefined;
+  if (unopenable !== undefined) return failBeforeRun(renderToolNames(unopenable, naming), "tool.link_free.unavailable");
+
   const pendingAsk: Extract<PolicyDecision, { verdict: "ask" }> | undefined =
     decision.verdict === "ask" ? decision : undefined;
 
@@ -579,6 +606,8 @@ export async function executeToolCall(
           toolCall,
           () => { denied = true; },
           marksLines ? (reported) => { unmarked = { result: reported }; } : undefined,
+          // An empty list names nothing to act on; the path policy has refused such a call before this.
+          declaredPaths?.length ? declaredPaths : undefined,
         ),
       ),
     );

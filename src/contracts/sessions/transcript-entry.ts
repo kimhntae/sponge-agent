@@ -34,6 +34,10 @@
  * bytes. The line's text already says how many there were, so a reader that does not know the field loses nothing.
  * Lines without it carried none, including every line written before 2026-12-24.
  *
+ * `files` on a user line are the ids of the files the user sent with it (T-2409, `received-file.ts`) — never a name, which
+ * may be someone else's words. Lines without it brought none, or were written before 2026-12-28 and say so only in the
+ * text's mark.
+ *
  * `typed` on a user line says the channel knew its sender wrote the text themselves rather than forwarding it (T-2289).
  * It decides a permission: `core/security/web-address-origins.ts` takes the addresses in such a line as given by the
  * user. Written only when true, so a line without it means "not known", never "forwarded": a forwarded message, a
@@ -45,6 +49,7 @@
  */
 import { Type } from "@sinclair/typebox";
 import { parserFor } from "../parse.js";
+import { ReceivedFileMarkSchema } from "./received-file.js";
 import { TurnPictureRefSchema } from "./turn-picture.js";
 
 const UserEntrySchema = Type.Object({
@@ -54,6 +59,7 @@ const UserEntrySchema = Type.Object({
   at: Type.Optional(Type.String()),
   channel: Type.Optional(Type.String()),
   pictures: Type.Optional(Type.Array(TurnPictureRefSchema)),
+  files: Type.Optional(Type.Array(ReceivedFileMarkSchema)),
   typed: Type.Optional(Type.Boolean()),
 });
 

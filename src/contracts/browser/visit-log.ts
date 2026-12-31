@@ -16,8 +16,11 @@
  *   The address and the press label are the free text fields; the schema bounds their length and refuses control
  *   characters.
  * - **Reasons** are the labels the deciders already use, unchanged: the navigation guard's note kinds
- *   (`other-site`, `inner`, `new-tab-form`), the access verdict's deny reasons, and the three refusals of the
+ *   (`other-site`, `inner`, `new-tab-form`), the access verdict's deny reasons, and the four refusals of the
  *   approval step and the scheduled pace. A new decider label must be added here, or its line fails the check.
+ * - `user-denied` is an approval window that answered no; `no-answer` is one that got no answer (the time ran out, or
+ *   the window failed, T-1942). A Telegram window closed by `/stop` or replaced by a newer one answers no by itself,
+ *   so it is `user-denied`; so is an unanswered window in a line older than version 3.
  *
  * `v` is the line version (`contracts/persisted-format.ts` "Line files", T-1737): every line is written with it, and a
  * line without it is version 1. A line of a higher version is skipped and counted apart from broken lines.
@@ -29,8 +32,11 @@ import { Value } from "@sinclair/typebox/value";
  * 2 (T-1859): a line may record a press in the logged-in window (`outcome: "pressed"` with `press`). Widening a value
  * raises the version (`contracts/persisted-format.ts` "Widening a value"), so an older build counts these lines as a
  * newer build's, not as broken. A version 1 line fits version 2 as it is; reading only moves its `v`.
+ *
+ * 3 (T-1942): the reason `no-answer`. A version 2 line fits version 3 as it is, and its `user-denied` stays: whether
+ * the user said no or nobody answered was not kept.
  */
-export const VISIT_LOG_VERSION = 2;
+export const VISIT_LOG_VERSION = 3;
 
 /** The longest element label a press line keeps; `pressLabel` cuts to this. */
 export const VISIT_PRESS_LABEL_MAX = 80;
@@ -69,6 +75,7 @@ export const VISIT_BLOCK_REASONS = [
   "no-surface",
   // The approval step and the scheduled pace of `browser_open`.
   "user-denied",
+  "no-answer",
   "approval-unavailable",
   "scheduled-page-limit",
 ] as const;

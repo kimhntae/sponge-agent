@@ -16,7 +16,7 @@ import { noopRemoval } from "../../../helpers/project-removal.js";
 const T = ownerCommandText("ko");
 const CLI_A = "project:alpha:cli:main";
 const VISIT: VisitLine = {
-  v: 2,
+  v: 3,
   at: "2026-11-25T01:02:03.000Z",
   sessionKey: CLI_A,
   window: "anonymous",

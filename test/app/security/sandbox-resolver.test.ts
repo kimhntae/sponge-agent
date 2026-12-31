@@ -75,11 +75,35 @@ function base() {
     spongeDataDir: DATA,
     trust: "live-owner" as const,
     gatewayPort: null,
+    mcpPort: null,
     guideDir: null,
     bundledSkillsDir: null,
     bypassOn: false,
   };
 }
+
+describe("resolvePathBoundary — 셸이 연결하지 못하는 포트 (T-2361)", () => {
+  type Ports = Pick<Parameters<typeof resolvePathBoundary>[0], "gatewayPort" | "mcpPort" | "browserControlPorts">;
+  const portsOf = (ports: Ports, session: { sessionKey: string; trust: "live-owner" | "deferred-owner" }) =>
+    resolvePathBoundary({ ...base(), ...ports, ...session, projects: makeProjects(["daily"]) }).spec.denyOutboundPorts;
+  const OWNER = { sessionKey: "project:daily:tg", trust: "live-owner" } as const;
+
+  it.each([OWNER, { sessionKey: "project:daily:cron:job", trust: "deferred-owner" } as const])(
+    "PM-14 MCP 포트가 Gateway 다음, 조종 포트 앞에 든다 — $trust",
+    (session) => {
+      expect(portsOf({ gatewayPort: 4317, mcpPort: 4318, browserControlPorts: [51001, 51002] }, session)).toEqual([4317, 4318, 51001, 51002]);
+    },
+  );
+
+  it("조종 포트를 주지 않으면 Gateway 와 MCP 둘이다", () => {
+    expect(portsOf({ gatewayPort: 4317, mcpPort: 4318 }, OWNER)).toEqual([4317, 4318]);
+  });
+
+  it("null 은 목록에 남지 않는다", () => {
+    expect(portsOf({ gatewayPort: 4317, mcpPort: null, browserControlPorts: [51001] }, OWNER)).toEqual([4317, 51001]);
+    expect(portsOf({ gatewayPort: null, mcpPort: null }, OWNER)).toEqual([]);
+  });
+});
 
 describe("resolvePathBoundary — 쓰기 경계", () => {
   // 집은 프로젝트 디렉토리 하나다(project-fs-boundary D-A1).
@@ -1107,6 +1131,7 @@ function _resolveWithoutBundledSkillsDir(): void {
     spongeDataDir: "/home/u/.sponge",
     trust: "live-owner",
     gatewayPort: null,
+    mcpPort: null,
     bypassOn: false,
     guideDir: null,
   }).spec;
@@ -1477,6 +1502,7 @@ describe("예약 실행 — 지시 파일 carve-out 과 셸 네트워크 축 (PM
       spongeDataDir: viaLink(f.dataDir),
       trust: "deferred-owner",
       gatewayPort: null,
+      mcpPort: null,
       bypassOn: false,
       guideDir: null,
       bundledSkillsDir: null,

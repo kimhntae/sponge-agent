@@ -49,9 +49,9 @@ function nameSecret(patternName: string, path: readonly string[]): string {
  * Plain-text secrets in the config, worded in `locale` (the configured language — T-1555).
  *
  * The severity goes by one question: can someone else reach this file now (`exposed` — other users can read or write
- * it)? If so every secret in it is critical; if not, a warning. The config file is where `sponge setup` puts keys and
- * the bot token and where the docs say they go, so the default setup must not fail the audit (T-2329, user decision
- * 2026-12-26). What kind of secret it is, and where in the config, only decides its name; the advice goes by the same
+ * it)? If so every secret in it is critical; if not, a warning. An older `sponge setup` put keys and
+ * the bot token in this file and the Gateway still reads them there, so such a setup must not fail the audit (T-2329,
+ * user decision 2026-12-26). What kind of secret it is, and where in the config, only decides its name; the advice goes by the same
  * question as the severity.
  */
 export function checkConfigSecrets(

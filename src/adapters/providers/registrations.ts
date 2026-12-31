@@ -23,6 +23,7 @@ import type {
   ProviderId,
 } from "../../contracts/providers/descriptor.js";
 import { isLocalModelServer } from "../../contracts/providers/descriptor.js";
+import { ProviderKeyUnreadableError } from "../../contracts/providers/key-unreadable.js";
 import { providerEndpoint, type ProviderSettings } from "../../contracts/providers/endpoint.js";
 import type { UsageAggregator } from "../../platform/observability/usage.js";
 import type { StructuredLogger } from "../../platform/observability/structured-logger.js";
@@ -134,7 +135,8 @@ export const LOCAL_SERVER_API_KEY = "sponge-local";
  * local model server gets `LOCAL_SERVER_API_KEY`; a keyed provider switched on without a key is a programming error.
  */
 export function wireKeyOf(descriptor: ProviderDescriptor, credential: ProviderCredential): string {
-  if (credential !== true) return credential;
+  if (typeof credential === "string") return credential;
+  if (credential !== true) throw new ProviderKeyUnreadableError(descriptor.displayName);
   if (isLocalModelServer(descriptor)) return LOCAL_SERVER_API_KEY;
   throw new Error(`An API-key provider was switched on without a key: ${descriptor.id}`);
 }

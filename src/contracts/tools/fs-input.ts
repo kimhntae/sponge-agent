@@ -8,7 +8,7 @@
  * result of `parse*Input`. The schema object goes to the model as the tool definition's `inputSchema`
  * (JSON Schema), so `description` is text the model reads.
  */
-import { Type } from "@sinclair/typebox";
+import { Type, type Static } from "@sinclair/typebox";
 import { parserFor } from "../parse.js";
 import { MODEL_COPY } from "../model-copy/catalog.js";
 
@@ -48,15 +48,27 @@ export const GrepInputSchema = Type.Object(
 
 export const parseGrepInput = parserFor(GrepInputSchema);
 
+/** Which part of a file to show — the same for every tool that shows one (`adapters/tools/fs/file-content.ts`). */
+export const READ_RANGE_FIELDS = {
+  offset: Type.Optional(
+    Type.Number({ description: MODEL_COPY.fields.read_file.offset, minimum: 1 }),
+  ),
+  limit: Type.Optional(
+    Type.Number({ description: MODEL_COPY.fields.read_file.limit, minimum: 1, maximum: 10_000 }),
+  ),
+  pages: Type.Optional(
+    Type.String({ description: MODEL_COPY.fields.read_file.pages, pattern: "^[1-9]\\d{0,5}(-[1-9]\\d{0,5})?$" }),
+  ),
+  text_only: Type.Optional(Type.Boolean({ description: MODEL_COPY.fields.read_file.text_only })),
+};
+
+const ReadRangeSchema = Type.Object(READ_RANGE_FIELDS);
+export type ReadRange = Static<typeof ReadRangeSchema>;
+
 export const ReadFileInputSchema = Type.Object(
   {
     path: Type.String({ description: MODEL_COPY.fields.read_file.path }),
-    offset: Type.Optional(
-      Type.Number({ description: MODEL_COPY.fields.read_file.offset, minimum: 1 }),
-    ),
-    limit: Type.Optional(
-      Type.Number({ description: MODEL_COPY.fields.read_file.limit, minimum: 1, maximum: 10_000 }),
-    ),
+    ...READ_RANGE_FIELDS,
   },
   { additionalProperties: false },
 );

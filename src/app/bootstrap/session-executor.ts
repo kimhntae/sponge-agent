@@ -107,6 +107,12 @@ export type SessionAwareExecutorBundle = {
     sessionKey: StoreSessionKey,
     attach: { ownerVerified: boolean; cwd: string },
   ): { ok: true; trust: SessionTrust } | { ok: false; reason: "channel_owned_key" };
+  /**
+   * The trust a run submitted over a connection (`chat.send`) would get on this key now — the run's own computation.
+   * Not `getSessionTrust`: that is the last recorded one, which on the owner's Telegram chat is the owner's although a
+   * connection naming that key is not (T-2394).
+   */
+  connectionRunTrust(sessionKey: StoreSessionKey): SessionTrust;
   /** Trust coordinates judged in the session's most recent run (looked up by DailyLogRecorder). */
   getSessionTrust(sessionKey: StoreSessionKey): SessionTrust | undefined;
   /**
@@ -331,6 +337,11 @@ export function createSessionAwareExecutor(options: {
      */
     gatewayPort: number;
     /**
+     * The port sponge's MCP server listens on (T-2361): no shell may connect to it. The gateway always starts that
+     * server before this assembly, so it is non-null, and required so an assembly cannot leave the port open.
+     */
+    mcpPort: number;
+    /**
      * Guide folder — the value `loadGuide` found at the entrypoint; `null` for installs without one.
      * It must be **the same single read** as the guide TOC (`guideToc` in `ProjectContextService`).
      * A TOC that is offered but whose path does not open would trigger an approval prompt on every
@@ -493,6 +504,7 @@ export function createSessionAwareExecutor(options: {
     spongeDataDir: sandboxOptions.spongeDataDir,
     trust,
     gatewayPort: sandboxOptions.gatewayPort,
+    mcpPort: sandboxOptions.mcpPort,
     // The browser control ports are fixed at gateway start, so every shell can be denied them (T-046 D2).
     ...(options.browser ? { browserControlPorts: options.browser.fleet.controlPorts } : {}),
     ...(shellBackend ? { shellBackend } : {}),
@@ -676,7 +688,11 @@ export function createSessionAwareExecutor(options: {
    * cron job lookup, so normal paths yield the same value; when they differ, it falls to the narrow side.
    */
   const resolveTrustForRun = (key: StoreSessionKey, input: AttemptInput): SessionTrust =>
-    input.sessionTrust ?? resolveUnlabeledTrust(key, input.isOwner ?? states.peek(key)?.owner ?? false);
+    input.sessionTrust ?? (input.isOwner === undefined ? connectionRunTrust(key) : resolveUnlabeledTrust(key, input.isOwner));
+
+  /** A run that brings neither trust nor an owner flag is judged by the owner flag its key was attached with. */
+  const connectionRunTrust = (key: StoreSessionKey): SessionTrust =>
+    resolveUnlabeledTrust(key, states.peek(key)?.owner ?? false);
 
   /**
    * Trust for paths where the channel does not pass trust directly (runs and attaches from WS/CLI).
@@ -876,6 +892,7 @@ export function createSessionAwareExecutor(options: {
           : false,
       contextEntries: state.contexts,
       provider: input.provider,
+      model: input.model,
       clock: runDate === "in-message" ? runDate : { atMs: attemptAtMs, timeZone: processTimeZone(options.timeZone) },
     });
     // The MCP server records this run's tool results through its callback while the attempt runs (T-1933).
@@ -985,6 +1002,7 @@ export function createSessionAwareExecutor(options: {
       states.of(sessionKey).attach(attach.cwd, attach.ownerVerified, trust);
       return { ok: true, trust };
     },
+    connectionRunTrust,
     getSessionTrust: (sessionKey) => states.peek(sessionKey)?.trust,
     getSessionChannelType: (sessionKey) => states.peek(sessionKey)?.channelType,
     notAppliedGrants: (sessionKey) =>

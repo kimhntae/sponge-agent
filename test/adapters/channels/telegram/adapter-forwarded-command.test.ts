@@ -30,7 +30,7 @@ const photo = (t: Telegram, tag: string, rest: { caption?: string; group?: strin
 const turns = (t: Telegram) => t.runs.map((r) => r.turn);
 
 describe("전달된 글은 소유자 명령이 아니다 (T-2253)", () => {
-  it.each(["/project list", "/skills off weather", "/grants", "/bypass on", "/structure", "/browser", "/stop", "/resume"])(
+  it.each(["/project list", "/skills off weather", "/grants", "/bypass on", "/structure", "/browser", "/model", "/stop", "/resume"])(
     "F1 전달된 %s 는 명령으로 실행되지 않고 전달된 글로 run 이 된다",
     async (text) => {
       const { t, set } = await start();

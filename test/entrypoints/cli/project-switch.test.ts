@@ -1,6 +1,7 @@
 /**
  * T-884 — `/project use` 전환 뒤 화면: 다른 대화면 다시 그린 뒤 안내, 같은 키·안내 없음이면 화면 유지.
  * T-890 — 전환은 끝났을 때 풀리는 약속을 돌려주고(거부 없음), `/project new` 는 그 뒤에 킥오프를 보낸다.
+ * T-2424 — 그 약속은 옮겼는지를 돌려준다. 옮기지 못했으면 킥오프를 보내지 않는다.
  */
 import { describe, expect, it } from "vitest";
 import { createSwitchSession } from "../../../src/entrypoints/cli/project-switch.js";
@@ -116,7 +117,7 @@ describe("전환 약속 (T-890)", () => {
     const t = setup(options);
     const done = t.sessionSwitch("project:b:cli:main", notice);
     await t.settle();
-    await expect(done).resolves.toBeUndefined();
+    await expect(done).resolves.toBe(options.reject !== true);
     if (notice !== undefined) expect(t.events.filter((e) => e === (options.reject ? "show:FAILED" : "show:NOTICE"))).toHaveLength(1);
     if (options.reject) expect(t.events).not.toContain("show:NOTICE");
     if (options.reject) expect(t.events).toContain("warn:cli.session.init.failed");
@@ -154,34 +155,36 @@ describe("/project new 화면 순서 — 실제 전환과 함께 (T-890)", () =>
       show: (text) => events.push(`show:${text}`),
       sessionKey: () => "project:alpha:cli:main",
       switchSession: sessionSwitch,
-      sendMessage: (message, key) => events.push(`send:${message}:${key}`),
+      sendMessage: (message, key) => {
+        events.push(`send:${message}:${key}`);
+        return true;
+      },
       setBypass: () => undefined,
       bypassUnreadable: "UNREADABLE",
     });
     return { handlers, events };
   }
 
-  it("T890-E1 화면 비움 → 생성 알림 → '작성 중' → 킥오프 (킥오프가 화면 비움보다 앞서지 않는다)", async () => {
+  it("T890-E1 화면 비움 → 생성 알림 → 킥오프 → '작성 중' (킥오프가 화면 비움보다 앞서지 않는다)", async () => {
     const { handlers, events } = wire();
     await handlers.project("new crawl");
     expect(events).toEqual([
       "init:redraw",
       "cleared",
       "show:CREATED",
-      `show:${T.project.drafting}`,
       "send:KICKOFF:project:crawl:cli:main",
+      `show:${T.project.drafting}`,
     ]);
   });
 
-  it("T890-N4 전환의 session.init 이 실패해도 실패 안내 뒤 킥오프는 새 세션으로 간다 (T-1263)", async () => {
+  it("T890-N4 전환의 session.init 이 실패하면 킥오프를 보내지 않고, 실패 안내 뒤 초안을 부탁하라는 한 줄을 보인다 (T-1263, T-2424)", async () => {
     const { handlers, events } = wire({ reject: true });
     await handlers.project("new crawl");
     expect(events).toEqual([
       "init:redraw",
       "warn:cli.session.init.failed",
       "show:FAILED",
-      `show:${T.project.drafting}`,
-      "send:KICKOFF:project:crawl:cli:main",
+      `show:${T.project.draftNotRequested}`,
     ]);
   });
 });

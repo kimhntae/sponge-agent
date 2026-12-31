@@ -355,6 +355,7 @@ describe("sponge setup — 두 언어", () => {
       text: spongeText(locale).setup,
       gatewayText: spongeText(locale).gateway,
       blockedByConfig: async () => undefined,
+      blockedBySecrets: () => undefined,
       runWizard: async () => {
         throw error;
       },

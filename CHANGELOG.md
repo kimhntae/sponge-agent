@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 While the version is `0.x`, breaking changes and major features bump the minor version (`0.1.x` to `0.2.0`); small features and fixes bump the patch version (`0.1.1` to `0.1.2`).
 
+## [0.3.0] - 2026-12-31
+
+### Added
+- Send files in Telegram direct chats — the agent reads PDFs, images and text files, and can reopen them for 7 days.
+- Drag and drop photos into `sponge chat`.
+- The agent can open PDF and image files on your computer.
+- See and change the default model with `/model` in Telegram direct chats.
+
+### Fixed
+- You are told when a fallback model answers and when your own model is back.
+- `sponge chat` keeps what you are typing when an approval window opens or you press ↓.
+
+### Changed
+- File tools now need macOS 15.2 or later.
+
+### Removed
+- `sponge security audit`: the old flag name `--fix` no longer does anything — use `--how-to-fix`.
+
+### Security
+- `sponge setup` moves API keys and the Telegram token out of the config file into the macOS keychain (or a separate file) — if you go back to an older version afterwards, enter them again.
+- File tools and file sending refuse a path that was swapped for a link after it was checked.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added

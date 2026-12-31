@@ -1,7 +1,9 @@
 import type { StructuredLogger } from "../observability/structured-logger.js";
 import { describeCorruptReason, readConfigFile, updateConfig } from "./config-file.js";
 import { withSkillEnabled } from "./skill-switches.js";
-import { type WizardConfig, isCompleteSetup } from "../../contracts/config/wizard-config.js";
+import { KNOWN_SECRETS } from "../../contracts/secrets/secret-name.js";
+import type { StoredSecretReader } from "../../contracts/secrets/secret-store.js";
+import { type WizardConfig, isCompleteSetup, storedProviderOn } from "../../contracts/config/wizard-config.js";
 import { MCP_BRIDGE_PROVIDER_ID, PROVIDER_DESCRIPTORS, isProviderId } from "../../contracts/providers/descriptor.js";
 import { asRecord } from "../../contracts/parse.js";
 import { KEYED_SEARCH_BACKENDS } from "../../contracts/tools/web-config.js";
@@ -114,14 +116,20 @@ export async function saveWizardConfig(
   config: WizardConfig,
   /** Bundled skills switched in the wizard. Names not listed keep what the file says. */
   skillSwitches: Readonly<Record<string, boolean>> = {},
+  /** Last change to what is written, given the file as it was read for this write (`save-setup.ts` places the keys). */
+  finish: (existing: Record<string, unknown>, merged: Record<string, unknown>) => Record<string, unknown> = (_, merged) =>
+    merged,
 ): Promise<void> {
   // Merging onto a corrupt config would drop existing keys, so the write is rejected (`ConfigCorruptError`); a
   // config a newer build wrote is not written either (`ConfigNewerError`).
   // One write, so the settings and the skill switches are saved together or not at all.
   await updateConfig(configPath, (existing) =>
-    Object.entries(skillSwitches).reduce(
-      (merged, [name, enabled]) => withSkillEnabled(merged, name, enabled),
-      mergeWizardConfig(existing, config),
+    finish(
+      existing,
+      Object.entries(skillSwitches).reduce(
+        (merged, [name, enabled]) => withSkillEnabled(merged, name, enabled),
+        mergeWizardConfig(existing, config),
+      ),
     ),
   );
 }
@@ -153,10 +161,19 @@ export function hasEnvProvider(cfg: Record<string, unknown> = {}): boolean {
   return keyOn || (claudeCodeEnabledByEnv() && !skipped.has(MCP_BRIDGE_PROVIDER_ID));
 }
 
-export async function needsSetup(configPath: string): Promise<boolean> {
+/**
+ * Whether the wizard has to run first. `stored` is asked only when the file and the env vars alone do not make a
+ * finished setup, so a user who stored nothing never has the keychain read. A stored provider key counts like one in an
+ * env var; a value that is there but cannot be read counts as there (`HasStoredSecret`).
+ */
+export async function needsSetup(configPath: string, stored?: StoredSecretReader): Promise<boolean> {
   const cfg = await loadWizardConfig(configPath);
-  if (hasEnvProvider(cfg)) return false;
-  return !isCompleteSetup(cfg);
+  if (hasEnvProvider(cfg) || isCompleteSetup(cfg)) return false;
+  if (stored === undefined) return true;
+  const reads = await Promise.all(KNOWN_SECRETS.map(async ({ name }) => [name, (await stored.read(name)).kind] as const));
+  const held = new Set(reads.flatMap(([name, kind]) => (kind === "found" || kind === "unreadable" ? [name] : [])));
+  const has = (name: string): boolean => held.has(name);
+  return !(storedProviderOn(cfg, has) || isCompleteSetup(cfg, has));
 }
 
 /**

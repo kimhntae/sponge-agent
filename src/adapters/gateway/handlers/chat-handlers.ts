@@ -1,7 +1,17 @@
 import type { AgentServiceLike } from "../../../contracts/runtime.js";
+import type { SessionTrust } from "../../../contracts/projects/context.js";
+import type { TurnPictureRef, TurnPictureStore } from "../../../contracts/sessions/turn-picture.js";
+import type { ToolPicture } from "../../../contracts/tools/tool-picture.js";
+import { normalizeStoreSessionKey, type StoreSessionKey } from "../../../core/routing/session-key.js";
+import { isTrustRoot } from "../../../core/routing/session-trust.js";
+import { withPictureMark } from "../../../core/sessions/turn-picture-mark.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 import { parseChatSendParams, parseChatAbortParams, parseChatInjectParams, parseSkillNewParams } from "../../../contracts/gateway/params.js";
-import type { DefaultModelMismatchBlockedPayload, SkillTurnedOffBlockedPayload } from "../../../contracts/gateway/payloads.js";
+import type {
+  DefaultModelMismatchBlockedPayload,
+  PicturesOwnerOnlyBlockedPayload,
+  SkillTurnedOffBlockedPayload,
+} from "../../../contracts/gateway/payloads.js";
 import {
   buildAcceptedAgentPayload,
 } from "../payloads.js";
@@ -20,6 +30,14 @@ import { respondAcceptedThenFinal } from "./submit-response.js";
 /** `chat.send` and `skill.new` come from a CLI window, so their turns carry this label (other seats show `[cli]`). */
 const CLI_CHANNEL = "cli";
 
+/** What `chat.send` does with the pictures of a message (T-2394). */
+export type ChatPictures = {
+  /** The trust the run about to start will get (`connectionRunTrust` of the session executor). */
+  readonly trustOf: (sessionKey: StoreSessionKey) => SessionTrust;
+  readonly save: TurnPictureStore["save"];
+  readonly locale: Locale;
+};
+
 export function buildChatHandlers(options: {
   agentService: AgentServiceLike;
   logger: StructuredLogger;
@@ -34,14 +52,17 @@ export function buildChatHandlers(options: {
   skillNewTurn?: (name: string, purpose?: string) => Promise<string>;
   /** Answers `/name` of a turned-off bundled skill without a run. Unset: such a message runs like any other. */
   turnedOffSkills?: { readonly admin: Pick<BuiltinSkillAdmin, "isTurnedOff">; readonly locale: Locale };
+  /** Unset: no picture can be kept, so a message's pictures are left out, as on a session the owner does not type in. */
+  pictures?: ChatPictures;
 }): Record<string, MethodHandler> {
-  const { agentService, logger, profilesAccessor, configPath, admission, skillNewTurn, turnedOffSkills } = options;
+  const { agentService, logger, profilesAccessor, configPath, admission, skillNewTurn, turnedOffSkills, pictures } = options;
 
   /** Starts a CLI turn — the one run path of `chat.send` and `skill.new`, after their own checks. */
   function startCliRun(
-    run: { sessionKey: string; message: string; models?: string[]; timeoutMs?: number },
+    run: { sessionKey: string; message: string; models?: string[]; timeoutMs?: number; pictures?: readonly TurnPictureRef[] },
     context: MethodContext,
     events: { accepted: string; final: string },
+    picturesTaken?: number,
   ): unknown {
     const params = {
       sessionKey: run.sessionKey,
@@ -49,12 +70,13 @@ export function buildChatHandlers(options: {
       models: run.models,
       timeoutMs: run.timeoutMs,
       channel: CLI_CHANNEL,
+      ...(run.pictures !== undefined ? { pictures: run.pictures } : {}),
     };
     if (!context.connection || !context.requestId) {
-      return buildAcceptedAgentPayload(agentService.runAgent(params));
+      return buildAcceptedAgentPayload(agentService.runAgent(params), picturesTaken);
     }
     const workflow = agentService.startAgentRequest(params);
-    respondAcceptedThenFinal(context.connection, context.requestId, workflow, logger, events);
+    respondAcceptedThenFinal(context.connection, context.requestId, workflow, logger, events, picturesTaken);
     return MANUAL_RESPONSE;
   }
 
@@ -67,6 +89,33 @@ export function buildChatHandlers(options: {
     if (!turnedOffSkills || name === undefined || !(await turnedOffSkills.admin.isTurnedOff(sessionKey, name))) return undefined;
     logger.info("gateway.chat.skill_turned_off", { sessionKey, name });
     return { ok: false, reason: "skill-turned-off", name, text: handlerText(turnedOffSkills.locale).skill.turnedOff(name) };
+  }
+
+  /**
+   * The message as the run gets it: its pictures saved and marked in the text, or left out. Pictures skip the injection
+   * scan, so only a session the owner types in may bring them — Telegram's rule. All are saved or the request fails:
+   * the mark must not name a picture the model will not get.
+   */
+  async function takePictures(
+    sessionKey: string,
+    message: string,
+    attached: readonly ToolPicture[],
+  ): Promise<{ readonly message: string; readonly pictures?: readonly TurnPictureRef[] }> {
+    const key = normalizeStoreSessionKey(sessionKey);
+    if (pictures === undefined || !isTrustRoot(pictures.trustOf(key).trust)) {
+      logger.info("gateway.chat.pictures_left_out", { sessionKey, count: attached.length });
+      return { message };
+    }
+    const refs = await Promise.all(attached.map((picture) => pictures.save(key, picture)));
+    return { message: withPictureMark(pictures.locale, refs.length, message), pictures: refs };
+  }
+
+  /** The pictures were left out and nothing was written with them. */
+  function nothingLeftToRun(sessionKey: string): PicturesOwnerOnlyBlockedPayload {
+    // An assembly gap, not a refusal of this session: the sentence about the owner would be untrue.
+    if (pictures === undefined) throw invalidRequest("chat.send takes no pictures on this gateway");
+    logger.info("gateway.chat.pictures_only_refused", { sessionKey });
+    return { ok: false, reason: "pictures-owner-only", text: handlerText(pictures.locale).pictures.ownerOnly };
   }
 
   async function checkMismatchBlock(sessionKey: string): Promise<DefaultModelMismatchBlockedPayload | null> {
@@ -112,10 +161,14 @@ export function buildChatHandlers(options: {
       const blocked = await checkMismatchBlock(p.sessionKey);
       if (blocked) return blocked;
 
-      return startCliRun(p, context, {
-        accepted: "gateway.chat.send.accepted",
-        final: "gateway.chat.send.final",
-      });
+      const events = { accepted: "gateway.chat.send.accepted", final: "gateway.chat.send.final" };
+      const { pictures: attached, ...run } = p;
+      if (attached === undefined) return startCliRun(run, context, events);
+
+      // Last before the run: an answer without one must leave no picture behind.
+      const taken = await takePictures(p.sessionKey, p.message, attached);
+      if (taken.message.trim() === "") return nothingLeftToRun(p.sessionKey);
+      return startCliRun({ ...run, ...taken }, context, events, taken.pictures?.length ?? 0);
     },
 
     ...(skillNewTurn

@@ -9,6 +9,12 @@ import { ConfigNewerError, describeConfigWriteRefusal } from "../../../../src/pl
 import { buildConfigHandlers } from "../../../../src/adapters/gateway/handlers/config-handlers.js";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 
+import { telegramSetupDescriptor } from "../../../../src/adapters/channels/telegram/setup-descriptor.js";
+import { secretChanges } from "../../../../src/core/setup/setup-secrets.js";
+import { buildWizardConfig } from "../../../../src/core/setup/wizard-config-build.js";
+import { createInitialState } from "../../../../src/core/setup/wizard-machine.js";
+import { openTestSetup } from "../../../helpers/open-setup.js";
+
 const logger = new InMemoryStructuredLogger();
 
 async function withTmpDir(fn: (dir: string) => Promise<void>): Promise<void> {
@@ -43,6 +49,29 @@ describe("config-handlers — config.get", () => {
 });
 
 describe("config-handlers — config.patch", () => {
+  it("N9 키를 옮긴 설정은 get 에도, 다른 칸을 고친 뒤에도 값이 없다 (T-2433)", async () => {
+    await withTmpDir(async (dir) => {
+      const configPath = join(dir, "sponge.config.json");
+      const key = "FAKE-moved-key";
+      await writeFile(configPath, JSON.stringify({ providers: { anthropic: { apiKey: key } } }), "utf-8");
+      const { state, start } = await (async () => {
+        const opened = await openTestSetup(configPath);
+        return { state: createInitialState("Telegram", undefined, opened.prefill), start: opened.start };
+      })();
+      await start.save({
+        config: buildWizardConfig(state, telegramSetupDescriptor),
+        skillSwitches: {},
+        changes: secretChanges(state),
+        place: "keychain",
+      });
+      const handlers = buildConfigHandlers({ locale: "ko", configPath, logger });
+      const got = await handlers["config.get"]!(undefined);
+      const patched = await handlers["config.patch"]!({ theme: "dark" });
+      expect(patched).toMatchObject({ theme: "dark", providers: { anthropic: {} }, secrets: { store: "keychain" } });
+      expect(JSON.stringify([got, patched]) + (await readFile(configPath, "utf-8"))).not.toContain(key);
+    });
+  });
+
   it("단일 키 수정 후 config.get으로 확인", async () => {
     await withTmpDir(async (dir) => {
       const configPath = join(dir, "sponge.config.json");

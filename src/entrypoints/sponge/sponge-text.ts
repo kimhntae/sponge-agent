@@ -114,6 +114,8 @@ function build(locale: Locale) {
       noResponse: (seconds: number): string => fillTemplate(c.setup.noResponse, { seconds: String(seconds) }),
       stuck: (pid: number): string => fillTemplate(c.setup.stuck, { pid: pidStr(pid) }),
       resumeFailed: (message: string): string => fillTemplate(c.setup.resumeFailed, { message }),
+      /** `reason` names the file. */
+      secretListUnreadable: (reason: string): string => fillTemplate(c.setup.secretListUnreadable, { reason }),
     },
 
     gateway: {

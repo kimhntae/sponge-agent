@@ -13,6 +13,8 @@ import { Value } from "@sinclair/typebox/value";
 import type { ParsedParams } from "./frames.js";
 import { isRecord } from "../parse.js";
 import { CLI_WINDOW_KEY_PREFIX, isCliWindowKey } from "./admin-params.js";
+import { MAX_TURN_PICTURE_BYTES, MAX_TURN_PICTURES, pictureTypeOf } from "../sessions/turn-picture.js";
+import type { ToolPicture } from "../tools/tool-picture.js";
 import { AgentProfileInputSchema, type AgentProfileInput } from "../agents/profile.js";
 
 /** `sessions.patch` body; the runtime counterpart of `SessionMetaPatch` (contracts/sessions/store.ts). */
@@ -247,23 +249,61 @@ export function parseSendParams(params: unknown): ParsedParams<SendParams> {
 
 // ── chat.* ────────────────────────────────────────────────────────────────────
 
-/** `models` is the model profile ids to try in order; the CLI sends the one the user picked. */
+/**
+ * `models` is the model profile ids to try in order; the CLI sends the one the user picked.
+ *
+ * `pictures` (T-2394) are the pictures the user attached, bytes and all: a path or a reference to a saved picture is
+ * never taken from the wire. Present only when there is at least one, and then `message` may be blank.
+ */
 export type ChatSendParams = {
   readonly sessionKey: string;
   readonly message: string;
   readonly models?: string[];
   readonly timeoutMs?: number;
+  readonly pictures?: readonly ToolPicture[];
 };
+
+/** Base64 length of the largest picture taken: a longer one is refused without decoding it. */
+const MAX_PICTURE_BASE64_CHARS = Math.ceil(MAX_TURN_PICTURE_BYTES / 3) * 4;
+
+/**
+ * One picture that breaks a rule refuses the whole request: a client checks with the same rules first, so a bad one is
+ * its bug, and a run with fewer pictures than the user attached would hide it. The reasons name the picture and the
+ * rule only — they are logged, and what was sent is the user's photo.
+ */
+function parsePictures(pictures: unknown): ParsedParams<readonly ToolPicture[]> {
+  if (pictures === undefined) return ok([]);
+  if (!Array.isArray(pictures)) return fail("chat.send pictures must be an array");
+  if (pictures.length > MAX_TURN_PICTURES) return fail(`chat.send takes at most ${MAX_TURN_PICTURES} pictures`);
+  const taken: ToolPicture[] = [];
+  for (const [index, picture] of pictures.entries()) {
+    const refuse = (rule: string): ParsedParams<never> => fail(`chat.send picture ${index + 1} ${rule}`);
+    if (!isRecord(picture)) return refuse("must be an object");
+    const { mimeType, data } = picture;
+    if (mimeType !== "image/png" && mimeType !== "image/jpeg") return refuse("mimeType must be image/png or image/jpeg");
+    if (typeof data !== "string") return refuse("data must be a base64 string");
+    const tooLarge = `must be at most ${MAX_TURN_PICTURE_BYTES} bytes`;
+    if (data.length > MAX_PICTURE_BASE64_CHARS) return refuse(tooLarge);
+    const bytes = Buffer.from(data, "base64");
+    // The decoder skips what it does not know, but a provider gets `data` as it is.
+    if (bytes.toString("base64") !== data) return refuse("data must be plain base64");
+    if (bytes.byteLength > MAX_TURN_PICTURE_BYTES) return refuse(tooLarge);
+    if (pictureTypeOf(bytes) !== mimeType) return refuse("bytes are not of its mimeType");
+    taken.push({ mimeType, data });
+  }
+  return ok(taken);
+}
 
 export function parseChatSendParams(params: unknown): ParsedParams<ChatSendParams> {
   if (!isRecord(params)) {
     return fail("chat.send params must be an object");
   }
-  const { sessionKey, message, timeoutMs, models } = params;
+  const { sessionKey, message, timeoutMs, models, pictures } = params;
   if (!isFilled(sessionKey)) {
     return fail("chat.send requires sessionKey");
   }
-  if (!isFilled(message)) {
+  const mayBeBlank = Array.isArray(pictures) && pictures.length > 0;
+  if (typeof message !== "string" || (!mayBeBlank && !isFilled(message))) {
     return fail("chat.send requires message");
   }
   if (timeoutMs !== undefined && typeof timeoutMs !== "number") {
@@ -272,11 +312,14 @@ export function parseChatSendParams(params: unknown): ParsedParams<ChatSendParam
   if (models !== undefined && !isStringArray(models)) {
     return fail("chat.send models must be an array of strings");
   }
+  const attached = parsePictures(pictures);
+  if (!attached.ok) return attached;
   return ok({
     sessionKey,
     message,
     ...(models !== undefined ? { models } : {}),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    ...(attached.value.length > 0 ? { pictures: attached.value } : {}),
   });
 }
 

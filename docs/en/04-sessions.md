@@ -125,7 +125,7 @@ rm -rf ~/.sponge/
 ```
 
 On the next run it starts with a new session. **Caution:** this deletes not only sessions but also your settings
-(`config/sponge.config.json`, including API keys), project folders, user profile, skills and logs. To delete only conversation
+(`config/sponge.config.json`, including API keys), project folders, user profile, skills and logs. Values stored in the keychain with `sponge secret` remain; to remove them too, run `sponge secret rm` first. To delete only conversation
 history, delete `sessions.json`, `conversations.json` and `sessions/` under `~/.sponge/state/projects/<project>/`.
 
 ### Starting fresh in the CLI REPL — `/clear`
@@ -190,6 +190,7 @@ Conversation transcripts are never deleted, but the by-products sponge leaves in
 | `skeleton-restore/` (per-session restore points) | its session is no longer live (whatever its age) |
 | `browser-steps/` (browser screen step logs) | older than 7 days |
 | `turn-pictures/` (photos you sent on Telegram) | older than 7 days — removed at the next cleanup, a whole date folder at a time, so a photo can stay a few days longer |
+| `received-files/` (files you sent on Telegram) | older than 7 days — removed a whole date folder at a time, as above |
 
 ---
 

@@ -12,6 +12,7 @@ import {
   type HttpFetch,
   type SearchBackend,
   type SpawnFn,
+  type StoredSearchKeys,
   type WebSearchPayload,
 } from "./search-providers/index.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
@@ -28,6 +29,8 @@ import type { ProviderId } from "../../../contracts/providers/descriptor.js";
  */
 export type WebToolDeps = {
   keys: WebToolKeys;
+  /** The search keys kept in the secret store; they come before the config's and `keys`. */
+  storedKeys?: StoredSearchKeys;
   guardedFetch: GuardedFetch;
   extractPage: PageExtractor;
   searchBackends: readonly SearchBackend[];
@@ -44,9 +47,11 @@ export function createWebToolDeps(
   keys: WebToolKeys,
   transport: { resolve?: ResolveHost; httpFetch?: HttpFetch; spawn?: SpawnFn; searchWorkFolder?: EmptyFolderWatch } = {},
   timer: AwakeTimer = realTimeTimer,
+  storedKeys?: StoredSearchKeys,
 ): WebToolDeps {
   return {
     keys,
+    ...(storedKeys ? { storedKeys } : {}),
     guardedFetch: createGuardedFetch({ resolve: transport.resolve ?? systemResolveHost, timer }),
     extractPage: createPageExtractor({ timer }),
     searchBackends: createSearchBackends({
@@ -81,6 +86,7 @@ export function createWebTools(
       backends: web.searchBackends,
       cache: web.caches.search,
       envKeys: web.keys,
+      ...(web.storedKeys ? { storedKeys: web.storedKeys } : {}),
     }),
   ];
 }

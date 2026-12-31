@@ -658,4 +658,58 @@ describe("SkillPicker — 사유 줄과 범례까지 높이 안 (T-2377)", () =>
     expect(seen.at(-1)).toBe(2);
     expect([...seen].sort()).toEqual(seen);
   });
+
+  /** Active project skills, the first `unmet` of which lack something. */
+  const actives = (n: number, unmet: number, description?: string): SkillPickerEntry[] =>
+    Array.from({ length: n }, (_, i) => ({
+      name: `skill-${i}`, tier: "active" as const, ...(description ? { description } : {}), ...(i < unmet ? { unmet: { bins: [], envs: [`KEY_${i}`] } } : {}),
+    }));
+
+  it.each(CASES)("T-2420 P5 조건을 못 채운 활성 %i개, 내장 %i개, 높이 %i, 폭 %i — 매 프레임 높이 안이고 화면이 흔들리지 않는다", async (unmet, bundled, maxRows, columns) => {
+    const list = [...actives(20, unmet, "긴 설명 ".repeat(30)), ...builtins(bundled, 0)];
+    const p = mountPicker(marked(list, maxRows, columns), columns);
+    let selected = 0;
+    let height: number | undefined;
+    const check = async () => {
+      const name = list[selected]!.name;
+      await vi.waitFor(() => expect(nameOf(p.lines().find((l) => l.startsWith("> ")) ?? "")).toBe(name), { interval: 2 });
+      const lines = above(p.lines());
+      const shown = lines.filter((l) => !l.includes(" — ")).map(nameOf).filter((n) => n !== undefined);
+      if (shown.length > 1) expect(lines.length).toBeLessThanOrEqual(maxRows);
+      height ??= lines.length;
+      expect(lines.length).toBe(height);
+      if (selected < unmet) expect(lines.at(-2)).toContain(`${name} — `);
+      else if (unmet > 0) expect(lines.slice(-2).map((l) => l.trim())).toEqual(["", ""]);
+    };
+    try {
+      await check();
+      for (const by of [...Array<number>(list.length - 1).fill(1), ...Array<number>(list.length - 1).fill(-1)]) {
+        selected += by;
+        p.press(by === 1 ? DOWN : UP);
+        await check();
+      }
+    } finally {
+      p.app.unmount();
+    }
+  });
+
+  it("T-2420 P6 활성 스킬만 있는 아주 낮은 화면에서도 선택 행이 보이고 높이는 그대로다", async () => {
+    const seen: number[] = [];
+    for (let maxRows = 3; maxRows <= 12; maxRows += 1) {
+      const p = mountPicker(marked(actives(20, 3), maxRows, 80), 80);
+      try {
+        await vi.waitFor(() => expect(p.frame()).toContain("> skill-0 "));
+        const lines = above(p.lines());
+        seen.push(lines.length - lines.findIndex((l) => l.includes("skill-0 — ")));
+        p.press(DOWN);
+        await vi.waitFor(() => expect(nameOf(p.lines().find((l) => l.startsWith("> ")) ?? "")).toBe("skill-1"), { interval: 2 });
+        expect(above(p.lines())).toHaveLength(lines.length);
+      } finally {
+        p.app.unmount();
+      }
+    }
+    expect(seen[0]).toBe(1);
+    expect(seen.at(-1)).toBe(2);
+    expect([...seen].sort()).toEqual(seen);
+  });
 });

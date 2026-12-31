@@ -30,6 +30,7 @@ import koPathGrants from "./ko/path-grants.json" with { type: "json" };
 import koProtectedSet from "./ko/protected-set.json" with { type: "json" };
 import koRuntime from "./ko/runtime.json" with { type: "json" };
 import koSecurityAudit from "./ko/security-audit.json" with { type: "json" };
+import koSecret from "./ko/secret.json" with { type: "json" };
 import koSetup from "./ko/setup.json" with { type: "json" };
 import koSkillDraft from "./ko/skill-draft.json" with { type: "json" };
 import koSkillError from "./ko/skill-error.json" with { type: "json" };
@@ -59,6 +60,7 @@ import enPathGrants from "./en/path-grants.json" with { type: "json" };
 import enProtectedSet from "./en/protected-set.json" with { type: "json" };
 import enRuntime from "./en/runtime.json" with { type: "json" };
 import enSecurityAudit from "./en/security-audit.json" with { type: "json" };
+import enSecret from "./en/secret.json" with { type: "json" };
 import enSetup from "./en/setup.json" with { type: "json" };
 import enSkillDraft from "./en/skill-draft.json" with { type: "json" };
 import enSkillError from "./en/skill-error.json" with { type: "json" };
@@ -90,6 +92,7 @@ const ko = {
   protectedSet: koProtectedSet,
   runtime: koRuntime,
   securityAudit: koSecurityAudit,
+  secret: koSecret,
   setup: koSetup,
   skillDraft: koSkillDraft,
   skillError: koSkillError,
@@ -124,6 +127,7 @@ const en: Catalog = {
   protectedSet: enProtectedSet,
   runtime: enRuntime,
   securityAudit: enSecurityAudit,
+  secret: enSecret,
   setup: enSetup,
   skillDraft: enSkillDraft,
   skillError: enSkillError,

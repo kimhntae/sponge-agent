@@ -14,7 +14,8 @@ import { runOneShot } from "../../../../src/adapters/tools/bash/one-shot.js";
 import { createBashTool } from "../../../../src/adapters/tools/bash/persistent-registry.js";
 import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
 import { PersistentShellManager } from "../../../../src/adapters/tools/bash/persistent-shell-manager.js";
-import { SPONGE_SECRET_ENV_NAMES } from "../../../../src/platform/config/env.js";
+import { KNOWN_SECRETS } from "../../../../src/contracts/secrets/secret-name.js";
+import { SPONGE_SECRET_ENV_NAMES, childProcessEnv, loadEnv, secretNamesToClear } from "../../../../src/platform/config/env.js";
 import { LOADER_PIN_ENV_NAMES } from "../../../../src/platform/process/ts-launch.js";
 import type { KernelSandbox } from "../../../../src/contracts/security/sandbox.js";
 import type { PermissionGate } from "../../../../src/contracts/permission/types.js";
@@ -37,6 +38,19 @@ function stubSecretsAndUserEnv(): void {
 afterEach(() => {
   vi.unstubAllEnvs();
   if (home) rmSync(home, { recursive: true, force: true });
+});
+
+describe("키를 환경 변수로 준 업체 (T-2433 D12)", () => {
+  it("N10 업체는 켜지는데, 에이전트의 셸과 claude 가 받는 환경에는 이름도 값도 없다", async () => {
+    const names = KNOWN_SECRETS.map((secret) => secret.envName);
+    for (const name of names) vi.stubEnv(name, `FAKE-env-${name}`);
+    const env = await loadEnv({}, { read: async () => ({ kind: "none" }) });
+    for (const { use, envName } of KNOWN_SECRETS) if (use.kind === "provider") expect(env.providers[use.id]).toBe(`FAKE-env-${envName}`);
+    const child = childProcessEnv();
+    expect(names.filter((name) => name in child)).toEqual([]);
+    expect(JSON.stringify(child)).not.toContain("FAKE-env-");
+    expect(secretNamesToClear()).toEqual(expect.arrayContaining(names));
+  });
 });
 
 describe("상시 셸 — 자식 env", () => {
@@ -160,6 +174,7 @@ describe("레지스트리 — 스킬이 요구한 키만 남긴 env 를 셸에 �
         };
       },
       consumeBoundaryRestart: () => false,
+      consumeWithdrawnRestart: () => false,
       consumeEndedRestart: () => false,
       consumeClosedRestart: () => false,
       runOnce: async (_k: KernelSandbox, _c: string, o: { cwd: string; env?: NodeJS.ProcessEnv }) => {
@@ -443,6 +458,7 @@ describe("레지스트리 — env 와 지울 목록이 같은 keep 에서 나온
         return { cwd: tmpdir(), execute: async () => ({ stdout: "ok", stderr: "", exitCode: 0, cwd: tmpdir() }) };
       },
       consumeBoundaryRestart: () => false,
+      consumeWithdrawnRestart: () => false,
       consumeEndedRestart: () => false,
       consumeClosedRestart: () => false,
       runOnce: async () => ({ stdout: "once", stderr: "", exitCode: 0, cwd: tmpdir() }),

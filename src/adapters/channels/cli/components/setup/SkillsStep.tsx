@@ -1,10 +1,10 @@
 import React, { useState } from "react";
 import { Box, Text, useInput } from "ink";
-import type { BuiltinSkillItem } from "../../../../../contracts/skills/builtin-admin.js";
+import type { BuiltinSkillItem, MissingNames } from "../../../../../contracts/skills/builtin-admin.js";
 import { turnOffCaution } from "../../../../../core/skills/builtin-skills.js";
 import { COLOR } from "../../theme.js";
 import { BuiltinSkillRow, builtinNameWidth, MissingDetailRows } from "../BuiltinSkillRow.js";
-import { builtinDescription, missingDetail } from "../picker-row-format.js";
+import { builtinDescription, missingDetail, shadowedNote } from "../picker-row-format.js";
 import type { SetupText } from "./setup-text.js";
 
 /** The bundled skills as the wizard holds them: not listed yet, listed, or the listing failed. */
@@ -20,6 +20,11 @@ export function isSkillOn(skill: BuiltinSkillItem, switches: Readonly<Record<str
 /** Whether a skill lacks a program or a variable. Such a skill cannot be switched. */
 function lacksSomething(skill: BuiltinSkillItem): boolean {
   return skill.missingBins.length + skill.missingEnvs.length > 0;
+}
+
+/** What keeps the name out of use, as in the `/skills` picker: what the replacing skill lacks comes first. */
+function lackingOf(skill: BuiltinSkillItem): MissingNames | undefined {
+  return skill.shadowUnmet ?? (lacksSomething(skill) ? skill : undefined);
 }
 
 type Props = {
@@ -51,8 +56,9 @@ export function SkillsStep({ listing, switches, onToggle, onNext, onPrev, text, 
 
   const nameWidth = builtinNameWidth(skills.map((s) => s.name));
   const selected = skills[cursor];
-  const detail = selected && lacksSomething(selected)
-    ? missingDetail(selected.name, { bins: selected.missingBins, envs: selected.missingEnvs }, text)
+  const lacking = selected && lackingOf(selected);
+  const detail = selected && lacking
+    ? missingDetail(selected.name, { bins: lacking.missingBins, envs: lacking.missingEnvs }, text)
     : " ";
 
   return (
@@ -64,7 +70,6 @@ export function SkillsStep({ listing, switches, onToggle, onNext, onPrev, text, 
         {listing.kind === "failed" && <Text color={COLOR.danger}>{text.loadFailed}</Text>}
         {skills.map((skill, index) => {
           const isCursor = index === cursor;
-          const shadowed = skill.shadowedBy === "user" ? text.shadowedShared : text.shadowedProject;
           return (
             <Text key={skill.name} color={isCursor ? COLOR.brand : undefined} wrap="truncate-end">
               {isCursor ? "> " : "  "}
@@ -73,13 +78,13 @@ export function SkillsStep({ listing, switches, onToggle, onNext, onPrev, text, 
                 nameWidth={nameWidth}
                 enabled={isSkillOn(skill, switches)}
                 unmet={lacksSomething(skill)}
-                shadowed={skill.shadowedBy === undefined ? undefined : shadowed}
+                shadowed={shadowedNote(skill.shadowedBy, skill.shadowUnmet !== undefined, text)}
                 description={builtinDescription(skill.name, text.descriptions, skill.description)}
               />
             </Text>
           );
         })}
-        {skills.some(lacksSomething) && <MissingDetailRows text={detail} columns={columns} rows={2} />}
+        {skills.some((skill) => lackingOf(skill) !== undefined) && <MissingDetailRows text={detail} columns={columns} rows={2} />}
       </Box>
       {cautioned && (
         <Box marginTop={1}>

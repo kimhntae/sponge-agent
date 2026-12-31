@@ -91,9 +91,9 @@ export class ProfileStore {
    * among candidates, not a veto over the user's choice. When the primary is on cooldown after
    * a transient failure (503, timeout) and the user picks that model again via `/model`, attempt 1
    * used to be pinned to the fallback; this was fixed on 2026-09-05. If the preferred model stays
-   * down, each run fails once on that model and then normal failover continues. This is an explicit
-   * state, and the `agent.run.failover` notice reports the reason every time. Cooldown ordering
-   * applies among the candidates other than preferred.
+   * down, each run fails once on that model and then normal failover continues. The conversation
+   * is told once that another model answers and why (T-2403); every failover is in the `agent.run.failover`
+   * log. Cooldown ordering applies among the candidates other than preferred.
    *
    * Among available (non-cooldown) candidates the received order is kept as is: the declared
    * order (`models.fallbacks`) is the attempt order, and only cooldown moves a candidate back
@@ -181,6 +181,8 @@ export class ProfileStore {
         ...existing,
         profileId,
         errorCount: newCount,
+        // Absent already means "not known", so an unclassified failure drops the earlier reason instead of adding one.
+        lastFailureReason: reason === "unknown" ? undefined : reason,
         ...(isBilling
           ? { billingCooldownUntil: until }
           : { cooldownUntil: until }),

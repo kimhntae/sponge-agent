@@ -1,11 +1,14 @@
 import { claudeCodeEnabledByEnv, loadWizardConfig } from "./wizard-config-store.js";
 import { getDefaultConfigPath } from "./default-paths.js";
 import { parseGatewayPort } from "./gateway-port.js";
+import { SecretSources } from "./secret-sources.js";
+import type { StoredSecretReader } from "../../contracts/secrets/secret-store.js";
 import { LOADER_PIN_ENV_NAMES } from "../process/ts-launch.js";
 import { isServiceManagedEnv } from "../../core/daemon/service-definition.js";
 import {
   MCP_BRIDGE_PROVIDER_ID,
   PROVIDER_DESCRIPTORS,
+  PROVIDER_IDS,
   isLocalModelServer,
   isProviderId,
   providerKeyEnvNames,
@@ -18,7 +21,6 @@ import {
   parseProviderSections,
   parseTelegramSection,
   providerSwitchedOnByConfig,
-  telegramTokenSwitchedOn,
   type ConfigEntryIssue,
   type ProviderConfigEntry,
 } from "../../contracts/config/provider-channel-config.js";
@@ -31,14 +33,14 @@ import type { ProviderModelNames } from "../../core/models/static-profiles.js";
  * API keys for the web tools' keyed search backends, read from env vars here so the tools never touch
  * `process.env`. Keyed by backend id (the env var names come from `KEYED_SEARCH_BACKENDS`); each value is
  * the trimmed env value, and a backend whose var is unset or blank is absent.
- * A key in `sponge.config.json` still wins over these; the tools apply that order.
+ * A stored key and one in `sponge.config.json` still win over these; the tools apply that order (`choose-secret.ts`).
  */
 export type WebToolKeys = SearchApiKeys;
 
 export type SpongeEnv = {
   /**
-   * The switched-on LLM providers, by id: a keyed provider's resolved key (config over env var), or `true` for
-   * a keyless provider switched on. A provider missing here is off.
+   * The switched-on LLM providers, by id: a keyed provider's resolved key (`secret-sources.ts`; `KEY_UNREADABLE`
+   * when a stored one cannot be read now), or `true` for a keyless provider switched on. A provider missing here is off.
    */
   providers: ProviderCredentials;
   /**
@@ -71,9 +73,9 @@ export type SpongeEnv = {
    */
   disabledByConfig?: string[];
   /**
-   * Telegram bot token: `channels.telegram.botToken` unless the entry says `enabled: false` (an entry without
-   * `enabled` is on, `telegramTokenSwitchedOn`), else `TELEGRAM_BOT_TOKEN`. `null` when neither is set, or when
-   * the config turns Telegram off (`enabled: false`).
+   * Telegram bot token at start: the stored one, `channels.telegram.botToken`, or `TELEGRAM_BOT_TOKEN`, in that order.
+   * `null` when none is set, when the stored one cannot be read and there is no other, or when the config turns
+   * Telegram off (`enabled: false`; an entry without `enabled` is on).
    */
   telegramBotToken: string | null;
   port: number;
@@ -173,16 +175,6 @@ function readKey(name: string): string | undefined {
   return process.env[name]?.trim() || undefined;
 }
 
-/**
- * Key/token precedence: the config value (what setup wrote) wins, and the env var is only the fallback
- * when the config has no value. A blank config value counts as none, so it never hides the env var.
- * Used for the LLM API keys and the Telegram bot token; the web tool keys follow the same order in
- * their providers.
- */
-function preferConfigKey(configValue: string | undefined, envName: string): string | undefined {
-  return configValue?.trim() || readKey(envName);
-}
-
 function readWebToolKeys(): WebToolKeys {
   const keys: WebToolKeys = {};
   for (const backend of KEYED_SEARCH_BACKENDS) {
@@ -248,12 +240,16 @@ function readProviderSettings(
 
 /**
  * `config`: the config already read — the Gateway passes its startup snapshot (it refused a corrupt file
- * before getting here). Omitted (the CLI), the file is read here and a corrupt one reads as `{}`.
+ * before getting here). Omitted, the file is read here and a corrupt one reads as `{}`.
+ * `stored`: the secret store. Omitted, only the config and the env vars count.
  */
-export async function loadEnv(config?: Readonly<Record<string, unknown>>): Promise<SpongeEnv> {
+export async function loadEnv(
+  config?: Readonly<Record<string, unknown>>,
+  stored?: StoredSecretReader,
+): Promise<SpongeEnv> {
   // The config is always read, whether or not API key env vars are set, and env vars are merged in
-  // per field; they never replace it wholesale. API keys and the Telegram bot token prefer the config
-  // (`preferConfigKey`), so a value changed in setup is not silently shadowed by an old shell export.
+  // per field; they never replace it wholesale. API keys and the Telegram bot token follow one order
+  // (`secret-sources.ts`), where the env var comes last, so an old shell export never shadows what the user entered.
   // The gateway host/token still let the env var win (remote-connection override).
   // Before, if any API key env var was set, cfg was skipped entirely, so exporting only
   // GOOGLE_API_KEY in the shell silently ignored channels.telegram and gateway.authToken.
@@ -264,7 +260,7 @@ export async function loadEnv(config?: Readonly<Record<string, unknown>>): Promi
   const providerSections = parseProviderSections(cfg);
   const providers = providerSections.entries;
   const telegramSection = parseTelegramSection(cfg);
-  const telegram = telegramSection.entry;
+  const secrets = new SecretSources(cfg, stored);
 
   const isDisabled = (name: ProviderId): boolean => providers[name]?.enabled === false;
   // Only providers with an API key can be turned off here; claudecode is switched on explicitly instead.
@@ -272,9 +268,15 @@ export async function loadEnv(config?: Readonly<Record<string, unknown>>): Promi
     .map((d) => d.id)
     .filter((id): id is ProviderId => isProviderId(id) && isDisabled(id));
 
-  // Keyed providers: the config key wins over the env var, and `enabled: false` turns one off even with a key.
+  // Keyed providers: the key comes from `secret-sources.ts`, and `enabled: false` turns one off even with a key. All are
+  // asked at once, with Telegram: a locked keychain holds each lookup until its time limit.
   // Keyless providers (claudecode, local model servers): on with `enabled: true`. Only claudecode also reads an env
   // switch (CLAUDE_CODE_PROVIDER=1). A skipped entry stays off whatever the env says.
+  const [keys, telegramToken] = await Promise.all([
+    Promise.all(PROVIDER_IDS.map(async (id) => [id, await secrets.provider(id)] as const)),
+    secrets.telegramToken(),
+  ]);
+  const keyOf = new Map(keys);
   const credentials: ProviderCredentials = {};
   for (const descriptor of PROVIDER_DESCRIPTORS) {
     const id = descriptor.id;
@@ -286,9 +288,8 @@ export async function loadEnv(config?: Readonly<Record<string, unknown>>): Promi
       if (on) credentials[id] = true;
       continue;
     }
-    if (isDisabled(id)) continue;
-    const key = preferConfigKey(providers[id]?.apiKey, descriptor.keyEnvName);
-    if (key) credentials[id] = key;
+    const key = keyOf.get(id);
+    if (key !== undefined) credentials[id] = key;
   }
   const { providerModels, ignoredProviderModels } = readProviderModels(providers);
   const { providerSettings, ignoredProviderSettings } = readProviderSettings(providers);
@@ -308,13 +309,9 @@ export async function loadEnv(config?: Readonly<Record<string, unknown>>): Promi
     providerSettings,
     ignoredProviderSettings,
     invalidConfigEntries: [...providerSections.issues, ...telegramSection.issues],
-    // Same order as the API keys: the config's token wins and the env var is only the fallback. Setup's
-    // `enabled: false` turns Telegram off even when the shell exports a token. Which config token counts is
-    // `telegramTokenSwitchedOn`, shared with the finished-setup check and the setup prefill.
-    telegramBotToken:
-      telegramSection.skipped || telegram?.enabled === false
-        ? null
-        : (preferConfigKey(telegramTokenSwitchedOn(telegram), "TELEGRAM_BOT_TOKEN") ?? null),
+    // Setup's `enabled: false` turns Telegram off even when the shell exports a token. A stored token that cannot be
+    // read now is `null` too: the token watch attaches Telegram once it can be (`telegram-token-watch.ts`).
+    telegramBotToken: telegramToken.kind === "on" ? telegramToken.token : null,
     port: port.port,
     ...(port.invalid !== undefined ? { invalidPort: port.invalid } : {}),
     serviceManaged: isServiceManagedEnv(process.env),

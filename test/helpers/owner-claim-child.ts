@@ -16,6 +16,7 @@ import { telegramSetupDescriptor } from "../../src/adapters/channels/telegram/se
 import type { SetupEnvironment } from "../../src/core/setup/run-mode.js";
 import { claimCodeFrom } from "../../src/core/setup/owner-claim.js";
 import { FAKE_TOKEN, startFakeTelegramApi, TELEGRAM_ERRORS, type FakeFailure } from "./fake-telegram-api.js";
+import { openTestSetup } from "./open-setup.js";
 import { IDLE_CLAIM_PAUSE } from "./setup-gateway-port.js";
 
 /** 시나리오를 끝까지 마쳤다는 표시. 이것이 없으면 중간에 꺼진 것이다. */
@@ -78,6 +79,7 @@ async function waitForCode(n: number): Promise<string> {
 const environment: SetupEnvironment = { installed: false, gatewayRunning: false, service: { available: true } };
 const wizard = runSetupWizard({
   configPath,
+  openSetup: async (from) => (await openTestSetup(from)).start,
   gateway: {
     probe: async () => environment,
     apply: async () => ({ mode: "session", gateway: { state: "off" }, gatewayLogPath: "" }),

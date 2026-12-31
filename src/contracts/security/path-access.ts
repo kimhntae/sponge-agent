@@ -87,7 +87,8 @@ type WrittenContent =
     }
   | {
       /**
-       * The write is a file moved here, and its content is not known before the call runs. Nothing can scan it, so
+       * The write is a file moved here, or one the user sent copied here (`received_file`), and its content is not known
+       * before the call runs. Nothing can scan it, so
        * a path whose content is scanned refuses a moved file (`move-into-watched`, `workspace-rules-policy.ts`).
        */
       readonly movedFile: true;

@@ -13,12 +13,14 @@
  * - **A failure leaves the source as it was.** When the source's name cannot be removed, the new file is removed
  *   again. If that fails too, both exist and the thrown error says so (`MovedFileLeftBehindError`).
  *
- * Limit: like every in-process file tool, it cannot stop the source or a parent folder being swapped between the
- * policy's verdict and these calls (`core/security/path-boundary.ts`).
+ * No step follows a link at either path itself (T-2423): what became one since the caller looked is moved as a link or
+ * fails, never read or written through. The folders above are the caller's part: `move_file` hands over names no link
+ * can be on the way to (`link-free-path.ts`).
  */
 import fs from "node:fs";
 import { errorCode } from "../../contracts/errors.js";
 import { isNotFound } from "./errors.js";
+import { READ_NO_LINK, WRITE_NO_LINK } from "./link-free-path.js";
 
 /** The filesystem calls a move makes; tests replace one to make it fail. */
 export type MoveFileOps = {
@@ -30,6 +32,8 @@ export type MoveFileOps = {
   readonly unlink: (target: string) => Promise<void>;
 };
 
+const COPY_CHUNK_BYTES = 1024 * 1024;
+
 const NODE_OPS: MoveFileOps = {
   link: (from, to) => fs.promises.link(from, to),
   createExclusive: async (target) => {
@@ -37,10 +41,34 @@ const NODE_OPS: MoveFileOps = {
     const handle = await fs.promises.open(target, "wx", 0o600);
     await handle.close();
   },
-  copy: (from, to) => fs.promises.copyFile(from, to),
+  // Not `copyFile`, `utimes` and `chmod`: those follow a link at either end.
+  copy: async (from, to) => {
+    const source = await fs.promises.open(from, READ_NO_LINK);
+    try {
+      const made = await fs.promises.open(to, WRITE_NO_LINK);
+      try {
+        const chunk = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
+        for (;;) {
+          const { bytesRead } = await source.read(chunk, 0, chunk.length, null);
+          if (bytesRead === 0) break;
+          // On a handle this writes on from where the last one ended, and the whole piece.
+          await made.writeFile(chunk.subarray(0, bytesRead));
+        }
+      } finally {
+        await made.close();
+      }
+    } finally {
+      await source.close();
+    }
+  },
   keepAttributes: async (from, to) => {
-    await fs.promises.utimes(to, from.atime, from.mtime);
-    await fs.promises.chmod(to, from.mode & 0o777);
+    const made = await fs.promises.open(to, READ_NO_LINK);
+    try {
+      await made.utimes(from.atime, from.mtime);
+      await made.chmod(from.mode & 0o777);
+    } finally {
+      await made.close();
+    }
   },
   unlink: (target) => fs.promises.unlink(target),
 };

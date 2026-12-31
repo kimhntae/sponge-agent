@@ -16,6 +16,7 @@ import {
   checkedDeclarers,
   declarePathsFor,
   isPathExemptToolName,
+  pathsToJudge,
   PATH_DECLARING_TOOL_NAMES,
   PATH_EXEMPT_TOOL_NAMES,
 } from "../../../src/adapters/tools/path-declarations.js";
@@ -27,6 +28,8 @@ import { declareWriteFilePaths } from "../../../src/adapters/tools/fs/write-file
 import { declareEditFilePaths } from "../../../src/adapters/tools/fs/edit-file-tool.js";
 import { declareDeleteFilePaths } from "../../../src/adapters/tools/fs/delete-file-tool.js";
 import { createMoveFileTool, declareMoveFilePaths } from "../../../src/adapters/tools/fs/move-file-tool.js";
+import { toAbsolute } from "../../../src/adapters/tools/fs/shared.js";
+import { NAMES_NO_PATH, declareReceivedFilePaths } from "../../../src/adapters/tools/sessions/received-file-tool.js";
 import { declareSkillDraftPaths } from "../../../src/adapters/tools/skills/declare-skill-paths.js";
 
 const WD = "/tmp";
@@ -108,14 +111,15 @@ describe("T14 — 경로 선언 도구 집합과 선언 불변", () => {
     edit_file: { input: { path: "a.txt", old_string: "a", new_string: "b" }, declarer: declareEditFilePaths(WD) },
     delete_file: { input: { path: "a.txt" }, declarer: declareDeleteFilePaths(WD) },
     move_file: { input: { from: "a.txt", to: "d/b.txt" }, declarer: declareMoveFilePaths(WD) },
+    received_file: { input: { id: "x", copy_to: "d/a.zip" }, declarer: (input) => [declareReceivedFilePaths(WD)(input)].flat() },
     skill_create: { input: skillDraft, declarer: declareSkillDraftPaths(SKILLS) },
     skill_update: { input: skillDraft, declarer: declareSkillDraftPaths(SKILLS) },
   };
 
-  it("T14 이름 집합은 기존 8개에 move_file(T-1771) 하나를 더한 것과 정확히 같다 (MD-3)", () => {
-    expect(PATH_DECLARING_TOOL_NAMES).toHaveLength(9);
+  it("T14 이름 집합은 기존 8개에 move_file(T-1771)·received_file(T-2409)을 더한 것과 정확히 같다 (MD-3)", () => {
+    expect(PATH_DECLARING_TOOL_NAMES).toHaveLength(10);
     expect([...PATH_DECLARING_TOOL_NAMES].sort()).toEqual(
-      ["delete_file", "edit_file", "glob", "grep", "move_file", "read_file", "skill_create", "skill_update", "write_file"],
+      ["delete_file", "edit_file", "glob", "grep", "move_file", "read_file", "received_file", "skill_create", "skill_update", "write_file"],
     );
   });
 
@@ -166,6 +170,7 @@ describe("move_file 의 경로 선언 (T-1771)", () => {
       write_file: { path: "a", content: "c" },
       edit_file: { path: "a", old_string: "a", new_string: "b" },
       delete_file: { path: "a" },
+      received_file: { id: "x", copy_to: "d/a.zip" },
       skill_create: { name: "s", description: "d", body: "b" },
       skill_update: { name: "s", description: "d", body: "b" },
     };
@@ -175,7 +180,8 @@ describe("move_file 의 경로 선언 (T-1771)", () => {
       expect(accesses.length, name).toBeGreaterThan(0);
       for (const access of accesses) {
         expect("moved" in access, name).toBe(false);
-        expect("movedFile" in access, name).toBe(false);
+        // 받은 파일을 꺼내는 것도 검사하지 않은 내용의 쓰기다 (T-2409).
+        expect("movedFile" in access, name).toBe(name === "received_file");
       }
     }
   });
@@ -230,7 +236,7 @@ describe("T-1826 PD 경로 선언 이름은 카탈로그에서, declarer 표는 
     const fromCatalog = TOOL_CATALOG.filter((entry) => entry.security.declaresPaths).map((entry) => entry.name);
     expect([...PATH_DECLARING_TOOL_NAMES].sort()).toEqual(fromCatalog.sort());
     expect([...PATH_DECLARING_TOOL_NAMES].sort()).toEqual(
-      ["delete_file", "edit_file", "glob", "grep", "move_file", "read_file", "skill_create", "skill_update", "write_file"],
+      ["delete_file", "edit_file", "glob", "grep", "move_file", "read_file", "received_file", "skill_create", "skill_update", "write_file"],
     );
   });
 
@@ -241,5 +247,47 @@ describe("T-1826 PD 경로 선언 이름은 카탈로그에서, declarer 표는 
   it("T-1826 PD-3 선언하지 않는 도구의 declarer 가 남으면 그 이름을 담아 던진다", () => {
     expect(() => checkedDeclarers(["glob"], { glob: 1, web_fetch: 2 })).toThrow(/web_fetch/);
     expect(checkedDeclarers(["glob"], { glob: 1 })).toEqual({ glob: 1 });
+  });
+});
+
+describe("received_file 의 경로 선언 (T-2409)", () => {
+  const ID = "2026-12-28-0123456789abcdef";
+  const declare = (input: unknown, workingDir = WD) => declarePathsFor("received_file", input, { workingDir });
+
+  it("PD1 목록과 읽기는 경로가 없다 — 판정 대상이 아니다", () => {
+    for (const input of [{}, { id: ID }, { id: ID, pages: "1-3" }]) expect(declare(input)).toBeUndefined();
+  });
+
+  it("PD2 꺼내기는 그 세션 기준의 쓰기 하나이고, 부모가 링크여도 실행이 쓰는 경로와 같다", () => {
+    const root = fs.realpathSync.native(makeTempDir("sponge-received-declare-"));
+    try {
+      const at = path.join(root, "work/a.zip");
+      expect(declare({ id: ID, copy_to: "work/a.zip" }, root)).toEqual([{ path: at, mode: "write", movedFile: true, asWritten: at }]);
+      expect(declare({ id: ID, copy_to: "work/a.zip", pages: "2", offset: 1, limit: 1, text_only: true }, root)).toEqual(declare({ id: ID, copy_to: "work/a.zip" }, root));
+      fs.mkdirSync(path.join(root, "real"));
+      fs.symlinkSync(path.join(root, "real"), path.join(root, "link"));
+      expect(declare({ id: ID, copy_to: "link/a.zip" }, root)).toEqual([
+        { path: toAbsolute(root, "link/a.zip"), mode: "write", movedFile: true, asWritten: path.join(root, "link/a.zip") },
+      ]);
+    } finally {
+      cleanupDir(root);
+    }
+  });
+
+  it("PD3 읽을 수 없는 입력은 면제가 아니라 거부다", () => {
+    for (const copy_to of ["", " ", null, 3, ["a"]]) expect(declare({ id: ID, copy_to }), JSON.stringify(copy_to)).toEqual([]);
+    expect(declare({ id: ID, copyTo: "a" })).toEqual([]);
+  });
+
+  it("PD4 빠뜨린 선언은 거부이고, 이름 붙인 값만 면제한다", () => {
+    expect(pathsToJudge(undefined)).toEqual([]);
+    expect(pathsToJudge([])).toEqual([]);
+    expect(pathsToJudge(NAMES_NO_PATH)).toBeUndefined();
+  });
+
+  it("PD5 다른 경로 도구는 입력이 비어도 면제되지 않는다", () => {
+    const others = PATH_DECLARING_TOOL_NAMES.filter((name) => name !== "received_file");
+    expect(others).toHaveLength(9);
+    for (const name of others) expect(declarePathsFor(name, {}, { workingDir: WD, projectSkillsDir: "/tmp/s" }), name).not.toBeUndefined();
   });
 });

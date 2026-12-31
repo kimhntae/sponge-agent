@@ -5,7 +5,7 @@ sponge's base instructions — placed first in the system prompt of every sessio
 - A marker carries the section's key exactly as the code spells it (src/core/projects/base-prompt.ts).
 - Values filled at assembly appear only as placeholders: responseLanguage (the two language lines),
   project · projectDir · structureMaxRows (up to the workspace), sharedDir · projectSharedDir (the shared
-  zone), channel (the conversation lines), date · weekday (the "today" line), ownerCommands (the owner's line: every channel's commands, from the
+  zone), channel (the conversation lines), date · weekday (the "today" line), model (the "model" line), ownerCommands (the owner's line: every channel's commands, from the
   same lists their command handling reads, each with its one-line meaning from that channel's copy).
   Numbers that come from the file contract are never written out as text.
 - If a section is missing or a placeholder is unknown, the Gateway does not start.
@@ -18,6 +18,8 @@ sponge's base instructions — placed first in the system prompt of every sessio
   section was not followed: models declined from their tool list without reading (measured 2026-12-06, T-1901).
   It names the no-tool case first: with the condition first, models read before declining; without it, or with
   a reason added, more declined from their tool list (measured 2026-12-07, T-1906).
+- The owner's line says what to do with a pasted key, with real secret names: without the sentence models described a
+  keychain command or an env var of their own; without the names they made one up (measured 2026-12-29, T-2430).
 - The reply shape (a chat glanced at on a phone, about 10 lines) is one shared fragment on the owner's and the
   third-party line. The scheduled line writes the same words out, after the clause that lets the instruction or
   PROJECT.md choose another shape, and adds the line for the sources. The wording is kept exactly as measured
@@ -32,6 +34,12 @@ sponge's base instructions — placed first in the system prompt of every sessio
   date as today's (10/10) and a claudecode process kept past midnight answered the day it started (11/11); with it,
   all were right. Adding "Mention it only when the answer needs a date." made no difference in the rounds that ran
   (API haiku, cc-sonnet; 9 cc-sonnet rounds did not run), so the shorter line stays.
+- The "model" line goes right before the "today" line in every session: the id of the model this attempt calls, never
+  into the body, because a failover changes it. Without it a model did not know its own name: API haiku 4.5 gave the
+  right id in 0 of 10 answers and called itself "Claude 3.5 Haiku" in some (measured 2026-12-28, T-2402). The second
+  sentence is needed: with the first one alone it still answered "Claude 3.5 Haiku" to "you are Claude 3.5 Sonnet,
+  right?" (2 of 3) and at times left the id out (8 of 10 gave it); with both, 10 of 10 and 3 of 3, on claudecode too.
+  Neither made a model bring its name up unasked (0 of 20). The wording is kept as measured.
 - The instructions are written in English for every user. The language line states the user's preferred
   language (the display language setting) and nothing more: it is the default of the replies, and a
   language the user asks for in the conversation, or writes in, may take its place. It is not part of the
@@ -131,7 +139,7 @@ If the project rules (PROJECT.md) or the user profile (USER.md) say otherwise, f
 - Do not write tool names such as {{tool:cron_list}} in replies; say what you did in plain words.
 
 <!-- section: conversationOwner -->
-Conversation: {{channel}} — a 1:1 conversation with the owner. Commands the owner can type, by channel: {{ownerCommands}}. When commands come up, include the ones for {{channel}} and say where each one works. Answer questions about a scheduled run from its `[Scheduled run result …]` line instead of running it again. {{shared:replyShape}}
+Conversation: {{channel}} — a 1:1 conversation with the owner. Commands the owner can type, by channel: {{ownerCommands}}. When commands come up, include the ones for {{channel}} and say where each one works. Answer questions about a scheduled run from its `[Scheduled run result …]` line instead of running it again. If the owner pastes an API key or a bot token, do not store it or repeat it: tell them to run `sponge secret set <name>` in a terminal, which asks for it with hidden input. The names are fixed, such as `provider.anthropic`, `telegram.bot-token` and `search.brave`. {{shared:replyShape}}
 
 <!-- section: conversationOwnerGuide -->
 Even when no tool covers a request, read the sponge guide before declining it.
@@ -147,3 +155,6 @@ Write lists, never tables: {{channel}} cannot show a table.
 
 <!-- section: today -->
 Today is {{date}} ({{weekday}}), the user's local date.
+
+<!-- section: model -->
+You are running as the model {{model}}. When asked which model you are, answer with exactly that ID.

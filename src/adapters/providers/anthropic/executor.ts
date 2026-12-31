@@ -11,8 +11,9 @@ import { throwIfContextOverflow, ANTHROPIC_OVERFLOW_PATTERNS } from "../_common/
 import { buildCachedSystem, applyToolCacheControl, applyConversationCacheControl } from "./cache.js";
 import { turnWithProjectContext } from "../_common/project-context-turn.js";
 import { pictureStandIn } from "../_common/picture-stand-in.js";
+import { pdfStandIn } from "../_common/turn-pdf.js";
 import { forModelSight } from "../_common/turn-pictures.js";
-import type { TurnPicture } from "../../../contracts/sessions/turn-picture.js";
+import { PDF_MIME_TYPE, type TurnPdf } from "../../../contracts/sessions/turn-pdf.js";
 
 export type AnthropicExecutorOptions = ApiExecutorOptions & {
   /**
@@ -66,12 +67,13 @@ function logCallUsage(
 }
 
 /**
- * This turn's content: the plain string, or the user's pictures (T-2229) followed by the text — the vendor's advice is
- * to put pictures before the question about them.
+ * This turn's content: the plain string, or the user's pictures (T-2229) or PDF (T-2410) followed by the text — the
+ * vendor's advice is to put them before the question about them.
  */
-function turnContent(text: string, pictures: readonly TurnPicture[] | undefined): MessageParam["content"] {
-  if (pictures === undefined || pictures.length === 0) return text;
+function turnContent(text: string, { pictures = [], pdf }: Pick<AttemptInput, "pictures" | "pdf">): MessageParam["content"] {
+  if (pictures.length === 0 && pdf === undefined) return text;
   return [
+    ...(pdf !== undefined ? [documentBlock(pdf)] : []),
     ...pictures.map((picture): Anthropic.Messages.ImageBlockParam => ({
       type: "image",
       source: { type: "base64", media_type: picture.mimeType, data: picture.data },
@@ -80,7 +82,11 @@ function turnContent(text: string, pictures: readonly TurnPicture[] | undefined)
   ];
 }
 
-/** A message's content for the debug transcript: a picture is named by type and size, so its bytes are never written there. */
+function documentBlock(pdf: TurnPdf): Anthropic.Messages.DocumentBlockParam {
+  return { type: "document", source: { type: "base64", media_type: PDF_MIME_TYPE, data: pdf.data } };
+}
+
+/** A message's content for the debug transcript: a picture or a PDF is named by type and size, so its bytes are never written there. */
 function reportedContent(content: MessageParam["content"]): string {
   if (typeof content === "string") return content;
   return content
@@ -89,6 +95,7 @@ function reportedContent(content: MessageParam["content"]): string {
       if (block.type === "image" && block.source.type === "base64") {
         return pictureStandIn(block.source.media_type, block.source.data);
       }
+      if (block.type === "document" && block.source.type === "base64") return pdfStandIn(block.source.data);
       return JSON.stringify(block);
     })
     .join("\n");
@@ -119,13 +126,13 @@ export class AnthropicAttemptExecutor {
 
     // The history ends before this turn (`AttemptInput.history`), so the turn is appended exactly once. The variable
     // context rides on this turn only, so the system prompt and the history keep the cached prefix.
-    const turnMessage = (turn: string, pictures?: readonly TurnPicture[]): MessageParam => ({
+    const turnMessage = (turn: string, attached: Pick<AttemptInput, "pictures" | "pdf"> = {}): MessageParam => ({
       role: "user",
-      content: turnContent(turnWithProjectContext(turn, input.systemContext?.variable), pictures),
+      content: turnContent(turnWithProjectContext(turn, input.systemContext?.variable), attached),
     });
     const messages: MessageParam[] = [
       ...input.history.map((e): MessageParam => ({ role: e.role, content: e.content })),
-      turnMessage(input.turn, input.pictures),
+      turnMessage(input.turn, input),
     ];
     const turnAt = messages.length - 1;
 

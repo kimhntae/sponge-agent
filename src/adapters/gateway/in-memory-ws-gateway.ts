@@ -97,6 +97,8 @@ export type GatewayOptions = {
   isProjectRegistered?: Parameters<typeof buildGatewayMethodHandlers>[0]["isProjectRegistered"];
   /** Builds the `/skills new` turn; turns on `skill.new`. */
   skillNewTurn?: Parameters<typeof buildGatewayMethodHandlers>[0]["skillNewTurn"];
+  /** Lets `chat.send` take pictures. */
+  chatPictures?: Parameters<typeof buildGatewayMethodHandlers>[0]["chatPictures"];
   /**
    * Gateway auth token. When set, non-loopback connections must present a matching
    * authToken in the handshake to authenticate. Loopback connections (local CLI, same process) are trusted
@@ -189,6 +191,7 @@ export class InMemoryWsGateway {
           getActivity: (reasons) => this.activityOf(reasons),
           ...(options.isProjectRegistered ? { isProjectRegistered: options.isProjectRegistered } : {}),
           ...(options.skillNewTurn ? { skillNewTurn: options.skillNewTurn } : {}),
+          ...(options.chatPictures ? { chatPictures: options.chatPictures } : {}),
         }),
       ),
     );

@@ -49,7 +49,7 @@ Exit: `Ctrl+C`, `Ctrl+D`, or `/exit`. Typing just `exit` or `quit` (any case) wi
 
 If the connection to the Gateway drops, `Lost the gateway connection — reconnecting. Anything you type meanwhile is not delivered.` appears once and the CLI tries to reconnect at 1, 2, 4, 8, 16 and 30-second intervals. Once it is back, `Reconnected to the gateway.` appears and you can carry on. If it cannot reconnect within a minute, it shows `Could not reconnect to the gateway — please restart sponge chat.` and the CLI exits.
 
-A message you send with `Enter` while there is no connection (including while the Gateway is starting) stays in the input box, with `Not connected to the gateway, so the message was not sent.` above it. It is not sent on its own; press `Enter` again once connected.
+A message or a `/skills new` you send with `Enter` while there is no connection (including while the Gateway is starting) stays in the input box, with `Not connected to the gateway, so the message was not sent.` above it. It is not sent on its own; press `Enter` again once connected.
 
 If it reconnects but cannot rejoin the conversation, you get `Reconnected, but could not rejoin the conversation — <cause>. Please restart sponge chat.`
 
@@ -131,13 +131,15 @@ The `[MM-DD HH:mm · scheduled result]` at the start of each entry in the missed
 
 ### `⚠` warning — provider fallback
 
-If `⚠` is placed before the model name and the color changes, it means **the first model tried failed and a different model answered**.
-When the primary provider enters cooldown because of a billing limit, rate limit, authentication error, or similar, the next candidate is used automatically.
+If `⚠` is placed before the model name and the color changes, it means **a model other than the intended one (the model picked with `/model`, or the default model) answered**.
+The next candidate is used automatically when the intended model fails this time, or is skipped because it is in cooldown after an earlier billing limit, rate limit, authentication error, or similar.
 
 The name shown then is not the model you picked with `/model` but **the model that actually produced the answer**.
 If you think "the answer quality seems different than usual", check this indicator first.
 
-The warning is updated **per run** — it disappears automatically once the next question is handled in one pass by the normal model.
+Besides this indicator, the conversation gets a one-line notice once when another model starts answering and once when the intended model answers again → [09-troubleshooting.md](09-troubleshooting.md)
+
+The warning is updated **per run** — it disappears automatically once the intended model answers again.
 Nothing is shown normally.
 
 ---
@@ -353,9 +355,9 @@ Commands for **creating and approving** skills. If `/skill-name` above is execut
 
 | Subcommand | Action |
 |--------|------|
-| `/skills` | **Skill picker** — lists active skills and drafts awaiting approval (`✎ draft`) with descriptions. Move with ↑↓, select with Enter, close with Esc. **For an active skill, Enter fills `/name ` into the input box** (continue typing extra text and press Enter to run), and for a draft (marked `✎ draft` and in a different color) it shows the source text and the approve command. A skill folder that is off because it has no approval record gets a `⚠ needs approval` marker (same criterion as `/skills list`). To view the source, use `/skills show <name>`. Below them is the **Built-in skills** section, which holds the bundled skills and where Space turns a skill on or off ([06-skills.md](06-skills.md#turning-bundled-skills-on-and-off)). If it is not a terminal (a pipe, etc.) or there are no skills, a text list is used instead |
-| `/skills list` | List of active skills + drafts awaiting approval (text). Bundled skills that are off or lack a requirement are shown too, with the reason |
-| `/skills show <name>` | View a skill's body — drafts first, otherwise the active skill, otherwise a shared or bundled skill the list shows (read-only header, no approve hint) (the output shows the tier) |
+| `/skills` | **Skill picker** — lists active skills and drafts awaiting approval (`✎ draft`) with descriptions. Move with ↑↓, select with Enter, close with Esc. **For an active skill, Enter fills `/name ` into the input box** (continue typing extra text and press Enter to run), and for a draft (marked `✎ draft` and in a different color) it shows the source text and the approve command. A skill folder that is off because it has no approval record gets a `⚠ needs approval` marker (same criterion as `/skills list`). An approved project skill that lacks a required program or environment variable gets a `⚠ needs setup` marker, and moving the cursor onto it shows what is missing below the list. To view the source, use `/skills show <name>`. Below them is the **Built-in skills** section, which holds the bundled skills and where Space turns a skill on or off ([06-skills.md](06-skills.md#turning-bundled-skills-on-and-off)). If it is not a terminal (a pipe, etc.) or there are no skills, a text list is used instead |
+| `/skills list` | List of active skills + drafts awaiting approval (text). Bundled skills that are off or lack a requirement, or that are replaced by a user or project skill that lacks one, are shown too, with the reason. A project or shared skill that lacks a required program or environment variable has a `⚠` line saying what is missing |
+| `/skills show <name>` | View a skill's body — drafts first, otherwise the active skill, otherwise a shared or bundled skill the list shows (read-only header, no approve hint) (the output shows the tier). For a bundled skill that is off or lacks a requirement, or a project or shared skill that lacks a requirement, it also says that it is not in use and why |
 | `/skills new <name> [purpose]` | The agent writes a draft based on the conversation so far. Text after the name is passed along as what the skill is for (e.g. `/skills new deploy-check a skill that runs health checks before a deploy`) |
 | `/skills approve <name>` | **Promote the draft to an active skill** — the list of currently approved skills (the same text as `/skills list`) follows. Approving with the Telegram [Approve] button shows it too |
 | `/skills approve <name> --user` | Approve and raise it to user level so other projects can use it too |
@@ -408,6 +410,7 @@ so that there is no path at all for contaminated content to induce removal of a 
 | `Esc` `Esc` (while idle, twice within 2 seconds) | Clear the input line |
 | `Tab` | Accept the slash command autocomplete |
 | `!<command>` | Run a local shell command (e.g. `!ls -la`) |
+| `Backspace` (at the start of the input line) | Remove the picture attached last |
 | `Ctrl+C` / `Ctrl+D` | Exit the REPL |
 
 If you paste a single line that ends with a newline, it is sent right away as if you had pressed Enter. A multi-line paste (a newline in the middle) goes into the input box as it is.
@@ -419,6 +422,17 @@ When you start input with `/`, command candidates are shown as autocomplete sugg
 Built-in commands with subcommands show their form where you type. In the suggestion list the selected row carries the form before the description, as in `/project [list|use <name>|…]`, and after you type a space following the name (`/project `) one line with the form and the description stays under the input box. On a narrow terminal the end is cut to fit — the full forms are in `/help`.
 
 If you get a built-in command's name wrong by one letter (`/proejct delete`), it is not sent to the agent: you see `There is no '/proejct' command — did you mean /project?`, and the input box is filled with `/project delete`, where only the name is corrected. Press `Enter` once more to run it. If an active skill has that name, or the name is shorter than four letters, it goes to the agent as typed.
+
+### Sending pictures
+
+Drag a PNG or JPEG file onto the terminal window, or paste its path, and the input box shows a `📎 file name` line instead of the path. Send it with your text, or send the picture alone, with `Enter`. The sent line stays as `[1 picture] your text`.
+
+- It becomes an attachment only when **everything** you pasted is the path of an existing image file (an absolute path or `~/…`). Several files can be dropped at once. A path you type, a path inside a sentence, and a path dropped after a `!` command stay as text.
+- Up to 10 pictures at a time, 5 MB each. A file over a limit, or one that is not PNG or JPEG, is not attached and you are told why. sponge does not shrink pictures for you.
+- To remove one, press `Backspace` at the start of the input line. `Esc` twice clears both the text and the pictures.
+- A built-in command such as `/clear` and a `!` command leave the pictures where they are. A `/name` that calls a skill is a message to the agent, so the pictures go with it.
+- Pictures are taken only in a conversation you type in yourself. Elsewhere you are told that only the text was run.
+- Pasting a picture from the clipboard, webp, heic and gif are not supported. What happens with a provider or model that takes no pictures, and how long pictures are kept, is the same as in [05-telegram.md](05-telegram.md#showing-photos).
 
 ### Approval dialog keys
 

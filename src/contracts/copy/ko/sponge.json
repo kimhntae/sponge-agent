@@ -1,6 +1,6 @@
 {
-  "help": "Usage: sponge <command>\n\nCommands:\n  chat              Gateway를 자동으로 시작하고 CLI REPL에 연결합니다\n  setup             설치 위자드를 실행합니다 (API 키 · 모델 · 채널 · Gateway 실행 방식)\n  security audit    보안 감사를 실행합니다 (fs·gateway·config·hook 검사)\n                    플래그: --json, --how-to-fix\n  doctor            설정 파일의 틀린 항목·읽지 못하는 파일·없는 도구 이름·실행 중인 Gateway 의 문제를 점검하고 고칠 방법을 알려 줍니다 (읽기만)\n  project new <name> [설명…]\n                    새 프로젝트를 바로 만듭니다 — 묻지 않으며, 이름 뒤 글은 설명이 됩니다\n  gateway <status|start|stop|restart>\n                    Gateway 상태(실행 방식 · 남아 있는 사유)를 보거나 시작·종료·재시작합니다\n  gateway <install|uninstall>\n                    Gateway를 OS 서비스로 등록·제거합니다 — 상시 모드 (launchd · systemd --user)\n  --version, -v     빌드 버전을 한 줄로 보여 주고 끝납니다 (설치본은 0.1.0 같은 버전, 소스 폴더는 커밋이 붙은 값)\n\nEnvironment:\n  PORT               Gateway 포트 (기본값: 3000)\n{{providerEnvLines}}\nConfig:\n  {{configFile}}  위자드 저장 설정 파일\n",
-  "providerEnvLine": "{{name}} API 키 (설정 파일에 없을 때)",
+  "help": "Usage: sponge <command>\n\nCommands:\n  chat              Gateway를 자동으로 시작하고 CLI REPL에 연결합니다\n  setup             설치 위자드를 실행합니다 (API 키 · 모델 · 채널 · Gateway 실행 방식)\n  secret <set|list|rm>\n                    API 키·봇 토큰을 가려진 입력으로 받아 보관하고, 목록을 보거나 지웁니다\n  security audit    보안 감사를 실행합니다 (fs·gateway·config·hook 검사)\n                    플래그: --json, --how-to-fix\n  doctor            설정 파일의 틀린 항목·읽지 못하는 파일·없는 도구 이름·실행 중인 Gateway 의 문제를 점검하고 고칠 방법을 알려 줍니다 (읽기만)\n  project new <name> [설명…]\n                    새 프로젝트를 바로 만듭니다 — 묻지 않으며, 이름 뒤 글은 설명이 됩니다\n  gateway <status|start|stop|restart>\n                    Gateway 상태(실행 방식 · 남아 있는 사유)를 보거나 시작·종료·재시작합니다\n  gateway <install|uninstall>\n                    Gateway를 OS 서비스로 등록·제거합니다 — 상시 모드 (launchd · systemd --user)\n  --version, -v     빌드 버전을 한 줄로 보여 주고 끝납니다 (설치본은 0.1.0 같은 버전, 소스 폴더는 커밋이 붙은 값)\n\nEnvironment:\n  PORT               Gateway 포트 (기본값: 3000)\n{{providerEnvLines}}\nConfig:\n  {{configFile}}  위자드 저장 설정 파일\n",
+  "providerEnvLine": "{{name}} API 키 (보관한 값도 설정 파일의 값도 없을 때)",
   "entry": {
     "unknownCommand": "[sponge] 알 수 없는 명령: {{command}}\n\n",
     "setupNeeded": "[sponge] 설정이 필요합니다. 설치 위자드를 시작합니다...\n\n",
@@ -29,7 +29,8 @@
     "noResponse": "Gateway가 {{seconds}}초 안에 응답하지 않았습니다",
     "stuck": "실행 중인 Gateway(pid {{pid}})가 종료되지 않았습니다",
     "resumeFailed": "[sponge] ⚠ owner 확인 뒤 Gateway 를 다시 켜지 못했습니다: {{message}}\n  다시 켜려면: sponge gateway start\n",
-    "unsupported": "이 플랫폼은 서비스 등록을 지원하지 않습니다"
+    "unsupported": "이 플랫폼은 서비스 등록을 지원하지 않습니다",
+    "secretListUnreadable": "[sponge] 비밀 값 보관 목록을 읽지 못해 설치 위자드를 시작하지 않습니다 ({{reason}}).\n  보관한 키를 다시 묻거나 덮어쓰지 않으려는 것입니다. 파일을 고친 뒤 다시 실행하세요. 더 새 버전이 쓴 파일이면 그 버전으로 실행하세요.\n"
   },
   "gateway": {
     "usage": "Usage: sponge gateway <status|start|stop|restart|install|uninstall>\n  status      실행 방식·실행 여부·남아 있는 사유·로그 경로를 보여줍니다\n  start       Gateway를 시작합니다 (등록된 서비스가 있으면 서비스로)\n  stop        실행 중인 Gateway를 종료합니다\n  restart     종료를 확인한 뒤 다시 시작합니다\n  install     Gateway를 OS 서비스로 등록하고 시작합니다 — 상시 모드 (macOS launchd · Linux systemd --user)\n  uninstall   등록한 서비스를 중지하고 제거합니다 — 세션 모드로 돌아갑니다\n              다른 데이터 폴더의 서비스가 등록돼 있으면 install·uninstall 은 알리고 멈춥니다 — 그래도 바꾸려면 --force\n",
@@ -164,7 +165,7 @@
       "revived": "  · 비정상 종료 시 OS가 되살립니다. `sponge gateway stop`으로 끈 것은 되살리지 않습니다. 설정 오류로 뜨지 못하면 Linux는 되살리지 않고 macOS는 1분에 한 번만 다시 시도합니다.",
       "macLogin": "  · macOS는 로그인 시 자동 시작됩니다 (LaunchAgent — 부팅 후 로그인 전에는 뜨지 않음).",
       "linuxLinger": "  · 로그인 없이 부팅 시 시작하려면 `loginctl enable-linger $USER`를 한 번 실행하세요.",
-      "apiKeys": "  · API 키는 서비스에 전달되지 않습니다. `sponge setup`이 저장한 {{configFile}}의 키만 쓰입니다.",
+      "apiKeys": "  · API 키는 서비스에 전달되지 않습니다. `sponge setup`이나 `sponge secret set`으로 보관한 키와 {{configFile}}에 남은 키만 쓰입니다.",
       "bootFailureLog": "  · 부트 실패 로그: {{path}}",
       "reinstall": "  · node 경로(nvm 등)나 설치 위치가 바뀌거나 sponge를 업데이트하면 `sponge gateway install`을 다시 실행해 서비스 정의를 갱신하세요.",
       "notResponding": "[sponge] 서비스를 등록했지만 Gateway가 {{seconds}}초 안에 응답하지 않았습니다.\n  · 부트 실패 로그: {{logPath}}\n  · 등록을 되돌리려면: sponge gateway uninstall\n",

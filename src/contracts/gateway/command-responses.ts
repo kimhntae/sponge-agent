@@ -8,7 +8,8 @@
  * a wrong number reads as 0, a wrong entry is left out and a wrong list reads as empty — the same leniency the
  * screens had when they read the fields unchecked, now without passing a wrong shape inward.
  */
-import type { BuiltinSkillItem } from "../skills/builtin-admin.js";
+import type { BuiltinSkillItem, MissingNames } from "../skills/builtin-admin.js";
+import type { UnmetSkill, UnusedBuiltinState } from "../skills/draft-admin.js";
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { isRecord } from "../parse.js";
@@ -196,8 +197,11 @@ export function parseSessionCompactResponse(
  */
 export function parseChatSendResponse(payload: unknown): {
   readonly runId?: string;
+  /** How many of the request's pictures the run got; absent from a Gateway that does not take pictures (T-2395). */
+  readonly pictures?: number;
   readonly blocked?:
     | { readonly kind: "project-deleted" | "skill-turned-off"; readonly text: string }
+    | { readonly kind: "pictures-owner-only"; readonly text?: string }
     | {
         readonly kind: "default-model-mismatch";
         readonly savedProfileId: string;
@@ -207,8 +211,13 @@ export function parseChatSendResponse(payload: unknown): {
 } {
   const record = recordOf(payload);
   const runId = typeof record["runId"] === "string" ? { runId: record["runId"] } : {};
-  if (record["ok"] !== false) return runId;
+  const count = record["pictures"];
+  const pictures = typeof count === "number" && Number.isInteger(count) && count >= 0 ? { pictures: count } : {};
+  if (record["ok"] !== false) return { ...runId, ...pictures };
   const { text, reason } = record;
+  if (reason === "pictures-owner-only") {
+    return { ...runId, blocked: { kind: reason, ...(typeof text === "string" && text !== "" ? { text } : {}) } };
+  }
   if ((reason === "project-deleted" || reason === "skill-turned-off") && typeof text === "string") {
     return { ...runId, blocked: { kind: reason, text } };
   }
@@ -276,13 +285,28 @@ export function parseSessionHistoryResponse(payload: unknown): {
   return entries;
 }
 
+const UnusedBuiltinStateSchema = Type.Object({
+  enabled: Type.Boolean(),
+  missingBins: Type.Array(Type.String()),
+  missingEnvs: Type.Array(Type.String()),
+});
+
 /**
  * `skill.show` answer. `tier` is kept only as a string (the screen reads an unknown tier as a draft); `content`
  * reads as text — missing or null is empty, any other value is its string form, as the screens showed it.
+ * `unused` (why the skill is not in use) is left out when its shape is wrong.
  */
-export function parseSkillShowResponse(payload: unknown): { readonly tier?: string; readonly content: string } {
-  const { tier, content } = recordOf(payload);
-  return { ...(typeof tier === "string" ? { tier } : {}), content: String(content ?? "") };
+export function parseSkillShowResponse(payload: unknown): {
+  readonly tier?: string;
+  readonly content: string;
+  readonly unused?: UnusedBuiltinState;
+} {
+  const { tier, content, unused } = recordOf(payload);
+  return {
+    ...(typeof tier === "string" ? { tier } : {}),
+    content: String(content ?? ""),
+    ...(Value.Check(UnusedBuiltinStateSchema, unused) ? { unused } : {}),
+  };
 }
 
 /**
@@ -305,9 +329,20 @@ export function parseSkillApproveResponse(payload: unknown): {
 const stringsOf = (value: unknown): string[] =>
   Array.isArray(value) ? (value as unknown[]).filter((item): item is string => typeof item === "string") : [];
 
+const MissingNamesSchema = Type.Object({
+  missingBins: Type.Array(Type.String()),
+  missingEnvs: Type.Array(Type.String()),
+});
+
+/** What the skill replacing a bundled one lacks; nothing when the field is missing (an older Gateway), misshapen or empty. */
+function readShadowUnmet(raw: unknown): { readonly shadowUnmet?: MissingNames } {
+  if (!Value.Check(MissingNamesSchema, raw) || raw.missingBins.length + raw.missingEnvs.length === 0) return {};
+  return { shadowUnmet: { missingBins: raw.missingBins, missingEnvs: raw.missingEnvs } };
+}
+
 /** One bundled skill's state as `skill.list` and `skill.setEnabled` send it; `undefined` without a name and a state. */
 function readBuiltinSkill(raw: unknown): BuiltinSkillItem | undefined {
-  const { name, description, enabled, missingBins, missingEnvs, shadowedBy } = recordOf(raw);
+  const { name, description, enabled, missingBins, missingEnvs, shadowedBy, shadowUnmet } = recordOf(raw);
   if (typeof name !== "string" || name === "" || typeof enabled !== "boolean") return undefined;
   return {
     name,
@@ -315,7 +350,7 @@ function readBuiltinSkill(raw: unknown): BuiltinSkillItem | undefined {
     enabled,
     missingBins: stringsOf(missingBins),
     missingEnvs: stringsOf(missingEnvs),
-    ...(shadowedBy === "project" || shadowedBy === "user" ? { shadowedBy } : {}),
+    ...(shadowedBy === "project" || shadowedBy === "user" ? { shadowedBy, ...readShadowUnmet(shadowUnmet) } : {}),
   };
 }
 
@@ -324,6 +359,23 @@ export function parseBuiltinSkills(payload: unknown): BuiltinSkillItem[] {
   const { builtin } = recordOf(payload);
   if (!Array.isArray(builtin)) return [];
   return (builtin as unknown[]).map(readBuiltinSkill).filter((item): item is BuiltinSkillItem => item !== undefined);
+}
+
+const UnmetSkillSchema = Type.Object({
+  name: Type.String({ minLength: 1 }),
+  source: Type.Union([Type.Literal("project"), Type.Literal("user")]),
+  missingBins: Type.Array(Type.String()),
+  missingEnvs: Type.Array(Type.String()),
+});
+
+/**
+ * The `unmet` list of a `skill.list` answer. Empty when a Gateway older than the field answers; an item of another
+ * shape is left out.
+ */
+export function parseUnmetSkills(payload: unknown): UnmetSkill[] {
+  const { unmet } = recordOf(payload);
+  if (!Array.isArray(unmet)) return [];
+  return (unmet as unknown[]).filter((item): item is UnmetSkill => Value.Check(UnmetSkillSchema, item));
 }
 
 /** `skill.setEnabled` answer: the switched skill, or `undefined` when the answer carries no readable state. */

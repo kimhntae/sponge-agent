@@ -50,6 +50,11 @@ async function modelsOf(
   if (descriptor.modelListing !== "live" || !listModels || credential === undefined || credential === "") {
     return withAddedModels(id, staticFallback, added, settings);
   }
+  if (typeof credential === "object") {
+    // The stored key cannot be read now: nothing is asked, and what was listed before stands.
+    onListFailed?.(id, { reason: "auth" });
+    return withAddedModels(id, fallback, added, settings);
+  }
   const endpoint = providerEndpoint(id, settings);
   const listed = await listModels({
     providerId: id,
@@ -123,8 +128,10 @@ export function createProfileFetcher(options: {
   env: SpongeEnv;
   configPath: string;
   logger?: StructuredLogger;
+  /** The key a provider has now. Without it the one read at start is used. */
+  currentKey?: (id: ProviderId) => Promise<ProviderCredential | undefined>;
 }): FetchProfiles {
-  const { env, configPath, logger } = options;
+  const { env, configPath, logger, currentKey } = options;
   return async (request = {}, onListFailed) => {
     const localOnly = request.only === "local";
     const unlisted = new Set<string>();
@@ -133,11 +140,14 @@ export function createProfileFetcher(options: {
       onListFailed?.(id);
     };
     const results = await Promise.all(
-      modelListOrder().map((id) => {
+      modelListOrder().map(async (id) => {
         const descriptor = providerDescriptor(id);
-        if (localOnly && !isLocalModelServer(descriptor)) return Promise.resolve([]);
-        const credential = credentialFor(descriptor, env.providers);
-        if (credential === undefined) return Promise.resolve([]);
+        if (localOnly && !isLocalModelServer(descriptor)) return [];
+        const atStart = credentialFor(descriptor, env.providers);
+        // Only a provider registered at start can run, so one that got its first key later is not listed.
+        if (atStart === undefined) return [];
+        const credential = currentKey === undefined || descriptor.keyEnvName === null ? atStart : await currentKey(id);
+        if (credential === undefined) return [];
         return modelsOf(id, credential, env.providerModels[id], env.providerSettings, request.previous, logger, failed);
       }),
     );

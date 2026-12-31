@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { CATALOGS } from "../../../src/contracts/copy/catalogs.js";
 import { spongeText } from "../../../src/entrypoints/sponge/sponge-text.js";
 import { HANGUL } from "../../helpers/copy-leaves.js";
 
@@ -26,6 +27,17 @@ const T137_PROVIDERS = [
   ["MINIMAX_API_KEY", "MiniMax"],
   ["KIMI_API_KEY", "Kimi Coding"],
 ] as const;
+/** T-2433: the env line names the stored value too, since the store is read first. One line per keyed provider in the baseline. */
+const T2433_KEY_ORDER = [
+  ["(설정 파일에 없을 때)", "(보관한 값도 설정 파일의 값도 없을 때)"],
+  ["(used when the config file has none)", "(used when none is stored and the config file has none)"],
+] as const;
+function withKeyOrder(help: string): string {
+  const [old, now] = T2433_KEY_ORDER.find(([was]) => help.includes(was))!;
+  expect(help.split(old)).toHaveLength(4);
+  return help.replaceAll(old, now);
+}
+
 function withT137Lines(help: string): string {
   const lines = help.split("\n");
   const at = lines.findIndex((l) => l.startsWith("  GOOGLE_API_KEY "));
@@ -126,14 +138,35 @@ function withHowToFix(help: string, locale: "ko" | "en"): string {
 /** The path the baseline render printed — passing it keeps the letter-for-letter comparison (T-368). */
 const BASELINE_CONFIG_FILE = "~/.sponge/config/sponge.config.json";
 
+/** T-2430 added `secret` right before `security audit`. */
+const T2430_SECRET = {
+  ko: "API 키·봇 토큰을 가려진 입력으로 받아 보관하고, 목록을 보거나 지웁니다",
+  en: "Stores API keys and bot tokens with hidden input, lists them, or removes one",
+} as const;
+function withSecret(help: string, locale: "ko" | "en"): string {
+  const lines = help.split("\n");
+  const at = lines.findIndex((l) => l.startsWith("  security audit "));
+  expect(at).toBeGreaterThan(0);
+  return [...lines.slice(0, at), "  secret <set|list|rm>", `${" ".repeat(20)}${T2430_SECRET[locale]}`, ...lines.slice(at)].join("\n");
+}
+
 describe("T-130 sponge 도움말 렌더", () => {
-  it("C-38 help 렌더 결과 = 기준값 copy (ko·en) + T-137 provider 5줄 + T-149 2줄 + T-331 project new 두 줄 + T-1201 doctor 한 줄 + T-2117 --version 한 줄 + T-2329 플래그 이름", () => {
+  it("C-38 help 렌더 결과 = 기준값 copy (ko·en) + T-137 provider 5줄 + T-149 2줄 + T-331 project new 두 줄 + T-1201 doctor 한 줄 + T-2117 --version 한 줄 + T-2329 플래그 이름 + T-2430 secret 두 줄 + T-2433 키 순서", () => {
     expect(spongeText("ko").help(BASELINE_CONFIG_FILE)).toBe(
-      withHowToFix(withVersion(withDoctor(withProjectNew(withT137Lines(baseline.copy.ko.help), "ko"), "ko"), "ko"), "ko"),
+      withSecret(withHowToFix(withVersion(withDoctor(withProjectNew(withT137Lines(withKeyOrder(baseline.copy.ko.help)), "ko"), "ko"), "ko"), "ko"), "ko"),
     );
     expect(spongeText("en").help(BASELINE_CONFIG_FILE)).toBe(
-      withHowToFix(withVersion(withDoctor(withProjectNew(withT137Lines(baseline.copy.en.help), "en"), "en"), "en"), "en"),
+      withSecret(withHowToFix(withVersion(withDoctor(withProjectNew(withT137Lines(withKeyOrder(baseline.copy.en.help)), "en"), "en"), "en"), "en"), "en"),
     );
+  });
+
+  it("N11 환경 변수 줄은 보관한 값과 설정 다음이고, 서비스 안내는 설정 파일의 키만 쓴다고 하지 않는다 (T-2433)", () => {
+    for (const locale of ["ko", "en"] as const) {
+      const copy = CATALOGS[locale].sponge;
+      expect(copy.providerEnvLine).toMatch(locale === "ko" ? /보관한 값.*설정 파일/ : /stored.*config file/);
+      const line = JSON.stringify(copy).match(/[^·•"]*sponge secret set[^"]*configFile[^"]*/)?.[0] ?? "";
+      expect(line).toContain("sponge setup");
+    }
   });
 
   it("T-2329 C12 도움말에 옛 플래그 이름이 없다 (ko·en)", () => {

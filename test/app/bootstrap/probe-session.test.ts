@@ -29,6 +29,7 @@ import { readableManifest, makeSandboxOptions } from "../../helpers/sandbox-opti
 import { normalizeStoreSessionKey } from "../../../src/core/routing/session-key.js";
 import { requiredExecutorDeps } from "../../helpers/session-executor-deps.js";
 import { testApprovalsFileFor } from "../../helpers/skill-approvals.js";
+import { seedDraft } from "../../helpers/skill-draft-seed.js";
 
 const KEY = normalizeStoreSessionKey("project:stocks:cron:dry-run");
 const OTHER_KEY = normalizeStoreSessionKey("project:stocks:cli:main");
@@ -65,6 +66,7 @@ function makeHarness(extra: Partial<Parameters<typeof createSessionAwareExecutor
   const shellManager = {
     getOrCreate: () => fakeShell,
     consumeBoundaryRestart: () => false,
+    consumeWithdrawnRestart: () => false,
     consumeEndedRestart: () => false,
     consumeClosedRestart: () => false,
     // A command approved "once" runs as its own process.
@@ -93,6 +95,7 @@ function makeHarness(extra: Partial<Parameters<typeof createSessionAwareExecutor
       homeDir: BOUNDARY_ROOT,
       spongeDataDir: path.join(BOUNDARY_ROOT, ".sponge"),
       gatewayPort: 39217,
+      mcpPort: 39218,
       guideDir: null,
       bundledSkillsDir: null,
       developerCacheFile: null,
@@ -117,7 +120,7 @@ function makeHarness(extra: Partial<Parameters<typeof createSessionAwareExecutor
     channelDrawsTables: () => false,
     ownerCommands: [],
   });
-  const service = new SkillDraftService({ eligibleSkills: async () => [], locale: "ko", draftStore, skillsRootFor: () => skillsRoot });
+  const service = new SkillDraftService({ eligibleSkills: async () => [], unmetSkills: async () => [], unusedBuiltin: async () => undefined, locale: "ko", draftStore, skillsRootFor: () => skillsRoot });
   return { bundle, draftStore, service };
 }
 
@@ -282,7 +285,7 @@ describe("프로브 run 중 MCP 컨텍스트 (D1)", () => {
     const h = makeHarness({ skillLoader: briefingLoader });
     const metadata = JSON.stringify({ sponge: { requires: { bins: ["echo"] } } });
     const content = `---\nname: briefing\ndescription: t\nmetadata: ${metadata}\n---\n\n본문\n`;
-    h.draftStore.writeDraft(skillsRoot, "briefing", content);
+    seedDraft(skillsRoot, "briefing", content);
     const approved = h.service.approve(KEY, "briefing");
     if (!approved.ok) throw new Error(`approve failed: ${JSON.stringify(approved.error)}`);
     appendFileSync(skillFileIn(skillsRoot, "active", "briefing"), "추가\n");
@@ -475,7 +478,7 @@ describe("사전 점검이 스킬 본문 뒤의 막힌 도구를 잡는다 (SV-0
       },
       config: {},
       logger,
-      shellManager: { getOrCreate: () => fakeShell, consumeBoundaryRestart: () => false, consumeEndedRestart: () => false, consumeClosedRestart: () => false } as unknown as PersistentShellManager,
+      shellManager: { getOrCreate: () => fakeShell, consumeBoundaryRestart: () => false, consumeWithdrawnRestart: () => false, consumeEndedRestart: () => false, consumeClosedRestart: () => false } as unknown as PersistentShellManager,
       permissionGate: new BashPermissionGate({ logger }),
       draftStore: new SkillDraftStore({ approvalsFileFor: testApprovalsFileFor }),
       skillLoader: { findEligibleSkill: async (name: string) => (name === "news" ? skill : undefined) } as never,

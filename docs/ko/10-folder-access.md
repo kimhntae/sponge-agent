@@ -169,8 +169,8 @@ Telegram 버튼이 `한 번`·`이 세션`·`영구`·`이 세션·폴더`·`영
 - **폴더 전체** 선택지는 열어도 되는 폴더일 때만 나옵니다. 다음 경우에는 없습니다 — 파일 삭제 도구의 요청 · 홈 폴더 바로 아래 파일 · 홈 폴더와 그
   상위 · 비밀·설정이 든 폴더(쓰기) · 요청한 것이 이미 폴더 자신일 때(그 승인이 곧 폴더 전체) · 아직 없는 폴더 · 한 요청의 경로들이 서로 다른 폴더에 있을 때. **한 번**에는
   폴더 선택지가 없습니다. 쓰기 승인은 삭제도 포함하므로, bash 의 `rm` 처럼 쓰기로 보이는 명령의 창에는 폴더 선택지가 보일 수 있습니다.
-- 승인하면 커널 샌드박스(macOS·Linux)까지 실제로 열립니다. bash 셸은 경계가 바뀌면 새로 뜨며, 그 결과 앞에
-  `[shell restarted — the access boundary changed, so cwd and environment variables were reset]` 한 줄(영어)이 붙습니다.
+- 승인하면 커널 샌드박스(macOS·Linux)까지 실제로 열립니다. bash 셸은 경계가 바뀌면(승인·해제) 다음 명령 때 새로 뜨고 옛 셸에서 띄운 배경 프로세스는 끝나며, 그 결과 앞에
+  `[shell restarted — the access boundary changed, so cwd and environment variables were reset and background processes started in the old shell were ended]` 한 줄(영어)이 붙습니다.
 - bash에서 **한 번**을 고르면 그 명령만 별도 셸에서 실행됩니다 — 앞서 `export`한 환경변수나 셸 함수는 그 명령에 없습니다.
 - **영구**는 소유자가 직접 대화하는 세션(CLI, Telegram 소유자 DM)에서만 보입니다. Telegram 버튼은 소유자만 누를 수 있습니다.
 - 예약 실행(cron)처럼 승인 창을 띄울 곳이 없는 실행은 밖 경로를 **거부**합니다. 예약 작업이 밖 폴더를 써야 하면 미리 영구 승인을

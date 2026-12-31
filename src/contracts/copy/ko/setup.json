@@ -1,5 +1,6 @@
 {
   "keptSecret": "설정됨 — 그대로 두려면 Enter",
+  "keptUnreadable": "보관됨 — 지금은 읽지 못함 (그대로 두려면 Enter)",
   "typing": "(입력 중...)",
   "notSet": "(미설정)",
   "editHint": "[e] 수정",
@@ -12,6 +13,7 @@
     "channel": "채널 설정",
     "runmode": "실행 방식",
     "restart": "실행 방식",
+    "secretplace": "키 보관",
     "review": "설정 확인"
   },
   "welcomeHint": "Enter로 설정 시작  ·  Esc / Ctrl+C로 취소",
@@ -136,6 +138,32 @@
     "restart": "재시작",
     "keep": "그대로 두기"
   },
+  "secretPlace": {
+    "title": "키를 보관할 자리",
+    "hint": "↑↓로 선택, Enter로 다음, Esc로 이전",
+    "names": "보관할 키: {{names}}",
+    "leavesConfig": "저장하면 이 자리에 보관하고, 설정 파일에 있던 키는 지웁니다.",
+    "olderVersion": "보관한 뒤 예전 버전의 sponge 로 돌아가면 키를 다시 넣어야 합니다.",
+    "description": {
+      "keychain": "macOS 가 암호화해 보관합니다 (권장).",
+      "file": "데이터 폴더의 전용 파일에 둡니다. 이 계정만 읽을 수 있습니다."
+    },
+    "keychainUnavailable": "macOS 에서만 고를 수 있습니다.",
+    "fileWarning": "암호화하지 않은 평문 파일입니다. 백업이나 동기화에 그대로 들어갑니다.",
+    "failed": {
+      "notStorable": "{{name}} 값에 공백·줄바꿈이나 쓸 수 없는 글자가 있거나 너무 깁니다. 키만 다시 복사해 넣어 주세요. 설정은 바뀌지 않았습니다.",
+      "storeFailed": "{{name}} 값을 보관하지 못했습니다 ({{reason}}). 설정 파일은 바뀌지 않았습니다. 다시 시도하거나 다른 자리를 고르세요.",
+      "listUnreadable": "보관 목록을 읽지 못했습니다 ({{reason}}). 바뀐 것은 없습니다.",
+      "alreadySaved": " 먼저 보관된 값은 이미 쓰입니다: {{names}}"
+    },
+    "leftover": {
+      "unreadable": "[sponge] ⚠ 보관한 값을 읽지 못해 옮기지 않고 그대로 두었습니다: {{names}}\n  키체인이 잠겨 있으면 푼 뒤 sponge setup 을 다시 실행하세요.\n",
+      "not_storable": "[sponge] ⚠ 보관할 수 없는 글자가 있어 설정 파일에 그대로 두었습니다: {{names}}\n  키를 새로 복사해 넣으세요: sponge secret set <이름>\n",
+      "changed_meanwhile": "[sponge] ⚠ 설정하는 동안 설정 파일의 값이 바뀌어 그 값을 지우지 않았습니다: {{names}}\n  보관한 값이 있으면 그것이 먼저 쓰입니다. 정리하려면 sponge setup 을 다시 실행하세요.\n",
+      "old_copy": "[sponge] ⚠ 예전에 보관한 자리의 값은 지우지 못했습니다: {{names}}\n  그 값은 이제 쓰이지 않습니다.\n",
+      "not_removed": "[sponge] ⚠ 보관한 값을 지우지 못해 계속 쓰입니다: {{names}}\n  다시 지우려면: sponge secret rm <이름>\n"
+    }
+  },
   "review": {
     "title": "설정 확인",
     "hint": "Enter로 저장하고 적용, Esc로 이전",
@@ -150,6 +178,8 @@
     "channelsLabel": "채널:",
     "webSearchLabel": "웹 검색:",
     "skillsOffLabel": "끈 스킬:",
+    "unreadableLabel": "못 읽은 키:",
+    "unreadable": "{{names}} (보관한 값을 그대로 둡니다)",
     "runMode": "실행 방식",
     "willRestart": "재시작합니다",
     "willKeep": "그대로 둡니다 (새 설정은 재시작 후 반영)",

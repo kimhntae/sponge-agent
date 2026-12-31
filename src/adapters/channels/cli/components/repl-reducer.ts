@@ -61,6 +61,7 @@ export type Modal =
 import type { RunningSystemJob, SystemJobActivityPayload } from "../../../../contracts/gateway/system-job-activity.js";
 import type { CliText } from "../cli-text.js";
 import type { ChatSendRejection, ConversationChange } from "../ws-repl-client.js";
+import { shownLine, type Outgoing } from "../outgoing.js";
 
 /** Per-conversation status values a conversation change knows (T-1228). An absent field is left as shown. */
 export type ConversationIndicators = {
@@ -116,12 +117,19 @@ export type ReplState = {
   /** Peak context occupancy of the last run (input + cache tokens). */
   contextOccupied: number | null;
   availableModels: ModelProfileEntry[];
+  /** The model the screen shows: the picked one, else the default. It is not what a message carries (`pickedModel`). */
   currentModel: string | undefined;
   currentModelDisplay: string | undefined;
+  /**
+   * The model the user chose with `/model` in this window; undefined until then. Only this goes out with a message:
+   * the gateway takes a model it is sent as the user's choice and tries it first even while it is cooling down, so
+   * a default sent along would be tried, and fail, on every message (T-2419). A conversation change keeps it.
+   */
+  pickedModel: string | undefined;
   /** Model the last completed run actually used. undefined if no run has completed. */
   lastRunModel: string | undefined;
-  /** Attempt count of the last completed run. 2 or more means a fallback occurred. */
-  lastRunAttempt: number | undefined;
+  /** Whether that model ran in place of the one the run was meant for. */
+  lastRunSubstituted: boolean;
   /**
    * How the last run ended, for the run-state face (T-2085). Null once the next message goes out, and after an end
    * that is neither: a run the user stopped, or one whose outcome never arrived.
@@ -145,7 +153,7 @@ export type ReplState = {
    * message that was never sent and turn it into a user entry.
    * Once compaction ends, `releaseHeldMessages` sends them in order and clears the list.
    */
-  heldMessages: string[];
+  heldMessages: Outgoing[];
   compactPending: boolean;
   isCompacting: boolean;
   /**
@@ -154,6 +162,12 @@ export type ReplState = {
    * would print the boundary above the answer it summarised. `RUN_END` adds it after the answer.
    */
   compactNoticeAfterRun: string | null;
+  /**
+   * Notices about the answer on screen (another model answered, the answer was cut off, a picture it did not see),
+   * waiting for the run to end for the same reason as `compactNoticeAfterRun` (T-2428). In arrival order; `RUN_END`
+   * adds them between the answer and the compaction boundary.
+   */
+  noticesAfterRun: ChatEntry[];
   sessionKey: string | undefined;
   /** Session trust coordinates judged by the server. The badge is hidden when unknown (fail-soft). */
   sessionTrust: SessionTrust | undefined;
@@ -170,7 +184,7 @@ export type ReplState = {
    * `lineDropped` is set when its line was a queued one, taken off the queue on the refusal (T-430): the
    * re-send then draws a new line, since none is left on screen.
    */
-  pendingModelMismatch: { savedProfileId: string; fallbackProfileId: string; originalMessage: string; lineDropped?: true } | null;
+  pendingModelMismatch: { savedProfileId: string; fallbackProfileId: string; originalMessage: Outgoing; lineDropped?: true } | null;
   /**
    * Counts explicit model choices (`MODEL_SET`). `pendingModelMismatch` also clears on a conversation change, which
    * must not re-send the old conversation's message; the re-send effect tells the two apart by this counter.
@@ -224,7 +238,8 @@ export type ReplAction =
   /** Another window of the session answered approval `requestId` (T-234). */
   | { type: "PERMISSION_SETTLED"; requestId: string; reason?: string | undefined }
   | { type: "CONFIRM_DISMISS" }
-  | { type: "SYSTEM_MESSAGE"; text: string; severity?: "info" | "warning"; toolResultText?: string }
+  /** `afterAnswer`: the line is about the answer still on screen as live text, so it waits for the run's end. */
+  | { type: "SYSTEM_MESSAGE"; text: string; severity?: "info" | "warning"; toolResultText?: string; afterAnswer?: true }
   | { type: "ADD_USER_ENTRY"; text: string }
   /**
    * The message whose line was just added could not be sent and stays in the input box (T-2273): the line is taken
@@ -262,7 +277,7 @@ export type ReplAction =
       savedProfileId: string;
       fallbackProfileId: string;
       profiles: ModelProfileEntry[];
-      originalMessage: string;
+      originalMessage: Outgoing;
     }
   | { type: "QUEUE_MESSAGE"; text: string }
   /**
@@ -270,7 +285,7 @@ export type ReplAction =
    * A deleted project keeps it as the user's line (the warning follows under it); a model mismatch drops it.
    */
   | { type: "QUEUED_SEND_REJECTED"; text: string; reason: ChatSendRejection }
-  | { type: "HOLD_MESSAGE"; text: string }
+  | { type: "HOLD_MESSAGE"; text: Outgoing }
   | { type: "HELD_CLEAR" }
   | { type: "COMPACT_PENDING" }
   | { type: "COMPACT_START" }
@@ -295,8 +310,8 @@ export type ReplAction =
 
 /**
  * @param savedModel config's defaultModel (loaded synchronously, before the WS connection and
- *   the models.list round trip). Filling currentModel here keeps a message sent before the
- *   catalog response from going out with no model and taking the server's "default" sentinel path.
+ *   the models.list round trip), so the screen can name the default before the catalog response. It is not a
+ *   choice: messages go without a model and the gateway uses its default.
  */
 export function initialState(savedModel?: string): ReplState {
   return {
@@ -317,8 +332,9 @@ export function initialState(savedModel?: string): ReplState {
     availableModels: [],
     currentModel: savedModel,
     currentModelDisplay: undefined,
+    pickedModel: undefined,
     lastRunModel: undefined,
-    lastRunAttempt: undefined,
+    lastRunSubstituted: false,
     lastRunEnd: null,
     inputPrefill: null,
     skillCatalog: undefined,
@@ -327,6 +343,7 @@ export function initialState(savedModel?: string): ReplState {
     compactPending: false,
     isCompacting: false,
     compactNoticeAfterRun: null,
+    noticesAfterRun: [],
     sessionKey: undefined,
     sessionTrust: undefined,
     telegramBound: false,
@@ -471,6 +488,14 @@ function systemEntry(text: string): ChatEntry {
   return { id: crypto.randomUUID(), type: "system", text };
 }
 
+/** The lines that waited for the run to end, in the order they are read below its answer. */
+function linesAfterRun(state: ReplState): ChatEntry[] {
+  return [
+    ...state.noticesAfterRun,
+    ...(state.compactNoticeAfterRun !== null ? [systemEntry(state.compactNoticeAfterRun)] : []),
+  ];
+}
+
 /**
  * The lines that say a held-back message will not be sent, when another blocked message takes its place (T-2277):
  * only one is held, so the earlier one would vanish without a word. A queued line the refusal took off the screen
@@ -480,7 +505,7 @@ function replacedHeldEntries(held: ReplState["pendingModelMismatch"], text: CliT
   if (held === null) return [];
   const notice = systemEntry(`⚠️ ${text.heldMessageReplaced}`);
   return held.lineDropped === true
-    ? [{ id: crypto.randomUUID(), type: "user", text: held.originalMessage }, notice]
+    ? [{ id: crypto.randomUUID(), type: "user", text: shownLine(held.originalMessage) }, notice]
     : [notice];
 }
 
@@ -516,9 +541,10 @@ function endTurn(
       ),
       ...(assistantEntry ? [assistantEntry] : []),
       ...(errorEntry ? [errorEntry] : []),
-      ...(state.compactNoticeAfterRun !== null ? [systemEntry(state.compactNoticeAfterRun)] : []),
+      ...linesAfterRun(state),
     ],
     compactNoticeAfterRun: null,
+    noticesAfterRun: [],
     activeTools: new Map(),
     activeToolNames: new Map(),
     tokenInput: end.summary?.sessionTotalInput != null
@@ -536,12 +562,12 @@ function endTurn(
         : state.contextOccupied,
     // Only a completed run settles what it ran with. Aborted or failed runs keep the prior facts:
     // erasing them adds no information, it only shrinks it.
-    // model and attempt are always updated together. Updated separately, a new model could
-    // pair with an old attempt and skew the fallback decision.
+    // model and substituted are always updated together. Updated separately, a new model could
+    // pair with an old mark.
     lastRunModel: end.summary?.model ?? state.lastRunModel,
-    lastRunAttempt: end.summary?.model !== undefined
-      ? end.summary.attempt
-      : state.lastRunAttempt,
+    lastRunSubstituted: end.summary?.model !== undefined
+      ? end.summary.substituted === true
+      : state.lastRunSubstituted,
     lastRunEnd: end.lastRunEnd ?? null,
   };
 }
@@ -573,13 +599,14 @@ function changeConversation(state: ReplState, entries: ChatEntry[], indicators: 
     tokenOutput: null,
     contextOccupied: null,
     lastRunModel: undefined,
-    lastRunAttempt: undefined,
+    lastRunSubstituted: false,
     lastRunEnd: null,
     // A compaction answer of the old conversation is dropped by the client, so a flag left set would trap input.
     isCompacting: false,
     compactPending: false,
     heldMessages: [],
     compactNoticeAfterRun: null,
+    noticesAfterRun: [],
     ...(indicators?.bypassOn !== undefined ? { bypassOn: indicators.bypassOn } : {}),
     ...(indicators !== undefined && "sessionTrust" in indicators ? { sessionTrust: indicators.sessionTrust } : {}),
     ...(indicators?.telegramBound !== undefined ? { telegramBound: indicators.telegramBound } : {}),
@@ -624,9 +651,9 @@ function reduce(text: CliText["repl"], state: ReplState, action: ReplAction): Re
       const foreignInput = action.foreign?.input;
       const first = action.foreign ? (foreignInput !== undefined ? marked(foreignInput, runChannel) : undefined) : ownFirst;
       const rest = action.foreign ? state.queuedMessages : ownRest;
-      // A boundary line still waiting (its run ended without RUN_END, e.g. the connection dropped) belongs
+      // A line still waiting (its run ended without RUN_END, e.g. the connection dropped) belongs
       // to the earlier run, so it goes before the new user entry, not after the next answer.
-      const leftover = state.compactNoticeAfterRun !== null ? [systemEntry(state.compactNoticeAfterRun)] : [];
+      const leftover = linesAfterRun(state);
       const newEntries = first
         ? [...state.entries, ...leftover, { id: crypto.randomUUID(), type: "user" as const, text: first }]
         : leftover.length > 0 ? [...state.entries, ...leftover] : state.entries;
@@ -642,6 +669,7 @@ function reduce(text: CliText["repl"], state: ReplState, action: ReplAction): Re
         entries: newEntries,
         queuedMessages: rest,
         compactNoticeAfterRun: null,
+        noticesAfterRun: [],
       };
     }
     case "CHUNK":
@@ -754,20 +782,19 @@ function reduce(text: CliText["repl"], state: ReplState, action: ReplAction): Re
         ],
       };
     }
-    case "SYSTEM_MESSAGE":
-      return {
-        ...state,
-        entries: [
-          ...state.entries,
-          {
-            id: crypto.randomUUID(),
-            type: "system",
-            text: action.text,
-            ...(action.severity ? { severity: action.severity } : {}),
-            ...(action.toolResultText !== undefined ? { toolResultText: action.toolResultText } : {}),
-          },
-        ],
+    case "SYSTEM_MESSAGE": {
+      const line: ChatEntry = {
+        id: crypto.randomUUID(),
+        type: "system",
+        text: action.text,
+        ...(action.severity ? { severity: action.severity } : {}),
+        ...(action.toolResultText !== undefined ? { toolResultText: action.toolResultText } : {}),
       };
+      // With no run on screen there is no end to wait for, so the line is added at once.
+      return action.afterAnswer && state.isRunning
+        ? { ...state, noticesAfterRun: [...state.noticesAfterRun, line] }
+        : { ...state, entries: [...state.entries, line] };
+    }
     case "ADD_USER_ENTRY":
       return { ...state, entries: [...state.entries, { id: crypto.randomUUID(), type: "user", text: action.text }] };
     case "USER_ENTRY_NOT_SENT": {
@@ -808,7 +835,7 @@ function reduce(text: CliText["repl"], state: ReplState, action: ReplAction): Re
       return action.openPicker ? openModal(received, { kind: "model-picker" }) : received;
     }
     case "MODEL_SET":
-      // The user explicitly switched models. Fallback info (lastRunModel/Attempt) from runs made with
+      // The user explicitly switched models. Fallback info (lastRunModel/Substituted) from runs made with
       // the previous choice no longer applies, so it is reset the same way as a conversation change does.
       // Otherwise, whenever a run on the new model fails, the status bar stays pinned to the old
       // model for good.
@@ -816,10 +843,11 @@ function reduce(text: CliText["repl"], state: ReplState, action: ReplAction): Re
         ...closeModelPicker(state),
         currentModel: action.profileId,
         currentModelDisplay: action.modelDisplay,
+        pickedModel: action.profileId,
         pendingModelMismatch: null,
         modelSetCount: state.modelSetCount + 1,
         lastRunModel: undefined,
-        lastRunAttempt: undefined,
+        lastRunSubstituted: false,
       };
     case "MODEL_PICKER_CLOSE":
       return closeModelPicker(state);
@@ -898,7 +926,7 @@ function reduce(text: CliText["repl"], state: ReplState, action: ReplAction): Re
       return {
         ...state,
         queuedMessages,
-        pendingModelMismatch: pending !== null && pending.originalMessage === action.text ? { ...pending, lineDropped: true } : pending,
+        pendingModelMismatch: pending !== null && shownLine(pending.originalMessage) === action.text ? { ...pending, lineDropped: true } : pending,
       };
     }
     case "HOLD_MESSAGE":
@@ -974,6 +1002,6 @@ export function mismatchResendMessage(
   prev: ReplState["pendingModelMismatch"],
   next: ReplState["pendingModelMismatch"],
   chosen = true,
-): string | null {
+): Outgoing | null {
   return chosen && prev && !next ? prev.originalMessage : null;
 }

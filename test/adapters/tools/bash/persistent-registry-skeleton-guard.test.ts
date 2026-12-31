@@ -33,6 +33,7 @@ function fakeManager(behavior: Behavior): PersistentShellManager {
   const manager = {
     getOrCreate: () => ({ cwd: "/home", execute: produce }),
     consumeBoundaryRestart: () => false,
+    consumeWithdrawnRestart: () => false,
     consumeEndedRestart: () => false,
     consumeClosedRestart: () => false,
     runOnce: produce,
@@ -224,6 +225,10 @@ describe("bash 도구 — 셸이 새로 떴다는 줄", () => {
   const ENDED =
     "[shell restarted — the previous shell ended (stopped, timed out, or exited), so cwd and environment variables were reset]";
   const BOUNDARY = "[shell restarted — the access boundary changed";
+  const BOUNDARY_LINE =
+    "[shell restarted — the access boundary changed, so cwd and environment variables were reset and background processes started in the old shell were ended]";
+  const WITHDRAWN =
+    "[shell restarted — a skill was turned off and its environment variables were taken out, so cwd and environment variables were reset and background processes started in the old shell were ended]";
   const STRAY = "stray.txt";
   const ONCE: PermissionGate = { checkTool: async () => ({ verdict: "allow", oneShotWritePaths: ["/tmp/once"] }) };
   const DENY: PermissionGate = { checkTool: async () => ({ verdict: "deny", reason: "no" }) };
@@ -231,7 +236,7 @@ describe("bash 도구 — 셸이 새로 떴다는 줄", () => {
   const restarts = (output: string): string[] => output.split("\n").filter((line) => line.startsWith("[shell restarted —"));
 
   /** 명령마다 결과(또는 던질 것)와 게이트를 정한다. 알림은 한 번 꺼내면 비는 진짜 모양이다. */
-  function tool(pending: { ended?: boolean; closed?: boolean; boundary?: boolean }, guard?: SkeletonGuard) {
+  function tool(pending: { ended?: boolean; closed?: boolean; boundary?: boolean; withdrawn?: boolean }, guard?: SkeletonGuard) {
     let failure: Error | undefined;
     let gate = allowAllGate();
     let listed = 0;
@@ -239,7 +244,7 @@ describe("bash 도구 — 셸이 새로 떴다는 줄", () => {
       if (failure) throw failure;
       return { stdout: "out", stderr: "", exitCode: 0, cwd: "/home" };
     };
-    const take = (key: "ended" | "closed" | "boundary") => () => {
+    const take = (key: "ended" | "closed" | "boundary" | "withdrawn") => () => {
       const had = pending[key] === true;
       pending[key] = false;
       return had;
@@ -247,6 +252,7 @@ describe("bash 도구 — 셸이 새로 떴다는 줄", () => {
     const manager = {
       getOrCreate: () => ({ cwd: "/home", execute: produce }),
       consumeBoundaryRestart: take("boundary"),
+      consumeWithdrawnRestart: take("withdrawn"),
       consumeEndedRestart: take("ended"),
       consumeClosedRestart: take("closed"),
       runOnce: produce,
@@ -320,6 +326,33 @@ describe("bash 도구 — 셸이 새로 떴다는 줄", () => {
     expect(restarts(await call())).toEqual([]);
   });
 
+  it("N11 키를 거둬 다시 뜬 뒤의 첫 결과 — 맨 앞에 그 사유 한 줄, 다음 결과에는 없다", async () => {
+    const call = tool({ withdrawn: true }, recordingGuard(LINE).guard);
+    const output = await call();
+    expect(output.split("\n")[0]).toBe(WITHDRAWN);
+    const order = [WITHDRAWN, "stdout:", STRAY, LINE].map((part) => output.indexOf(part));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order).not.toContain(-1);
+    expect(restarts(output)).toHaveLength(1);
+    expect(restarts(await call())).toEqual([]);
+  });
+
+  it("N12 경계가 바뀐 줄은 배경 프로세스가 끝났다고 말한다", async () => {
+    expect((await tool({ boundary: true })()).split("\n")[0]).toBe(BOUNDARY_LINE);
+  });
+
+  it.each([{ ended: true }, { closed: true }])("N13 거둔 키의 줄이 %o 와 겹치면 그 줄 하나이고 둘 다 지워진다", async (other) => {
+    const call = tool({ withdrawn: true, ...other });
+    expect(restarts(await call())).toEqual([WITHDRAWN]);
+    expect(restarts(await call())).toEqual([]);
+  });
+
+  it("N14 거둔 키의 줄도 한 번 승인 줄보다 먼저다", async () => {
+    const lines = (await tool({ withdrawn: true })({ gate: ONCE })).split("\n");
+    expect(lines[0]).toBe(WITHDRAWN);
+    expect(lines[1]).toMatch(/^\[approved once/);
+  });
+
   const failures: Record<string, { next: { failure?: Error; gate?: PermissionGate }; output: string | RegExp }> = {
     중단: { next: { failure: abort }, output: /^\[ABORTED\]$/ },
     "시간 초과": { next: { failure: new Error("bash command timed out after 9ms") }, output: /^\[EXECUTION ERROR: / },
@@ -328,9 +361,9 @@ describe("bash 도구 — 셸이 새로 떴다는 줄", () => {
     "게이트 거부": { next: { gate: DENY }, output: /^\[DENIED by permission mode: / },
     "커널 거절": { next: { failure: new SandboxRefusedError({ reason: "bypass" }) }, output: /^\[DENIED by the shell sandbox: / },
   };
-  it.each(Object.keys(failures))("N5·N6·N10 %s 로 끝난 결과는 알림을 싣지도 삼키지도 않는다", async (name) => {
+  it.each(Object.keys(failures))("N5·N6·N10·N15 %s 로 끝난 결과는 알림을 싣지도 삼키지도 않는다", async (name) => {
     const { next, output } = failures[name]!;
-    for (const [pending, line] of [[{ ended: true }, ENDED], [{ closed: true }, CLOSED], [{ boundary: true }, BOUNDARY]] as const) {
+    for (const [pending, line] of [[{ ended: true }, ENDED], [{ closed: true }, CLOSED], [{ boundary: true }, BOUNDARY], [{ withdrawn: true }, WITHDRAWN]] as const) {
       const call = tool({ ...pending });
       const failed = await call(next);
       if (typeof output === "string") expect(failed).toBe(output);

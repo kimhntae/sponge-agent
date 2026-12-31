@@ -723,6 +723,7 @@ describe("T-1596 setup 의 기동 안내 — 위자드가 끝난 뒤 쓰도록 �
       runWizard: async ({ gateway }) => ({ outcome: await gateway.apply(SESSION) }),
       stderr: (text) => void stderr.push(text),
       blockedByConfig: async () => undefined,
+      blockedBySecrets: () => undefined,
       text: spongeText("ko").setup,
       gatewayText: spongeText("ko").gateway,
     });

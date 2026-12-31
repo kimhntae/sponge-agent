@@ -2,7 +2,7 @@
  * core/security/owner-command-access.ts
  *
  * Who may run an owner command (`/grants`, `/bypass`, `/structure`, `/project`, `/browser`, `/skills`) or a
- * conversation command (`/stop`, `/resume`, the default model pick, an approval answer) on what, and who may see
+ * conversation command (`/stop`, `/resume`, `/model`, the default model pick, an approval answer) on what, and who may see
  * what a channel shows only the owner (the project inbox before a run, `inbox.show`). One table for every surface:
  * before this, the same question ("is the requester the owner in a 1:1 conversation?") was answered in four
  * shapes across the Telegram adapter and three RPC handlers. Pure, no IO.
@@ -11,7 +11,7 @@
  *
  *  ⓐ **Caller**. A gateway connection already passed the connection gate, and the agent cannot reach the
  *     gateway port (`core/security/sandbox-profile.ts`). A channel message:
- *     - owner commands and `resume`: the owner in a 1:1 conversation — judged `live-owner` by
+ *     - owner commands, `resume` and `model.choose` (`/model` typed on a channel; forum topics included): the owner in a 1:1 conversation — judged `live-owner` by
  *       `resolveSessionTrust` (the owner's DM).
  *     - `inbox.show`: the verified owner (`ownerVerified`) **and** a 1:1 conversation (`live-owner`). The inbox can
  *       hold security alerts and results of other conversations, so a group the owner talks in must not see it;
@@ -38,6 +38,7 @@
  * | `stop` | none — the connection gate is the whole rule (the CLI's ESC aborts its own run) |
  * | `resume` | none for a gateway connection; a channel message is refused in a forum topic (`target-topic`) |
  * | `model.default` | none — the connection gate is the whole rule (the CLI's model picker) |
+ * | `model.choose` | not served — refused. The CLI's picker is `model.default` |
  * | `approval.answer` | none — the connection gate is the whole rule (the server asks the windows of the run's session) |
  * | `inbox.show` | not served — refused (a channel message: the owner's 1:1 only, ⓐ). A CLI window takes its project's inbox when it attaches, outside this table |
  *
@@ -99,6 +100,7 @@ function channelTarget(
   target: OwnerCommandTarget,
 ): OwnerCommandAccess {
   if (command === "resume") return target.forumTopic === true ? deny("target-topic") : ALLOW;
+  if (command === "model.choose") return ALLOW;
   if (OWNER_IN_ANY_CHAT.has(command) || command === "inbox.show") return ALLOW;
   if (command === "bypass.on") {
     return target.sessionKey !== undefined && canEnableBypass(target.sessionKey, trust) ? ALLOW : deny("target-trust");

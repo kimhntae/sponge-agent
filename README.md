@@ -16,7 +16,7 @@ English · [한국어](README.ko.md)
 
 ## 🚀 Quick start
 
-**sponge is for macOS** (Linux and Windows → [Status](#-status)). You need Node 22.12 or newer and one way to reach a model — an API key, a logged-in Claude Code CLI, or a local model server.
+**sponge is for macOS** (15.2 or later — on older versions the file tools do not work; Linux and Windows → [Status](#-status)). You need Node 22.12 or newer and one way to reach a model — an API key, a logged-in Claude Code CLI, or a local model server.
 
 ```bash
 npm i -g sponge-agent
@@ -24,7 +24,7 @@ sponge setup
 sponge chat
 ```
 
-`sponge setup` asks for your language, AI provider, model, web search, Telegram and how the Gateway runs (session or always-on mode), in turn — you only see the questions that apply to what you picked. The first time you open `sponge chat` you choose your first project — press Enter for an everyday one called `daily`, or pick `2` to name it yourself.
+`sponge setup` asks for your language, AI provider, model, web search, Telegram, how the Gateway runs (session or always-on mode) and where to keep your keys (macOS keychain by default), in turn — you only see the questions that apply to what you picked. The first time you open `sponge chat` you choose your first project — press Enter for an everyday one called `daily`, or pick `2` to name it yourself.
 
 **When something else comes up, add another project.** If you started with `blog`, this is how you move between them in the chat.
 

@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { shownLine } from "../../../../../src/adapters/channels/cli/outgoing.js";
 import { resendAfterMismatch } from "../../../../../src/adapters/channels/cli/components/queued-send.js";
 import { createReplReducer, initialState, mismatchResendMessage } from "../../../../../src/adapters/channels/cli/components/repl-reducer.js";
 import type { ReplAction, ReplState } from "../../../../../src/adapters/channels/cli/components/repl-reducer.js";
@@ -12,6 +13,7 @@ const MISMATCH: ReplAction = { type: "DEFAULT_MODEL_MISMATCH_BLOCKED", savedProf
 function resend(state: ReplState, rejectWith?: ChatSendRejection) {
   let s = state;
   const sends: string[] = [];
+  const models: (string | undefined)[] = [];
   const dispatch = (a: ReplAction) => { s = reduce(s, a); };
   const prev = s.pendingModelMismatch!;
   s = reduce(s, { type: "MODEL_SET", profileId: "b", modelDisplay: "b" });
@@ -19,17 +21,18 @@ function resend(state: ReplState, rejectWith?: ChatSendRejection) {
   // The gateway's answer comes after the send returns, as on a real socket.
   let answer: (() => void) | undefined;
   resendAfterMismatch(prev, {
-    sendMessage: (text, _model, _onNotSent, onRejected) => {
-      sends.push(text);
+    sendMessage: (message, model, _onNotSent, onRejected) => {
+      sends.push(shownLine(message));
+      models.push(model);
       if (rejectWith !== undefined) answer = () => onRejected?.(rejectWith);
       return true;
     },
     dispatch,
-    currentModel: "b",
+    pickedModel: s.pickedModel,
     isRunning: s.isRunning,
   });
   answer?.();
-  return { state: s, sends };
+  return { state: s, sends, models };
 }
 
 const userLines = (s: ReplState) => s.entries.filter((e) => e.type === "user").map((e) => ("text" in e ? e.text : ""));
@@ -74,6 +77,21 @@ describe("T-430 모델 불일치 해소 뒤 재전송의 줄", () => {
     expect(r.sends).toEqual(["hello"]);
     expect(r.state.queuedMessages).toEqual([]);
     expect(userLines(r.state)).toEqual(["hello"]);
+  });
+});
+
+describe("T-2419 재전송은 방금 고른 모델을 싣는다", () => {
+  it("U3 사용자 줄이 남은 갈래", () => {
+    let s = reduce(initialState("a"), { type: "ADD_USER_ENTRY", text: "hello" });
+    s = reduce(s, MISMATCH);
+    expect(resend(s).models).toEqual(["b"]);
+  });
+
+  it.each([["실행 중", true], ["쉬는 중", false]] as const)("U3 대기열 줄이 지워진 갈래 (%s)", (_name, isRunning) => {
+    let s = reduce({ ...initialState("a"), isRunning: true }, { type: "QUEUE_MESSAGE", text: "hello" });
+    s = reduce(s, MISMATCH);
+    s = reduce(s, { type: "QUEUED_SEND_REJECTED", text: "hello", reason: "default-model-mismatch" });
+    expect(resend({ ...s, isRunning }).models).toEqual(["b"]);
   });
 });
 

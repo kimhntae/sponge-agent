@@ -14,7 +14,7 @@ The screen messages quoted here are what you see with `language: "en"`. With `"k
 
 This warning does not appear in your terminal; it is left in the Gateway's startup output — `~/.sponge/logs/gateway-boot.log` in session mode, `~/.sponge/logs/daemon.log` in always-on mode.
 
-You must set at least one API key for the agent to respond:
+You must set at least one API key for the agent to respond. Store it with [`sponge secret set provider.<provider>`](01-installation.md#stored-secrets-sponge-secret) (run `sponge gateway restart` after the first one), or pass it as an environment variable:
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-api03-...
@@ -204,7 +204,7 @@ delete it as above and restart the Gateway.
 ❯ /project use <other>  # switch to another project (history is independent)
 ```
 
-Full reset — first stop the Gateway with `sponge gateway stop`. This deletes not only the conversation records but also the settings (API keys, bot token), every project folder, the shared area (`shared/` — including user skills), and the approval records (if you changed `SPONGE_DATA_DIR`, that folder is the target):
+Full reset — first stop the Gateway with `sponge gateway stop`. This deletes not only the conversation records but also the settings (API keys, bot token), every project folder, the shared area (`shared/` — including user skills), and the approval records (if you changed `SPONGE_DATA_DIR`, that folder is the target). Values stored in the keychain with `sponge secret` remain; to remove them too, run `sponge secret rm` first:
 
 ```bash
 rm -rf ~/.sponge/
@@ -214,8 +214,9 @@ rm -rf ~/.sponge/
 
 ### Response cut off midway / error response
 
-For model API errors, fallback to the next candidate model happens automatically. When it moves on, `<model> failed (<reason>) → trying the next candidate` is shown; when every candidate fails, `All N candidates failed — last: …`. If the run ended because the network is down, `Could not connect to the network — …` is shown instead of a model name. If it ended because authentication failed, the provider name and what to do are shown — for a provider that uses an API key, enter the key again in `sponge setup`; for Claude Code, run `claude` in a terminal and log in again. The original error from the provider is kept in the Gateway log. If text that looks like an API key or token is found in the answer, the answer stops and `Stopped here because the answer contained text shaped like a key (<pattern name>)` is shown — it does not move on to another model, and that text is not shown.
+For model API errors, fallback to the next candidate model happens automatically. When it moves on, `<model> failed (<reason>) → trying the next candidate` is shown; when every candidate fails, `All N candidates failed — last: …`. If the run ended because the network is down, `Could not connect to the network — …` is shown instead of a model name. If it ended because authentication failed, the provider name and what to do are shown — for a provider that uses an API key, enter the key again with the command shown (`sponge secret set provider.<provider>` for a stored key, otherwise `sponge setup`); for Claude Code, run `claude` in a terminal and log in again. The original error from the provider is kept in the Gateway log. If text that looks like an API key or token is found in the answer, the answer stops and `Stopped here because the answer contained text shaped like a key (<pattern name>)` is shown — it does not move on to another model, and that text is not shown.
 When `sponge chat` runs without a terminal (a pipe, etc.) it cannot take back text it already printed, so if a candidate wrote part of an answer before the switch, the next candidate's answer follows a line break and the line `Answering again with the next model`.
+When a model other than the intended one (the model picked with `/model`, or the default model) answers, `<answering model> is answering instead of <intended model> — <intended model> failed (<reason>)` follows that answer, once per conversation (without the last part when the reason is not known). When the reason is `auth`, the next line says what to do — log in again or enter the key again. When the intended model answers again, `<intended model> is answering again` is shown once. After that first notice, the `failed (<reason>) → trying the next candidate` line is not repeated as long as the failed attempt put nothing on screen. What has been announced is kept only in the Gateway's memory: after a restart, a conversation still on another model is told once more, and a return that happens in between is not announced.
 The candidates are the model in use for this run (the one picked with `/model`, or the default model) first, followed by the rest of the model list, up to 3. How the default model is decided and the `models` settings → [01-installation.md](01-installation.md#choosing-the-model)
 
 Behavior by error type (`classifyError` classifies automatically):
@@ -238,7 +239,7 @@ When a run stops with `credential_in_answer`, text that arrived earlier is not t
 
 Even without an error, an empty answer or a cut-off one (the stream did not finish) moves on to the next candidate, as long as that attempt did not use a tool. No cooldown is applied in this case. If a tool already ran, the run does not move on, because the same side effect could repeat; it ends with that answer.
 
-A failed model gets a cooldown — a fixed 5 hours for `billing`, and for any other reason 1 min → 5 min → 25 min → 60 min (cap) by the number of consecutive failures. `network` and `credential_in_answer` get no cooldown (the model is not at fault). A cooldown does not turn the model off; it moves it later in the candidate order for the next run, and a model you picked yourself with `/model` is still tried first during its cooldown.
+A failed model gets a cooldown — a fixed 5 hours for `billing`, and for any other reason 1 min → 5 min → 25 min → 60 min (cap) by the number of consecutive failures. `network` and `credential_in_answer` get no cooldown (the model is not at fault). A cooldown does not turn the model off; it moves it later in the candidate order for the next run, and a model you picked yourself with `/model` is still tried first during its cooldown. In the CLI this applies only to a pick made in that `sponge chat` window — in a newly opened window the saved model counts as the default model, so it moves back while it is in cooldown.
 
 Check the detailed cause in the log:
 
@@ -299,6 +300,17 @@ warning).
 
 ---
 
+### The file tools say they need macOS 15.2 or later
+
+On macOS 15.1 or older, the agent's file tools (reading, writing, editing, deleting, moving and searching files, copying out a received file, writing a skill draft) end with this reason, without an approval dialog.
+The macOS feature that guarantees the file being opened is the one that was checked exists only from 15.2. Without that guarantee a sealed zone could be opened, so nothing is opened at all.
+
+- **Fix**: update macOS to 15.2 or later. Nothing in the sponge settings needs to change.
+- **Until then**: the bash tool still works, so ask the agent to read and edit files with shell commands. In a conversation without the bash tool, files cannot be handled.
+- Log event: `tool.link_free.unavailable`
+
+---
+
 ### `gh` or git authentication fails inside the shell (macOS keychain)
 
 In the agent's bash, `gh auth status` says you are not logged in, or a git push or a private repository clone asks for a password or
@@ -340,7 +352,7 @@ spec, see [gateway-rpc.md](gateway-rpc.md#common-error-frames).
 { "ok": false, "error": { "code": "INVALID_REQUEST", "message": "channel \"telegram\" not available" } }
 ```
 
-This happens when you use `channel: "telegram"` while there is no bot token in either the settings file (`channels.telegram`) or the `TELEGRAM_BOT_TOKEN` environment variable, or while Telegram is turned off in the settings (`enabled: false`). Turn it on and enter a token with `sponge setup` (or set the environment variable), then restart the Gateway.
+This happens when you use `channel: "telegram"` while there is no bot token among the stored values (`sponge secret list`), in the settings file (`channels.telegram`), or in the `TELEGRAM_BOT_TOKEN` environment variable, while the stored token cannot be read, or while Telegram is turned off in the settings (`enabled: false`). Turn it on and enter a token with `sponge setup` (or set the environment variable), then restart the Gateway.
 
 ---
 
@@ -348,7 +360,7 @@ This happens when you use `channel: "telegram"` while there is no bot token in e
 
 ### The bot does not respond
 
-1. Check the bot token — `channels.telegram` in the settings file (`botToken`; `enabled` may be omitted) or `TELEGRAM_BOT_TOKEN`. If the settings have `enabled: false`, Telegram is off even with the environment variable
+1. Check the bot token — `telegram.bot-token` in `sponge secret list`, `channels.telegram` in the settings file (`botToken`; `enabled` may be omitted), or `TELEGRAM_BOT_TOKEN`. If the settings have `enabled: false`, Telegram is off even with a stored value or the environment variable
 2. Check that `~/.sponge/logs/gateway.log` has a `telegram.started` event
 3. Check in BotFather that the bot is active (`/mybots`)
 4. If there is no response even in the owner's DM, check that `ownerId` is registered — if it is not, even the owner's DM is blocked and a `telegram.admission.owner_unset` warning is logged (register it with `sponge setup`).

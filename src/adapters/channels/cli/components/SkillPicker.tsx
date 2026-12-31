@@ -13,6 +13,7 @@ import {
   DESCRIPTION_MAX,
   missingDetail,
   oneLineDescription,
+  shadowedNote,
   type MissingRequirements,
 } from "./picker-row-format.js";
 
@@ -31,6 +32,8 @@ export type LayerSkillEntry = {
   needsApproval?: true;
   /** Present instead of `needsApproval` while a newer build's approval record keeps every project skill off (T-1616). */
   offByNewerRecord?: true;
+  /** What an approved skill lacks; present means the agent does not see it. Never beside the two marks above. */
+  unmet?: MissingRequirements;
 };
 
 /** A bundled skill and its switch; Space turns it on or off, unless a requirement is missing. */
@@ -41,8 +44,10 @@ export type BuiltinPickerEntry = {
   enabled: boolean;
   /** What it lacks; present means it is not used and Space leaves the row alone. */
   unmet?: MissingRequirements;
-  /** The tier whose skill of the same name is used instead; the switch does not touch that one. */
+  /** The tier whose skill of the same name replaces this one; the switch does not touch that one. */
   shadowedBy?: "user" | "project";
+  /** What the replacing skill lacks; present means neither is used. The switch still works: it is this skill's own. */
+  shadowUnmet?: MissingRequirements;
 };
 
 // The one-line description lives in an Ink-free module (T-1573); re-exported for this component's callers.
@@ -92,15 +97,14 @@ export function SkillPicker({ skills, onSelect, onCancel, onToggle, text, title,
   const nameWidth = builtinNameWidth(builtins.map((s) => s.name));
   const shownTitle = title ?? text.title;
   const width = columns === undefined ? undefined : Math.max(1, columns);
-  // Two rows under the list say what the selected skill lacks. They stay, empty, on the other rows, so the screen
+  // Two rows under the list say what the selected skill, or the one replacing it, lacks. They stay, empty, on the other rows, so the screen
   // does not move; `PickerList` counts only its own rows, so those are set aside here.
-  const hasUnmet = builtins.some((s) => s.unmet !== undefined);
+  const hasUnmet = skills.some((s) => lackingOf(s) !== undefined);
   let detailRows: 1 | 2 = 2;
   let listRows = maxRows === undefined || !hasUnmet ? maxRows : maxRows - detailRows;
   const selectedSkill = skills[selectedIdx];
-  const detail = selectedSkill?.tier === "builtin" && selectedSkill.unmet !== undefined
-    ? missingDetail(selectedSkill.name, selectedSkill.unmet, text)
-    : " ";
+  const lacking = selectedSkill && lackingOf(selectedSkill);
+  const detail = selectedSkill && lacking ? missingDetail(selectedSkill.name, lacking, text) : " ";
 
   // The heading separates the two groups, so it needs both. The legend sits beside it, or under the hint when
   // there is no heading or no room for it there.
@@ -143,15 +147,17 @@ export function SkillPicker({ skills, onSelect, onCancel, onToggle, text, title,
         const pending = s?.tier === "pending";
         const blocked = s?.needsApproval === true;
         const newerOff = s?.offByNewerRecord === true;
+        const unmet = s?.unmet !== undefined;
         return {
           key: `${s?.tier}:${s?.name}`,
-          color: pending || blocked || newerOff ? COLOR.warning : undefined,
+          color: pending || blocked || newerOff || unmet ? COLOR.warning : undefined,
           content: (
             <>
               {s ? approvalLine(s.name) : null}
               {pending ? <Text color={COLOR.warning}> {text.pendingMark}</Text> : null}
               {blocked ? <Text color={COLOR.warning}> {text.approvalMark}</Text> : null}
               {newerOff ? <Text color={COLOR.warning}> {text.newerRecordMark}</Text> : null}
+              {unmet ? <Text color={COLOR.warning}> {text.projectUnmetMark}</Text> : null}
               {s?.description ? <Text dimColor>  {oneLineDescription(s.description)}</Text> : null}
             </>
           ),
@@ -168,8 +174,12 @@ export function SkillPicker({ skills, onSelect, onCancel, onToggle, text, title,
   );
 }
 
+/** What keeps this name out of use: what the replacing skill lacks, when one does, otherwise what this one lacks. */
+function lackingOf(skill: SkillPickerEntry): MissingRequirements | undefined {
+  return (skill.tier === "builtin" ? skill.shadowUnmet : undefined) ?? skill.unmet;
+}
+
 function builtinItem(skill: BuiltinPickerEntry, nameWidth: number, text: CliText["skillPicker"]): PickerItem {
-  const shadowed = skill.shadowedBy === "user" ? text.shadowedShared : text.shadowedProject;
   return {
     key: `builtin:${skill.name}`,
     content: (
@@ -178,7 +188,7 @@ function builtinItem(skill: BuiltinPickerEntry, nameWidth: number, text: CliText
         nameWidth={nameWidth}
         enabled={skill.enabled}
         unmet={skill.unmet !== undefined}
-        shadowed={skill.shadowedBy === undefined ? undefined : shadowed}
+        shadowed={shadowedNote(skill.shadowedBy, skill.shadowUnmet !== undefined, text)}
         description={builtinDescription(skill.name, text.builtinDescriptions, skill.description)}
       />
     ),

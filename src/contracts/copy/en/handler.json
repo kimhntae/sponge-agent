@@ -4,6 +4,9 @@
     "projectDeleted": "The project '{{name}}' was deleted — the message was not run. Pick another project with /project use <name> and send it again.",
     "missedFileTerminal": "📎 {{path}} — a terminal cannot receive files, so it was not sent."
   },
+  "pictures": {
+    "ownerOnly": "I look at pictures only in a conversation the owner types in — there was no text with them, so the message was not run."
+  },
   "skill": {
     "turnedOff": "The skill '{{name}}' is turned off — the message was not run. Turn it on with /skills on {{name}} and send it again."
   },

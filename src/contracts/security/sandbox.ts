@@ -71,10 +71,12 @@ export type SandboxSpec = {
   /**
    * Loopback ports the shell may not connect to (2026-09-28 gateway-loopback-from-sandbox; a list since T-046).
    * The first is the gateway listen port: the kernel closes the path where a sandboxed process calls gateway RPC
-   * at `ws://127.0.0.1:<port>` via unauthenticated loopback trust (`ws-connection.ts` D16). The rest are the
-   * browser control ports the gateway reserved at startup (`platform/browser/port-pool.ts`): a project Chrome is
-   * driven over one of them, and a shell that reached it could read the browser's cookies. They are fixed before
-   * any shell starts, because a shell's rules are set when it is spawned.
+   * at `ws://127.0.0.1:<port>` via unauthenticated loopback trust (`ws-connection.ts` D16). Then comes the port of
+   * sponge's own MCP server (T-2361). Its first wall is the session token; this is the second, so a shell that got
+   * hold of a leaked token still cannot call another session's tools. The rest are the browser control ports the
+   * gateway reserved at startup (`platform/browser/port-pool.ts`): a project Chrome is driven over one of them, and a
+   * shell that reached it could read the browser's cookies. All are fixed before any shell starts, because a shell's
+   * rules are set when it is spawned.
    *
    * Empty means no rule is emitted — the value for callers that assemble without the gateway (tests). With one
    * port, every consumer's output stays byte-for-byte what the single-port field produced.

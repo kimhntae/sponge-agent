@@ -129,6 +129,8 @@ export interface ScriptedGateway {
   replyWith(text: string): void;
   /** 다음 글 답 한 번을 안전 거부로 끝낸다. */
   refuseNext(): void;
+  /** 다음 요청 한 번을 서버 오류(500)로 실패시킨다 — 그 시도는 끝나고 다음 후보로 넘어간다. */
+  failNext(): void;
   /** 대본에 실은 도구 호출 중 아직 나가지 않은 것. */
   pending(): readonly ToolCall[];
   /** 이 테스트에서 대역이 받은 요청 전부 — WS를 거치지 않는 run(기동 때 발화한 예약 등)이 모델에 보낸 것을 본다. */
@@ -137,7 +139,7 @@ export interface ScriptedGateway {
 
 export function useScriptedGateway(): ScriptedGateway {
   /** 다음 모델 응답에 실을 도구 호출(없으면 글로 답한다)과, 대역이 받은 요청 본문 전부. */
-  const model = { script: [] as ToolCall[], texts: [] as Array<{ text: string; stop?: string }>, requests: [] as MessagesRequest[] };
+  const model = { script: [] as ToolCall[], texts: [] as Array<{ text: string; stop?: string }>, failures: 0, requests: [] as MessagesRequest[] };
   const cleanups: Array<() => void | Promise<void>> = [];
   /** 이 테스트에서 띄운 앱 — 완료하지 못한 run 의 기록을 여기서 찾는다(`run` 은 클라이언트만 받는다). */
   const apps: Booted[] = [];
@@ -151,6 +153,14 @@ export function useScriptedGateway(): ScriptedGateway {
       if (url.startsWith(MESSAGES_URL) && typeof init?.body === "string") {
         const request = JSON.parse(init.body) as MessagesRequest;
         model.requests.push(request);
+        if (model.failures > 0) {
+          model.failures -= 1;
+          // `x-should-retry: false` 가 없으면 SDK 가 같은 후보로 스스로 다시 보내 실패가 드러나지 않는다.
+          return new Response(JSON.stringify({ type: "error", error: { type: "api_error", message: "scripted failure" } }), {
+            status: 500,
+            headers: { "content-type": "application/json", "x-should-retry": "false" },
+          });
+        }
         const next = model.script[0];
         const offered = next !== undefined && (next.evenIfHidden === true || (request.tools ?? []).some((tool) => tool.name === next.name));
         if (offered) return modelReply(model.script.shift(), model.requests.length);
@@ -167,6 +177,7 @@ export function useScriptedGateway(): ScriptedGateway {
   afterEach(async () => {
     model.script.length = 0;
     model.texts.length = 0;
+    model.failures = 0;
     model.requests.length = 0;
     apps.length = 0;
     while (cleanups.length > 0) await cleanups.pop()!();
@@ -224,6 +235,7 @@ export function useScriptedGateway(): ScriptedGateway {
     },
     replyWith: (text) => void model.texts.push({ text }),
     refuseNext: () => void model.texts.push({ text: "", stop: "refusal" }),
+    failNext: () => void (model.failures += 1),
     pending: () => model.script,
     requests: () => model.requests,
   };

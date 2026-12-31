@@ -1,13 +1,15 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { tmpdir } from "node:os";
-import { mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PersistentShellManager } from "../../../../src/adapters/tools/bash/persistent-shell-manager.js";
+import type { SandboxSpawner } from "../../../../src/adapters/tools/bash/persistent-shell.js";
 import { childProcessEnv } from "../../../../src/platform/config/env.js";
 import { cleanupDir, makeTempDir } from "../../../helpers/temp-dir.js";
 import type { KernelSandbox } from "../../../../src/contracts/security/sandbox.js";
 import { makeSandboxSpec } from "../../../helpers/sandbox-spec.js";
 import { describeKernel, machineKernel } from "../../../helpers/kernel-backend.js";
+import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import { fakeKernel, passThroughSpawner } from "../../../helpers/fake-kernel.js";
 import { gatedSpawner } from "../../../helpers/gated-spawner.js";
 import { eventually } from "../../../helpers/process-liveness.js";
@@ -278,7 +280,7 @@ describe("PersistentShellManager — 거둔 환경 변수 (T-2233)", () => {
   }
   async function ask(withdrawnEnv: ReadonlySet<string>, opts: { inGateway?: boolean; command?: string } = {}) {
     const shell = shellFor(withdrawnEnv, opts.inGateway ?? true);
-    const restarted = mgr.consumeBoundaryRestart("s1");
+    const restarted = mgr.consumeWithdrawnRestart("s1");
     const out = await shell.execute(opts.command ?? ASK, 10_000, never);
     return { shell, restarted, stdout: out.stdout.trim(), cwd: out.cwd };
   }
@@ -336,6 +338,109 @@ describe("PersistentShellManager — 거둔 환경 변수 (T-2233)", () => {
     const next = await ask(HELD, { inGateway: false });
     expect(next.shell).toBe(after.shell);
     expect(next.restarted).toBe(false);
+  });
+});
+
+/** 살아 있는 셸을 다시 띄운 사유 — 접근 경계가 바뀐 것과 끈 스킬의 키를 거둔 것을 가른다 (T-2387). */
+describe("PersistentShellManager — 다시 띄운 사유", () => {
+  const KEY = "SPONGE_T_KEY";
+  const HELD: ReadonlySet<string> = new Set([KEY]);
+  const NONE = [false, false, false, false];
+  const BOUNDARY = [true, false, false, false];
+  const WITHDRAWN = [false, true, false, false];
+  let mgr: PersistentShellManager;
+  let logger: InMemoryStructuredLogger;
+  beforeEach(() => {
+    logger = new InMemoryStructuredLogger();
+    mgr = new PersistentShellManager({ spawnSandboxed: passThroughSpawner(), workingDir: tmpdir(), logger });
+  });
+  afterEach(async () => {
+    await mgr.disposeAll();
+  });
+  const open = (by: { port?: number; held?: boolean } = {}, key = "s1") =>
+    mgr.getOrCreate(key, {
+      kernel: fakeKernel({ denyOutboundPorts: by.port === undefined ? [] : [by.port] }),
+      env: { PATH: process.env["PATH"], ...(by.held ? {} : { [KEY]: "fake-value" }) },
+      ...(by.held ? { withdrawnEnv: HELD } : {}),
+    });
+  const reasons = (key = "s1") => [
+    mgr.consumeBoundaryRestart(key),
+    mgr.consumeWithdrawnRestart(key),
+    mgr.consumeEndedRestart(key),
+    mgr.consumeClosedRestart(key),
+  ];
+  const recreated = () => logger.snapshot().filter((entry) => entry.event === "bash.shell.recreated");
+
+  it("V1·L2 커널 경계만 바뀌면 경계 사유가 한 번이다", () => {
+    const old = open();
+    expect(open({ port: 1 })).not.toBe(old);
+    expect(reasons()).toEqual(BOUNDARY);
+    expect(reasons()).toEqual(NONE);
+    expect(recreated()).toMatchObject([{ reason: "boundary_changed" }]);
+  });
+
+  it("V2·L1 키만 거두면 거둔 사유가 한 번이고 로그에 값이 없다", () => {
+    const old = open();
+    const next = open({ held: true });
+    expect(next).not.toBe(old);
+    expect(reasons()).toEqual(WITHDRAWN);
+    expect(reasons()).toEqual(NONE);
+    expect(open({ held: true })).toBe(next);
+    expect(reasons()).toEqual(NONE);
+    expect(recreated()).toMatchObject([{ reason: "env_withdrawn" }]);
+    expect(JSON.stringify(recreated())).not.toContain("fake-value");
+  });
+
+  it("V3·L2 둘이 함께 바뀌면 경계 사유다", () => {
+    open();
+    open({ port: 1, held: true });
+    expect(reasons()).toEqual(BOUNDARY);
+    expect(recreated()).toMatchObject([{ reason: "boundary_changed" }]);
+  });
+
+  it("V4 맞지 않는 쪽을 먼저 읽어도 사유를 삼키지 않는다", () => {
+    open();
+    open({ port: 1 });
+    expect(mgr.consumeWithdrawnRestart("s1")).toBe(false);
+    expect(mgr.consumeBoundaryRestart("s1")).toBe(true);
+    open({ port: 1, held: true });
+    expect(mgr.consumeBoundaryRestart("s1")).toBe(false);
+    expect(mgr.consumeWithdrawnRestart("s1")).toBe(true);
+  });
+
+  it("V5 알리기 전에 또 다시 뜨면 나중 사유만 남는다", () => {
+    open({}, "a");
+    open({ port: 1 }, "a");
+    open({ port: 1, held: true }, "a");
+    expect(reasons("a")).toEqual(WITHDRAWN);
+    open({}, "b");
+    open({ held: true }, "b");
+    open({ port: 1, held: true }, "b");
+    expect(reasons("b")).toEqual(BOUNDARY);
+  });
+
+  it("V6 스스로 끝난 셸 뒤에 키를 거둔 것은 끝난 셸이다", async () => {
+    const shell = open();
+    await shell.execute("true", 10_000, never);
+    await expect(shell.execute("exit 0", 10_000, never)).rejects.toThrow(/shell exited/);
+    open({ held: true });
+    expect(reasons()).toEqual([false, false, true, false]);
+  });
+
+  it("V7 다른 세션에는 알리지 않는다", () => {
+    open();
+    open({ held: true });
+    open({ held: true }, "s2");
+    expect(reasons("s2")).toEqual(NONE);
+    expect(reasons()).toEqual(WITHDRAWN);
+  });
+
+  it.each([{ port: 1 }, { held: true }])("V8 release 가 사유를 지운다 (%o)", async (by) => {
+    open();
+    open(by);
+    await mgr.release("s1");
+    open(by);
+    expect(reasons()).toEqual(NONE);
   });
 });
 
@@ -640,6 +745,213 @@ describe("PersistentShellManager — 끝난 셸의 기억", () => {
 });
 
 /** 매니저가 띄우는 두 셸이 실제 `git` 폴더를 `/usr/bin` 앞에서 본다 (T-2331). 가짜 `git` 의 자리만 묻고 실행하지 않는다. */
+/** 명령이 도는 셸은 쓰는 셸이다 — 주기 정리도 개수 한도도 닫지 않는다 (T-2372). */
+describe("PersistentShellManager — 명령이 도는 셸", () => {
+  let mgr: PersistentShellManager;
+  let root: string;
+  let now: number;
+  const make = (spawnSandboxed: SandboxSpawner = passThroughSpawner()) =>
+    new PersistentShellManager({ spawnSandboxed, workingDir: root, maxShells: 2, idleTimeoutMs: 1_000, nowMs: () => now });
+  beforeEach(() => {
+    root = realpathSync(makeTempDir("sponge-busy-shell-"));
+    now = 0;
+    mgr = make();
+  });
+  afterEach(async () => {
+    await mgr.disposeAll();
+    cleanupDir(root);
+  });
+  const open = (key: string) => mgr.getOrCreate(key, { kernel: FAKE_KERNEL });
+  const sweep = (): void => {
+    // @ts-expect-error access private sweep for deterministic test
+    mgr.sweepIdle();
+  };
+  const taken = (key: string) => [mgr.consumeEndedRestart(key), mgr.consumeClosedRestart(key)];
+  const started = async (name: string): Promise<void> => {
+    expect(await eventually(() => existsSync(join(root, `${name}.started`)), 10_000)).toBe(true);
+  };
+  /** `key` 의 셸에서 `finish` 를 부를 때까지 도는 명령. 돌기 시작한 뒤에 돌아온다. */
+  async function hold(key: string) {
+    const shell = open(key);
+    const result = shell.execute(
+      `touch ${root}/${key}.started; until [ -e ${root}/${key}.go ]; do sleep 0.05; done; echo out`,
+      20_000,
+      never,
+    );
+    await started(key);
+    const finish = async (): Promise<string> => {
+      writeFileSync(join(root, `${key}.go`), "");
+      return (await result).stdout;
+    };
+    return { shell, result, finish };
+  }
+
+  it("B1 유휴 정리는 도는 셸을 닫지 않고, 끝난 때부터 유휴를 센다", async () => {
+    const held = await hold("s1");
+    now = 10_000;
+    sweep();
+    expect([mgr.size, held.shell.alive, held.shell.busy]).toEqual([1, true, true]);
+    expect(await held.finish()).toBe("out\n");
+    expect(open("s1")).toBe(held.shell);
+    expect(taken("s1")).toEqual([false, false]);
+    now = 11_000;
+    sweep();
+    expect(mgr.size).toBe(1);
+    now = 11_001;
+    sweep();
+    expect(mgr.size).toBe(0);
+    open("s1");
+    expect(taken("s1")).toEqual([false, true]);
+  });
+
+  it("B2 줄 선 명령도 센다", async () => {
+    const shell = open("s1");
+    let between: boolean | undefined;
+    const first = shell.execute("echo one", 10_000, never).then((out) => {
+      now += 1_001;
+      between = shell.busy;
+      sweep();
+      return out.stdout;
+    });
+    const second = shell.execute("echo two", 10_000, never);
+    expect(await first).toBe("one\n");
+    expect([between, mgr.size]).toEqual([true, 1]);
+    expect((await second).stdout).toBe("two\n");
+  });
+
+  it("B3 시작 단계를 기다리는 명령도 센다", async () => {
+    const shell = open("s1");
+    expect(shell.busy).toBe(false);
+    const result = shell.execute("echo ok", 10_000, never);
+    expect(shell.busy).toBe(true);
+    now = 10_000;
+    sweep();
+    expect(mgr.size).toBe(1);
+    expect((await result).stdout).toBe("ok\n");
+  });
+
+  it("B4 한도는 도는 셸 대신 쉬는 셸을 닫는다", async () => {
+    const held = await hold("s1");
+    now = 1;
+    const idle = open("s2");
+    await idle.execute("true", 10_000, never);
+    now = 2;
+    open("s3");
+    expect([held.shell.alive, idle.alive, mgr.size]).toEqual([true, false, 2]);
+    expect(await held.finish()).toBe("out\n");
+  });
+
+  it("B5 모두 도는 중이면 한도를 넘겨 띄운다", async () => {
+    const one = await hold("s1");
+    const two = await hold("s2");
+    const three = open("s3");
+    const result = three.execute("echo three", 10_000, never);
+    expect([mgr.size, one.shell.alive, two.shell.alive, three.alive]).toEqual([3, true, true, true]);
+    expect((await result).stdout).toBe("three\n");
+    expect([await one.finish(), await two.finish()]).toEqual(["out\n", "out\n"]);
+  });
+
+  it.each(["모두 쉴 때", "하나가 계속 돌 때"])("B6 넘친 수는 다음 새 셸에서 돌아온다 — %s", async (when) => {
+    const [one, two, three] = [await hold("s1"), await hold("s2"), await hold("s3")];
+    const allIdle = when === "모두 쉴 때";
+    now = 1;
+    await one.finish();
+    now = 2;
+    if (allIdle) await two.finish();
+    now = 3;
+    await three.finish();
+    expect(open("s1")).toBe(one.shell);
+    expect(mgr.size).toBe(3);
+    const four = open("s4");
+    expect(mgr.size).toBe(2);
+    expect([one, two, three].map((held) => held.shell.alive)).toEqual(allIdle ? [false, false, true] : [false, true, false]);
+    expect(four.alive).toBe(true);
+    if (!allIdle) expect(await two.finish()).toBe("out\n");
+  });
+
+  const endings: Record<string, (shell: ReturnType<typeof open>) => Promise<unknown>> = {
+    "0 이 아닌 종료": (shell) => shell.execute("false", 10_000, never),
+    중단: async (shell) => {
+      const abort = new AbortController();
+      const result = shell.execute(`touch ${root}/s1.started; sleep 30`, 20_000, abort.signal);
+      const refused = expect(result).rejects.toThrow("aborted");
+      await started("s1");
+      abort.abort();
+      await refused;
+    },
+    "시간 초과": (shell) => expect(shell.execute("sleep 30", 200, never)).rejects.toThrow("timed out"),
+    "이미 중단된 신호": (shell) => expect(shell.execute("true", 10_000, AbortSignal.abort())).rejects.toThrow("aborted"),
+  };
+  it.each(Object.keys(endings))("B7 명령이 끝나면 어떤 끝이든 쉬는 셸이다 — %s", async (how) => {
+    const shell = open("s1");
+    await endings[how]!(shell);
+    expect(shell.busy).toBe(false);
+    if (how === "0 이 아닌 종료") expect(shell.alive).toBe(true);
+    now += 1_001;
+    sweep();
+    expect(mgr.size).toBe(0);
+  });
+
+  it("B8 줄에서 중단된 명령도 수에서 빠진다", async () => {
+    const held = await hold("s1");
+    const abort = new AbortController();
+    const queued = held.shell.execute("true", 10_000, abort.signal);
+    const both = Promise.allSettled([held.result, queued]);
+    abort.abort();
+    await held.finish();
+    expect((await both).map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+    // 줄에서 중단된 것은 셸을 끝내지 않는다 — 살아 있으니 아래는 수가 줄었는지를 본다.
+    expect([held.shell.alive, held.shell.busy]).toEqual([true, false]);
+    now += 1_001;
+    sweep();
+    expect(mgr.size).toBe(0);
+  });
+
+  it("B9 도는 중에 스스로 끝난 셸은 죽은 셸이다", async () => {
+    const gate = gatedSpawner();
+    mgr = make(gate.spawner);
+    const held = await hold("s1");
+    const refused = expect(held.result).rejects.toThrow(/^shell exited \(/);
+    (await gate.child(0)).kill("SIGKILL");
+    expect(await eventually(() => !held.shell.alive, 10_000)).toBe(true);
+    expect(held.shell.busy).toBe(false);
+    sweep();
+    expect([mgr.size, gate.ends.length]).toEqual([0, 1]);
+    open("s1");
+    expect(taken("s1")).toEqual([true, false]);
+    gate.releaseAll();
+    await refused;
+    const closed = mgr.disposeAll();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    gate.releaseAll();
+    await closed;
+  });
+
+  it("B10 한 번의 정리가 도는 것과 쉬는 것을 가른다", async () => {
+    const held = await hold("s1");
+    await open("s2").execute("true", 10_000, never);
+    now = 10_000;
+    sweep();
+    expect([mgr.size, held.shell.alive]).toEqual([1, true]);
+    open("s2");
+    expect(open("s1")).toBe(held.shell);
+    expect(taken("s2")).toEqual([false, true]);
+    expect(taken("s1")).toEqual([false, false]);
+    expect(await held.finish()).toBe("out\n");
+  });
+
+  it.each(["release", "disposeAll"] as const)("PM-34 B11 도는 셸도 %s 은 끝낸다", async (by) => {
+    const shell = open("s1");
+    const result = shell.execute(`touch ${root}/s1.started; sleep 30; touch ${root}/after`, 20_000, never);
+    const refused = expect(result).rejects.toThrow("PersistentShell disposed");
+    await started("s1");
+    await (by === "release" ? mgr.release("s1") : mgr.disposeAll());
+    await refused;
+    expect([shell.alive, shell.busy, mgr.size]).toEqual([false, false, 0]);
+    expect(existsSync(join(root, "after"))).toBe(false);
+  });
+});
+
 describeKernel("PersistentShellManager — git 폴더", () => {
   const LOOKUP = `command -v git; sh -c 'command -v git'`;
   let root: string;
