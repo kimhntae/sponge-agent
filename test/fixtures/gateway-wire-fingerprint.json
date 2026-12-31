@@ -1,7 +1,7 @@
 {
   "protocol": 47,
   "scheme": 3,
-  "fingerprint": "00a144003acb5574b8ab3f72a34f0a1b1b5489ee0fea7986eea09e06d4980659",
+  "fingerprint": "dd7eeaf242072cc4925c43999d9df971203571253d74de07f3aaf91e33bfc2be",
   "decls": [
     "src/contracts/channels/adapter.ts#ChannelHealth",
     "src/contracts/channels/local-channel.ts#LOCAL_BINDING_PREFIX",
@@ -25,6 +25,9 @@
     "src/contracts/gateway/command-responses.ts#ContextInspectResponse",
     "src/contracts/gateway/command-responses.ts#ContextSection",
     "src/contracts/gateway/command-responses.ts#ContextSectionSchema",
+    "src/contracts/gateway/command-responses.ts#MissingNamesSchema",
+    "src/contracts/gateway/command-responses.ts#UnmetSkillSchema",
+    "src/contracts/gateway/command-responses.ts#UnusedBuiltinStateSchema",
     "src/contracts/gateway/command-responses.ts#UsageAggregate",
     "src/contracts/gateway/command-responses.ts#UsageAggregateSchema",
     "src/contracts/gateway/command-responses.ts#UsageRow",
@@ -52,6 +55,7 @@
     "src/contracts/gateway/params.ts#ChatSendParams",
     "src/contracts/gateway/params.ts#ConnectClientSchema",
     "src/contracts/gateway/params.ts#ConnectParams",
+    "src/contracts/gateway/params.ts#MAX_PICTURE_BASE64_CHARS",
     "src/contracts/gateway/params.ts#SESSION_QUERY_NOT_OBJECT",
     "src/contracts/gateway/params.ts#SendParams",
     "src/contracts/gateway/params.ts#SessionInitParams",
@@ -101,6 +105,7 @@
     "src/contracts/gateway/payloads.ts#PermissionResponse",
     "src/contracts/gateway/payloads.ts#PermissionResponseFrame",
     "src/contracts/gateway/payloads.ts#PermissionResponseFrameSchema",
+    "src/contracts/gateway/payloads.ts#PicturesOwnerOnlyBlockedPayload",
     "src/contracts/gateway/payloads.ts#PlainChallengeParams",
     "src/contracts/gateway/payloads.ts#ProfileChallengeParams",
     "src/contracts/gateway/payloads.ts#ProfileChangeDetailSchema",
@@ -219,7 +224,9 @@
     "src/contracts/security/browser-grants.ts#BrowserWindowKind",
     "src/contracts/security/path-access.ts#PathAccessMode",
     "src/contracts/security/web-grants.ts#WEB_ADDRESS_ORIGINS",
-    "src/contracts/security/web-grants.ts#WebAddressOrigin"
+    "src/contracts/security/web-grants.ts#WebAddressOrigin",
+    "src/contracts/sessions/turn-picture.ts#MAX_TURN_PICTURE_BYTES",
+    "src/contracts/tools/tool-picture.ts#ToolPicture"
   ],
   "files": [
     "src/contracts/channels/adapter.ts",
@@ -247,6 +254,8 @@
     "src/contracts/security/approval.ts",
     "src/contracts/security/browser-grants.ts",
     "src/contracts/security/path-access.ts",
-    "src/contracts/security/web-grants.ts"
+    "src/contracts/security/web-grants.ts",
+    "src/contracts/sessions/turn-picture.ts",
+    "src/contracts/tools/tool-picture.ts"
   ]
 }

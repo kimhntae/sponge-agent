@@ -293,3 +293,23 @@ describe("parseBypassStateResponse (T-1213)", () => {
     for (const payload of [null, undefined, [], "on"]) expect(parseBypassStateResponse(payload)).toBeUndefined();
   });
 });
+
+describe("parseChatSendResponse — 사진 (T-2395)", () => {
+  it("CR1 받은 장수 0 과 없음이 구별된다", () => {
+    expect(parseChatSendResponse({ runId: "r", pictures: 2 })).toEqual({ runId: "r", pictures: 2 });
+    expect(parseChatSendResponse({ runId: "r", pictures: 0 })).toEqual({ runId: "r", pictures: 0 });
+    expect(parseChatSendResponse({ runId: "r" })).toEqual({ runId: "r" });
+  });
+
+  it.each([-1, 1.5, "2", null])("CR2 잘못된 pictures(%s)는 없음", (pictures) => {
+    expect(parseChatSendResponse({ runId: "r", pictures })).toEqual({ runId: "r" });
+  });
+
+  it("CR3·CR4 pictures-owner-only 거절, text 가 없어도 거절로 읽는다", () => {
+    const refused = { ok: false, reason: "pictures-owner-only" };
+    expect(parseChatSendResponse({ ...refused, text: "소유자만" })).toEqual({ blocked: { kind: "pictures-owner-only", text: "소유자만" } });
+    for (const text of [undefined, 3, ""]) {
+      expect(parseChatSendResponse({ ...refused, text })).toEqual({ blocked: { kind: "pictures-owner-only" } });
+    }
+  });
+});

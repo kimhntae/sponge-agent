@@ -10,7 +10,7 @@
  */
 import { DEFAULT_PROTOCOL_VERSION } from "./frames.js";
 
-export const SPONGE_VERSION = "0.2.0";
+export const SPONGE_VERSION = "0.3.0";
 
 /** The `client` field of `connect` params (the shape `parseConnectParams` checks). */
 export interface ConnectClient {

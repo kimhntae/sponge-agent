@@ -29,7 +29,7 @@ describe("security audit 실제 진입점 (T-2330)", () => {
   const save = (value: unknown): Promise<void> => fs.writeFile(config, JSON.stringify(value), { mode: 0o600 });
 
   // T-2330 — the real command names the provider of the field the key is in.
-  it("WG-15 실제 진입점 — deepseek 칸의 sk- 키를 DeepSeek 키로 부르고 설정 파일에 두라고 한다", async () => {
+  it("WG-15 실제 진입점 — deepseek 칸의 sk- 키를 DeepSeek 키로 부르고 setup 으로 옮기라고 한다", async () => {
     const key = ["sk", "aB3dE5fG7h".repeat(4).slice(0, 32)].join("-");
     await save({ language: "en", providers: { deepseek: { apiKey: key } } });
     const env: NodeJS.ProcessEnv = { ...process.env, SPONGE_DATA_DIR: dir, HOME: dir, SPONGE_HOST: "127.0.0.1" };
@@ -46,9 +46,9 @@ describe("security audit 실제 진입점 (T-2330)", () => {
       return result.stdout;
     };
     const before = { text: await fs.readFile(config, "utf-8"), mode: (await fs.stat(config)).mode };
-    const advice = "The config file is where keys and tokens belong.";
+    const advice = "Running `sponge setup` again moves provider, Telegram and search keys to the secret store";
     const plain = audit();
-    const withFix = audit("--fix");
+    const withFix = audit("--how-to-fix");
     const report = JSON.parse(audit("--json")) as { findings: Array<{ checkId: string; remediation?: string }> };
     const secrets = report.findings.filter((f) => f.checkId === "config.plain-secret");
     expect(secrets).toHaveLength(1);

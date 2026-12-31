@@ -10,6 +10,7 @@
  * below, and those handlers draw on the renderer — the cycle stays inside this one closure.
  */
 
+import { createDroppedPictureReader } from "../../adapters/channels/cli/input/dropped-pictures.js";
 import { randomUUID } from "node:crypto";
 import { createOwnerCommandHandlers } from "./owner-commands.js";
 import { createSessionCommandHandlers } from "./session-commands.js";
@@ -75,6 +76,7 @@ export function assembleCliRepl(deps: CliReplDeps): CliRepl {
   const sessionKey = (): string => client.currentSessionKey() ?? "";
 
   const renderer = deps.createRenderer({
+    readDroppedPictures: createDroppedPictureReader({ homeDir: deps.homeDir }),
     onInput: (text, modelProfileId, onNotSent, onRejected) =>
       client.sendMessage(text, sessionKey(), modelProfileId, onNotSent, onRejected),
     onPermissionRespond: (requestId, answer) => { client.respondPermission(requestId, answer); },
@@ -89,7 +91,7 @@ export function assembleCliRepl(deps: CliReplDeps): CliRepl {
     onProjectPick: (mode, name) => { void ownerCommands.projectPick(mode, name); },
     onProjectDeleteAnswer: (name, yes) => { void ownerCommands.projectDeleteAnswer(name, yes); },
     onSkillDraftAnswer: (name, yes) => { void skillDraftApproval.answer(name, yes); },
-    onSkillCommand: (args: string) => { void sessionCommands.skills(args); },
+    onSkillCommand: (args, onNotSent) => { void sessionCommands.skills(args, onNotSent); },
     onUsageCommand: () => { void sessionCommands.usage(); },
     onContextCommand: (args: string) => { void sessionCommands.context(args); },
     onGrantsCommand: (args: string) => { void ownerCommands.grants(args); },
@@ -301,7 +303,9 @@ export function assembleCliRepl(deps: CliReplDeps): CliRepl {
     // made without the user asking (context exclusion, policy blocks, etc.), so rendering them in the
     // guidance color (`/help`) would bury that fact. Only the sender knows a notice is mere guidance.
     onNotice: (_kind, message, options) => {
-      renderer.showSystemMessage?.(message, options?.severity ?? "warning", options?.toolResultText);
+      const severity = options?.severity ?? "warning";
+      if (options?.afterAnswer) renderer.showSystemMessage?.(message, severity, options.toolResultText, true);
+      else renderer.showSystemMessage?.(message, severity, options?.toolResultText);
     },
     onOwnRunSkillDrafts: (names) => { void skillDraftApproval.runEnded(names); },
     onCompactFailed: (reason) => {

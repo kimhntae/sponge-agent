@@ -5,6 +5,7 @@
  * grammY 의 업데이트 루프는 목이라 돌지 않는다: 핸들러가 던진 것을 등록된 catch 핸들러로 넘기는 일은 테스트가 한다
  * (`node_modules/grammy/out/bot.js` `handleUpdates` 와 같은 순서).
  */
+import { CLI_OWNER_COMMANDS } from "../../../../src/adapters/channels/cli/builtin-commands.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ApprovalRequest } from "../../../../src/contracts/security/approval.js";
 import { TelegramChannelAdapter } from "../../../../src/adapters/channels/telegram/adapter.js";
@@ -379,6 +380,7 @@ describe("D3·D4 — 폴링 재시작과 health()", () => {
     };
     const runtime = new SpongeAgentRuntime({ sessionStore: new InMemorySessionStore(), locale: "ko", logger: new InMemoryStructuredLogger() });
     const adapter = new TelegramChannelAdapter({
+      cliCommands: CLI_OWNER_COMMANDS,
       token: "bot-test-token",
       screenInbound: bindInboundScreen(undefined),
       locale: "ko",
@@ -442,6 +444,7 @@ describe("받아오기 감시 등록 (T-1395)", () => {
     const bounds: number[] = [];
     const runtime = new SpongeAgentRuntime({ sessionStore: new InMemorySessionStore(), locale: "ko", logger: new InMemoryStructuredLogger() });
     const adapter = new TelegramChannelAdapter({
+      cliCommands: CLI_OWNER_COMMANDS,
       token: "bot-test-token",
       screenInbound: bindInboundScreen(undefined),
       locale: "ko",

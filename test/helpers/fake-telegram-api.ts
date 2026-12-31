@@ -19,7 +19,7 @@
  *   글을 보통 글로 고치면 `rich` 가 없어진다. 응답에는 실제처럼 `text` 가 없다(실측 2026-12-14, T-2013).
  *
  * - **사진**: `sendPhoto` 가 파일을 두고 사진 업데이트를 넣는다. `getFile` 과 `/file/bot<token>/<경로>` 로 내준다. 받은 경로는
- *   `fileRequests` 에 쌓이고, `holdFiles()` 는 풀어 줄 때까지 내려받기를 붙잡는다. 크기 판의 모양은 실측이 아니다.
+ *   `fileRequests` 에 쌓이고(파일은 `sendDocument`, 경로는 `documents/`), `holdFiles()` 는 풀어 줄 때까지 내려받기를 붙잡는다. 크기 판의 모양은 실측이 아니다.
  *
  * 응답 모양은 `@grammyjs/types` 5.2.0 에 맞췄고 **실측이 아니다**. 실측한 오류 글은 `TELEGRAM_ERRORS` 에 날짜와 함께 있다.
  * 이 서버의 성공 응답은 실제 Telegram 이 그렇게 한다는 근거가 아니다(이름이 바뀌었는지, 👀 를 받는지 등).
@@ -41,6 +41,7 @@ export const TELEGRAM_ERRORS = {
   threadNotFound: { code: 400, description: "Bad Request: message thread not found", source: "실측 2026-11-08 (T-943): 지운 토픽" },
   textEmpty: { code: 400, description: "Bad Request: message text is empty", source: "실측 2026-11-08 (T-943)" },
   queryTooOld: { code: 400, description: "Bad Request: query is too old", source: "실측 2026-11-18 (F-12): 글의 앞부분만" },
+  fileTooBig: { code: 400, description: "Bad Request: file is too big", source: "실측 아님 — 알려진 문구 (T-2398)" },
   badRequest: { code: 400, description: "Bad Request", source: "실측 아님" },
   unauthorized: { code: 401, description: "Unauthorized", source: "실측 아님" },
   tooManyRequests: { code: 429, description: "Too Many Requests: retry after 1", retryAfter: 1, source: "실측 아님" },
@@ -106,6 +107,18 @@ export type FakePhoto = {
   readonly forwardOrigin?: Payload;
 };
 
+/** 파일로 보낸 메시지 하나. `name`·`type`·`announce` 가 `null` 이면 그 칸을 적지 않는다. */
+export type FakeDocument = {
+  readonly file: FakePhotoFile;
+  readonly name?: string | null;
+  readonly type?: string | null;
+  readonly caption?: string;
+  readonly group?: string;
+  readonly forwardOrigin?: Payload;
+  /** 메시지에 함께 싣는 다른 칸(GIF 의 `animation` 등). */
+  readonly extra?: Payload;
+};
+
 const BOT_ID = 123456;
 /** 진짜 토큰이 아니다. */
 export const FAKE_TOKEN = `${BOT_ID}:FAKE-LOOPBACK-ONLY`;
@@ -141,7 +154,7 @@ export async function startFakeTelegramApi(options: FakeTelegramOptions = {}) {
   let nextCallbackId = 1;
   let closed = false;
   let webhookInfo: { readonly result: unknown } | undefined;
-  const files = new Map<string, FakePhotoFile>();
+  const files = new Map<string, FakePhotoFile & { readonly path?: string }>();
   const fileRequests: string[] = [];
   let filesHeld: Promise<void> | undefined;
 
@@ -301,7 +314,7 @@ export async function startFakeTelegramApi(options: FakeTelegramOptions = {}) {
       message.deleted = true;
       return true;
     },
-    getFile: (payload) => ({ file_id: payload["file_id"], file_unique_id: "u", file_path: `photos/${String(payload["file_id"])}.jpg` }),
+    getFile: (payload) => ({ file_id: payload["file_id"], file_unique_id: "u", file_path: files.get(String(payload["file_id"]))?.path ?? `photos/${String(payload["file_id"])}.jpg` }),
     sendChatAction: () => true,
     setMessageReaction: () => true,
     answerCallbackQuery: () => true,
@@ -315,9 +328,9 @@ export async function startFakeTelegramApi(options: FakeTelegramOptions = {}) {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const body = Buffer.concat(chunks).toString("utf8");
-    const filePrefix = `/file/bot${FAKE_TOKEN}/photos/`;
+    const filePrefix = `/file/bot${FAKE_TOKEN}/`;
     if (req.url?.startsWith(filePrefix)) {
-      const id = req.url.slice(filePrefix.length).replace(/\.jpg$/, "");
+      const id = req.url.slice(filePrefix.length).replace(/^(?:photos|documents)\/|\.(?:jpg|bin)$/g, "");
       fileRequests.push(id);
       await filesHeld;
       const file = files.get(id);
@@ -390,6 +403,28 @@ export async function startFakeTelegramApi(options: FakeTelegramOptions = {}) {
     });
   }
 
+  /** 사람이 파일로 보낸 것 하나. */
+  function sendDocument(user: FakeUser, sent: FakeDocument): { updateId: number; messageId: number } {
+    const id = `file${files.size + 1}`;
+    files.set(id, { ...sent.file, path: `documents/${id}.bin` });
+    const size = sent.file.announce === undefined ? sent.file.bytes.length : sent.file.announce;
+    const name = sent.name === undefined ? "report.pdf" : sent.name;
+    const type = sent.type === undefined ? "application/pdf" : sent.type;
+    return sendFromUser(user, {
+      document: {
+        file_id: id,
+        file_unique_id: id,
+        ...(name === null ? {} : { file_name: name }),
+        ...(type === null ? {} : { mime_type: type }),
+        ...(size === null ? {} : { file_size: size }),
+      },
+      ...(sent.caption !== undefined ? { caption: sent.caption } : {}),
+      ...(sent.group !== undefined ? { media_group_id: sent.group } : {}),
+      ...(sent.forwardOrigin !== undefined ? { forward_origin: sent.forwardOrigin } : {}),
+      ...sent.extra,
+    });
+  }
+
   function pressData(user: FakeUser, data: string, message: FakeMessage | undefined): number {
     return enqueue("callback_query", {
       id: String(nextCallbackId++),
@@ -441,6 +476,7 @@ export async function startFakeTelegramApi(options: FakeTelegramOptions = {}) {
     say: (user: FakeUser, text: string) => sendFromUser(user, { text }),
     sendFromUser: (user: FakeUser, content: Payload) => sendFromUser(user, content),
     sendPhoto,
+    sendDocument,
     /** 내려받기가 요청된 파일, 온 순서대로. */
     fileRequests,
     /** 부른 뒤의 파일 내려받기를 붙잡는다. 돌려준 함수를 부르면 풀린다. */

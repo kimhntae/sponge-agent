@@ -194,3 +194,34 @@ describe("Telegram 꺼진 내장 스킬 문구 (T-2242)", () => {
     expect(telegramText("en").run.skillTurnedOff("weather")).toMatch(/\/skills on weather in the owner's 1:1 chat or the sponge CLI/);
   });
 });
+
+describe("Telegram `/model` 문구 (T-2400)", () => {
+  it.each([
+    ["ko", /모델/, /앞서|메시지/],
+    ["en", /model/i, /message|earlier/i],
+  ] as const)("X1 %s 명령 뜻은 모델을 말하고, `/model` 취소 문구는 메시지를 말하지 않는다", (locale, model, message) => {
+    const text = telegramText(locale);
+    expect(text.commands.model).toMatch(model);
+    expect(text.model.chooseCancelled).not.toMatch(message);
+  });
+});
+
+describe("CLI 전용 명령 안내 (T-2401)", () => {
+  it("X1 두 언어의 한 줄", () => {
+    expect(telegramText("ko").run.cliOnly).toBe("이 명령은 CLI 에서만 됩니다.");
+    expect(telegramText("en").run.cliOnly).toBe("This command works only in the CLI.");
+  });
+});
+
+describe("돌리지 않은 명령에 딸린 사진·파일 안내 (T-2391)", () => {
+  it.each([
+    ["ko", "함께 온 사진은 쓰지 않았습니다.", "함께 온 파일은 받지 않았습니다."],
+    ["en", "The picture sent with it was not used.", "The file sent with it was not taken."],
+  ] as const)("C1 %s 는 쓰지 않았다는 말만 한다", (locale, photo, file) => {
+    const text = telegramText(locale);
+    expect(text.photo.commandNotRun).toBe(photo);
+    expect(text.file.commandNotRun).toBe(file);
+    expect(text.photo.unused).not.toBe(photo);
+    expect(text.file.unused).not.toBe(file);
+  });
+});

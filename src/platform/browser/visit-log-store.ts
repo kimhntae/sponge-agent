@@ -116,8 +116,12 @@ export class VisitLogStore implements BrowserVisitLogPort, BrowserVisitLogReader
 
 export const VISIT_LINES: JsonLineFormat<VisitLine> = jsonLineFormat({
   version: VISIT_LOG_VERSION,
-  // 1 → 2 only widened `outcome` (T-1859): a version 1 line is a version 2 line once its `v` says so.
-  steps: { 1: (raw) => (isRecord(raw) ? { ...raw, v: 2 } : raw) },
+  steps: {
+    // 1 → 2 only widened `outcome` (T-1859): a version 1 line is a version 2 line once its `v` says so.
+    1: (raw) => (isRecord(raw) ? { ...raw, v: 2 } : raw),
+    // 2 → 3 only widened `reason` (T-1942): the same holds.
+    2: (raw) => (isRecord(raw) ? { ...raw, v: 3 } : raw),
+  },
   parse: optionalParser((value: unknown) => (isVisitLine(value) ? value : undefined)),
 });
 

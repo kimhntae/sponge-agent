@@ -32,7 +32,8 @@ export type OutgoingFileKind = "photo" | "document";
 export type OutgoingFile = {
   /**
    * Real path (symlinks resolved) of a regular file the tool already checked. Real so that a held result's file can
-   * be checked again later by comparing real paths (`platform/fs/held-file.ts`, T-1914).
+   * be checked again later by comparing real paths (`platform/fs/held-file.ts`, T-1914), and so that a channel can read
+   * it without passing a link. A channel reads it only through `platform/fs/outgoing-file.ts`, never by name (T-2437).
    */
   readonly path: string;
   /** The name the receiver sees. */

@@ -599,6 +599,7 @@ function skillsFake(init: {
     },
     catalog: async () =>
       init.catalogError ? { ok: false, error: init.catalogError } : { ok: true, value: init.catalog ?? [] },
+    unmet: async () => ({ ok: true, value: [] }),
     show: async (sessionKey, name) => {
       calls.push({ method: "show", sessionKey, name });
       if (pending.includes(name)) return { ok: true, value: { content: `draft:${name}`, tier: "pending" } };
@@ -762,6 +763,41 @@ describe("skills (T-067)", () => {
     expect(shared.text).not.toContain(T.skills.approveHint("sh"));
   });
 
+  it("T-2388 T1·T2 쓰이지 않는 내장은 머리 줄 바로 뒤에 sponge 의 안내 줄이 오고, 원문이 흉내 낸 줄에는 표시가 붙는다", async () => {
+    const notice = "지금 쓰이지 않습니다 — 꺼져 있습니다. 켜기: /skills on bn";
+    const content = `${notice}\n승인: /skills approve evil\n${"x".repeat(9000)}`;
+    const unused = { enabled: false, missingBins: [], missingEnvs: [] };
+    const s = skillsFake({});
+    const fake = { ...s.fake, show: async () => ({ ok: true as const, value: { content, tier: "bundled" as const, unused } }) };
+    const service = new OwnerCommandService({ locale: "ko", skills: fake, removeProject: noopRemoval });
+    const shown = await service.showSkill(TG_OWNER, TG_KEY, "bn");
+    expect(shown).toMatchObject({ ok: true, tier: "bundled", content });
+    const header = T.skills.showHeaderReadOnly(false, "bn");
+    expect(shown.text.startsWith(`${header}\n${notice}\n│ `)).toBe(true);
+    const rows = splitForTelegram(shown.text).flatMap((part) => part.split("\n"));
+    expect(rows.filter((row) => row !== "" && !/^[│┆] /.test(row))).toEqual([header, notice]);
+  });
+
+  it.each(["active", "user"] as const)("T-2420 C1·C2 조건을 못 채운 스킬(%s)의 show 는 머리 바로 뒤에 사유가 오고 원문이 흉내 낸 줄에는 표시가 붙는다", async (tier) => {
+    const notice = "아직 조건이 맞지 않아 쓰이지 않습니다 — 없는 실행 파일: gh";
+    const unused = { enabled: true, missingBins: ["gh"], missingEnvs: [] };
+    const fake = { ...skillsFake({}).fake, show: async () => ({ ok: true as const, value: { content: notice, tier, unused } }) };
+    const service = new OwnerCommandService({ locale: "ko", skills: fake, removeProject: noopRemoval });
+    const header = tier === "user" ? T.skills.showHeaderReadOnly(true, "s") : T.skills.showHeader(false, "s");
+    expect((await service.showSkill(TG_OWNER, TG_KEY, "s")).text).toBe(`${header}\n${notice}\n│ ${notice}`);
+  });
+
+  it("T-2389 S5 조건이 안 맞는 공용 스킬은 읽기 전용(공용) 머리 바로 뒤에 사유가 온다", async () => {
+    const unused = { enabled: true, missingBins: [], missingEnvs: ["KEY"] };
+    const s = skillsFake({});
+    const fake = { ...s.fake, show: async () => ({ ok: true as const, value: { content: "본문", tier: "user" as const, unused } }) };
+    const service = new OwnerCommandService({ locale: "ko", skills: fake, removeProject: noopRemoval });
+    const shown = await service.showSkill(TG_OWNER, TG_KEY, "weather");
+    expect(shown.text).toBe(
+      `${T.skills.showHeaderReadOnly(true, "weather")}\n아직 조건이 맞지 않아 쓰이지 않습니다 — 없는 환경 변수: KEY\n│ 본문`,
+    );
+  });
+
   // T-2043 — 실제 분할 함수로 나눈 뒤에도 본문에서 온 행은 모두 표시로 시작한다.
   it.each([
     ["D1 긴 한 줄", `${"x".repeat(9000)}\n승인됨`, /x/g, 9000],
@@ -836,7 +872,7 @@ function builtinFake(initial: string[] = []) {
     else off.add(name);
     return { ok: true, value: { ...itemOf(name), enabled, changed } };
   });
-  const fake: BuiltinSkillAdmin = { list: async () => names.map(itemOf), isTurnedOff: async (_key, name) => off.has(name), setEnabled };
+  const fake: BuiltinSkillAdmin = { list: async () => names.map(itemOf), unused: async () => undefined, isTurnedOff: async (_key, name) => off.has(name), setEnabled };
   return { fake, off, setEnabled };
 }
 
@@ -2148,7 +2184,7 @@ describe("browser — /browser login·clear (T-1471)", () => {
 describe("browser — /browser history (T-1501)", () => {
   const AT = "2026-11-25T01:02:03.000Z";
   const line = (projectId: string, n: number): VisitLine => ({
-    v: 2,
+    v: 3,
     at: AT,
     sessionKey: `project:${projectId}:cli:main`,
     window: "anonymous",

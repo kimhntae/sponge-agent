@@ -135,6 +135,27 @@ describe("read_file", () => {
   });
 });
 
+/** 바이트로 읽게 바뀌어도 글 파일의 결과는 그대로다 (T-2396). */
+describe("read_file 의 글 파일", () => {
+  const readBytes = async (bytes: Buffer): Promise<unknown> => {
+    await fs.promises.writeFile(path.join(root, "bytes.txt"), bytes);
+    return createReadFileTool(root).execute({ path: "bytes.txt" }, signal);
+  };
+
+  it.each([
+    ["RT1 BOM 을 지우지 않는다", Buffer.from([0xef, 0xbb, 0xbf, 0x61, 0x0a, 0x62]), "1\t\ufeffa\n2\tb"],
+    ["RT2 깨진 UTF-8 은 대체 글자로 보인다", Buffer.from([0x61, 0xff, 0x62]), "1\ta\ufffdb"],
+    ["RT3 한글·이모지·CRLF", Buffer.from("가나\r\n🧽 스폰지\n끝"), "1\t가나\r\n2\t🧽 스폰지\n3\t끝"],
+  ])("%s", async (_name, bytes, expected) => {
+    expect(await readBytes(bytes)).toBe(expected);
+  });
+
+  it("RT4 NUL 은 바이트가 아니라 앞 4096자에서 찾는다", async () => {
+    expect(await readBytes(Buffer.from(`${"가".repeat(4095)}\0`))).toBe(MODEL_COPY.results.readFile.binaryUnknown);
+    expect(await readBytes(Buffer.from(`${"가".repeat(4096)}\0`))).toMatch(/^1\t가/);
+  });
+});
+
 describe("read_file·grep 출력과 줄머리 없는 결과 (T-2055)", () => {
   /** 통로로 받은 결과와 돌려준 결과. */
   const run = async (tool: Tool, input: unknown) => {
@@ -799,5 +820,58 @@ describe("전체 경로 패턴 (T-2056)", () => {
     expect(await run("glob", { pattern: "./src/*.ts" })).toBe("No files matched.");
     expect(await run("glob", { pattern: `${root}/src/**/*.nope` })).toBe("No files matched.");
     expect(await run("grep", { pattern: "needle", glob: `${root}/src/*.nope` })).toBe("No matches found.");
+  });
+});
+
+describe("판정한 경로로 연다 (T-2423)", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "sponge-judged-")));
+    fs.writeFileSync(path.join(dir, "a.txt"), "needle");
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const toolsOf = () => toolRegistryForTest(createFsTools({ workingDir: dir, getBoundary: () => testPathBoundary(dir) }));
+  const CALLS: readonly [string, unknown][] = [
+    ["write_file", { path: "a.txt", content: "x" }],
+    ["edit_file", { path: "a.txt", old_string: "needle", new_string: "x" }],
+    ["delete_file", { path: "a.txt" }],
+    ["move_file", { from: "a.txt", to: "b.txt" }],
+    ["read_file", { path: "a.txt" }],
+    ["grep", { pattern: "needle" }],
+    ["glob", { pattern: "*" }],
+  ];
+
+  it.each(CALLS)("JP-2 %s — 판정 없이 직접 부르면 작업 폴더 기준으로 푼다", async (name, input) => {
+    await expect(toolsOf().executeTool(name, input, signal)).resolves.toEqual(expect.any(String));
+  });
+
+  it.each(CALLS)("PM-06 JP-3 %s — 판정 목록에 그 접근이 없으면 입력을 다시 풀지 않고 실패한다", async (name, input) => {
+    await expect(toolsOf().executeTool(name, input, signal, { judgedPaths: [] })).rejects.toThrow("no path was judged");
+    expect(fs.readdirSync(dir)).toEqual(["a.txt"]);
+    expect(fs.readFileSync(path.join(dir, "a.txt"), "utf8")).toBe("needle");
+  });
+
+  it("WK-1 걷는 중 하위 폴더가 링크가 되거나 사라지면 그 항목만 빠진다", async () => {
+    for (const name of ["linked", "gone", "kept"]) {
+      fs.mkdirSync(path.join(dir, name));
+      fs.writeFileSync(path.join(dir, name, "x.txt"), "needle");
+    }
+    const readdir = fs.promises.readdir.bind(fs.promises) as (...args: unknown[]) => Promise<unknown>;
+    let first = true;
+    vi.spyOn(fs.promises, "readdir").mockImplementation((async (...args: unknown[]) => {
+      const entries = await readdir(...args);
+      if (first) {
+        first = false;
+        fs.renameSync(path.join(dir, "linked"), path.join(dir, "aside"));
+        fs.symlinkSync(path.join(dir, "aside"), path.join(dir, "linked"));
+        fs.rmSync(path.join(dir, "gone"), { recursive: true });
+      }
+      return entries;
+    }) as never);
+    const found = String(await toolsOf().executeTool("glob", { pattern: "**/*.txt" }, signal));
+    expect(found.split("\n")).toEqual([path.join(dir, "a.txt"), path.join(dir, "kept/x.txt")]);
   });
 });

@@ -15,6 +15,7 @@ import { renderSkillFile } from "../../../../src/core/skills/skill-paths.js";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import type { SkillDraftAdmin } from "../../../../src/contracts/skills/draft-admin.js";
 import { testApprovalsFileFor } from "../../../helpers/skill-approvals.js";
+import { seedDraft } from "../../../helpers/skill-draft-seed.js";
 
 const logger = new InMemoryStructuredLogger();
 
@@ -104,8 +105,8 @@ describe("skill-handlers — skill.list", () => {
     await withTmpDir(async (dir) => {
       const root = join(dir, "project-skills");
       const store = new SkillDraftStore({ approvalsFileFor: testApprovalsFileFor });
-      store.writeDraft(root, "deploy", renderSkillFile({ name: "deploy", description: "배포", body: "1." }));
-      const draftService = new SkillDraftService({ eligibleSkills: async () => [], locale: "ko", draftStore: store, skillsRootFor: () => root });
+      seedDraft(root, "deploy", renderSkillFile({ name: "deploy", description: "배포", body: "1." }));
+      const draftService = new SkillDraftService({ eligibleSkills: async () => [], unmetSkills: async () => [], unusedBuiltin: async () => undefined, locale: "ko", draftStore: store, skillsRootFor: () => root });
       const handlers = buildSkillHandlers({ locale: "ko", skillLoader: makeSkillLoader(dir), logger, draftService });
       const result = await handlers["skill.list"]!({ sessionKey: "project:p:cli:main" }) as Record<string, unknown>;
       expect(result["active"]).toEqual([]);
@@ -115,7 +116,8 @@ describe("skill-handlers — skill.list", () => {
       expect(result["needsReapproval"]).toEqual([]);
       // T-284: 모델이 보는 스킬 카탈로그가 더해진다
       // T-1616: 더 새 승인 기록 여부(approvalRecordNewer)가 더해진다
-      expect(Object.keys(result)).toEqual(["active", "pending", "entries", "needsReapproval", "approvalRecordNewer", "catalog"]);
+      // T-2420: 조건을 못 채운 공용·프로젝트 스킬(unmet)이 더해진다
+      expect(Object.keys(result)).toEqual(["active", "pending", "entries", "needsReapproval", "approvalRecordNewer", "catalog", "unmet"]);
     });
   });
 
@@ -126,6 +128,7 @@ describe("skill-handlers — skill.list", () => {
     return {
       list: () => ok(listing),
       catalog: async () => ok([{ name: "p", source: "project" as const }, { name: "shared-one", description: "공용", source: "user" as const }]),
+      unmet: async () => ok([]),
       listTrash: () => notFound,
       restore: () => notFound,
       show: async () => notFound,
@@ -140,7 +143,7 @@ describe("skill-handlers — skill.list", () => {
     await withTmpDir(async (dir) => {
       const handlers = buildSkillHandlers({ locale: "ko", skillLoader: makeSkillLoader(dir), logger, draftService: fakeAdmin({}) });
       const result = await handlers["skill.list"]!({ sessionKey: "project:p:cli:main" });
-      expect(result).toEqual({ ...listing, catalog: [{ name: "p", source: "project" }, { name: "shared-one", description: "공용", source: "user" }] });
+      expect(result).toEqual({ ...listing, catalog: [{ name: "p", source: "project" }, { name: "shared-one", description: "공용", source: "user" }], unmet: [] });
     });
   });
 
@@ -152,6 +155,22 @@ describe("skill-handlers — skill.list", () => {
         logger,
         draftService: fakeAdmin({ catalog: async () => notFound }),
       });
+      await expect(handlers["skill.list"]!({ sessionKey: "project:p:cli:main" })).rejects.toThrow();
+    });
+  });
+
+  it("T-2420 G1 조건을 못 채운 스킬은 unmet 으로만 실리고 다른 칸은 그대로다", async () => {
+    await withTmpDir(async (dir) => {
+      const unmet = [{ name: "bad", source: "project" as const, missingBins: ["gh"], missingEnvs: [] }];
+      const listOf = async (over: Partial<SkillDraftAdmin>) =>
+        await buildSkillHandlers({ locale: "ko", skillLoader: makeSkillLoader(dir), logger, draftService: fakeAdmin(over) })["skill.list"]!({ sessionKey: "project:p:cli:main" }) as Record<string, unknown>;
+      expect(await listOf({ unmet: async () => ok(unmet) })).toEqual({ ...(await listOf({})), unmet });
+    });
+  });
+
+  it("T-2420 G4 unmet 이 실패하면 부분 응답 없이 오류다", async () => {
+    await withTmpDir(async (dir) => {
+      const handlers = buildSkillHandlers({ locale: "ko", skillLoader: makeSkillLoader(dir), logger, draftService: fakeAdmin({ unmet: async () => notFound }) });
       await expect(handlers["skill.list"]!({ sessionKey: "project:p:cli:main" })).rejects.toThrow();
     });
   });
@@ -180,6 +199,7 @@ describe("skill-handlers — sessionKey 기본값", () => {
           return { ok: true, value: { active: [], pending: [], entries: [], needsReapproval: [], approvalRecordNewer: false } };
         },
         catalog: async () => ({ ok: true, value: [] }),
+        unmet: async () => ({ ok: true, value: [] }),
         listTrash: () => notFound,
         restore: () => notFound,
         show: async () => notFound,
@@ -221,6 +241,8 @@ describe("skill-handlers — 내장 스킬 켜고 끄기 (T-2233)", () => {
       const root = join(dir, "project-skills");
       const draftService = new SkillDraftService({
         eligibleSkills: async () => [],
+        unmetSkills: async () => [],
+        unusedBuiltin: async () => undefined,
         locale: "ko",
         draftStore: new SkillDraftStore({ approvalsFileFor: testApprovalsFileFor }),
         skillsRootFor: () => root,

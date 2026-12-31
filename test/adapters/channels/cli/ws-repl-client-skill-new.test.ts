@@ -5,18 +5,19 @@
 import { describe, expect, it, vi } from "vitest";
 import { WsReplClient, type WsReplClientCallbacks } from "../../../../src/adapters/channels/cli/ws-repl-client.js";
 import { MODEL_COPY } from "../../../../src/contracts/model-copy/catalog.js";
+import { cliText } from "../../../../src/adapters/channels/cli/cli-text.js";
 import { pendingOf } from "./ws-repl-client-harness.js";
 
 type Frame = Record<string, unknown>;
 
 const COMPLETED = { phase: "complete", attempt: 1, model: "m", sessionTotalInput: 1, sessionTotalOutput: 1 };
 
-function setup() {
+function setup(connected = true) {
   const client = new WsReplClient({ locale: "ko" });
   const sent: Frame[] = [];
   (client as unknown as { sendFrame: (f: unknown) => boolean }).sendFrame = (f) => {
     sent.push(f as Frame);
-    return true;
+    return connected;
   };
   const cbs = {
     onConnected: vi.fn(),
@@ -83,6 +84,23 @@ describe("WsReplClient.requestSkillNew (T-1189)", () => {
     });
     agent("r1", "run.completed", COMPLETED);
     expect(cbs.onOwnRunSkillDrafts).toHaveBeenCalledWith(["deploy-check"]);
+  });
+
+  it("T-2390 K1 보냈으면 true 이고 알림이 없다", () => {
+    const { client, sent, cbs } = setup();
+    expect(client.requestSkillNew("deploy-check", "project:p1:cli:main")).toBe(true);
+    expect(sent.filter((f) => f["method"] === "skill.new")).toHaveLength(1);
+    expect(cbs.onNotice).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["K2 연결이 끊겼으면", false, "project:p1:cli:main", 1],
+    ["K3 아직 대화 키가 없으면 프레임 없이", true, "", 0],
+  ] as const)("T-2390 %s false 이고 못 보냈다는 알림이 한 번 뜬다", (_name, connected, key, frames) => {
+    const { client, sent, cbs } = setup(connected);
+    expect(client.requestSkillNew("deploy-check", key, "배포 점검")).toBe(false);
+    expect(sent).toHaveLength(frames);
+    expect(cbs.onNotice.mock.calls.map((call) => call[1])).toEqual([cliText("ko").connection.messageNotSent]);
   });
 
   it("삭제된 프로젝트 거부는 Gateway 문장을 알림으로 보인다", () => {

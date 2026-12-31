@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, afterAll, beforeEach, vi } from "vitest";
 import { tmpdir } from "node:os";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createBashTool } from "../../../../src/adapters/tools/bash/persistent-registry.js";
 import { CompositeToolRegistry } from "../../../../src/adapters/tools/composite.js";
@@ -296,6 +296,7 @@ describe("PersistentBashToolRegistry — 막힌 셸의 일반 bash (PM-25)", () 
         return fakeShell;
       },
       consumeBoundaryRestart: () => false,
+      consumeWithdrawnRestart: () => false,
       consumeEndedRestart: () => false,
       consumeClosedRestart: () => false,
       runOnce: async (k: KernelSandbox, command: string, options: OnceCall["options"]) => {
@@ -374,6 +375,7 @@ describe("PersistentBashToolRegistry — 막힌 셸의 실패에도 네트워크
     const manager = {
       getOrCreate: () => ({ cwd: f.projectDir, execute: async () => result(f.projectDir) }),
       consumeBoundaryRestart: () => false,
+      consumeWithdrawnRestart: () => false,
       consumeEndedRestart: () => false,
       consumeClosedRestart: () => false,
       runOnce: async (_k: KernelSandbox, _command: string, options: { cwd: string }) => result(options.cwd),
@@ -458,12 +460,14 @@ describe("PersistentBashToolRegistry — 셸이 끝난 뒤의 결과", () => {
     if (options.gate) release = options.gate.releaseAll;
     mgr = new PersistentShellManager({ spawnSandboxed: options.gate?.spawner ?? passThroughSpawner(), workingDir: dir, ...options.limits });
     const boundary = { ports: [] as number[] };
+    const withdrawn = new Set<string>();
     const { afterCommand } = options;
     const registry = new CompositeToolRegistry([createBashTool({
       manager: mgr,
       workingDir: dir,
       permissionGate: allowAllGate(),
       getSessionKernel: () => fakeKernel({ denyOutboundPorts: boundary.ports }),
+      getWithdrawnEnvNames: async () => new Set(withdrawn),
       ...(afterCommand ? { skeletonGuard: { beforeCommand: () => ({ afterCommand }) } } : {}),
     })]);
     const run = async (command: string, by: { signal?: AbortSignal; timeout?: number } = {}): Promise<string> =>
@@ -477,7 +481,7 @@ describe("PersistentBashToolRegistry — 셸이 끝난 뒤의 결과", () => {
       ac.abort();
       return result;
     };
-    return { run, aborted, boundary };
+    return { run, aborted, boundary, withdrawn };
   }
 
   const ways: Record<string, (s: ReturnType<typeof start>) => Promise<string>> = {
@@ -504,6 +508,41 @@ describe("PersistentBashToolRegistry — 셸이 끝난 뒤의 결과", () => {
     const lines = restarts(await s.run("true"));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("the access boundary changed");
+  });
+
+  const WITHDRAWN =
+    "[shell restarted — a skill was turned off and its environment variables were taken out, so cwd and environment variables were reset and background processes started in the old shell were ended]";
+  it("T9 끈 스킬의 키를 거둔 뒤 첫 결과가 그 사유와 초기화를 알린다", async () => {
+    const s = start();
+    await s.run("cd sub; export SPONGE_T=1");
+    s.withdrawn.add("SPONGE_T_KEY");
+    const after = await s.run(`pwd; echo "[$SPONGE_T]"`);
+    expect(after.split("\n")[0]).toBe(WITHDRAWN);
+    expect(after).toContain(`stdout:\n${dir}\n[]\n`);
+    expect(restarts(await s.run("true"))).toEqual([]);
+  });
+
+  it("T10 키를 거둔 뒤 첫 명령이 멈춰도 다음 결과에 그 줄 하나가 남는다", async () => {
+    const s = start();
+    await s.run("true");
+    s.withdrawn.add("SPONGE_T_KEY");
+    expect(await s.aborted()).toBe("[ABORTED]");
+    expect(restarts(await s.run("true"))).toEqual([WITHDRAWN]);
+  });
+
+  it("DOC1 폴더 접근 문서가 경계 줄을 그대로 인용한다", async () => {
+    const s = start();
+    await s.run("true");
+    s.boundary.ports = [1];
+    const line = (await s.run("true")).split("\n")[0]!;
+    expect(line).toBe(
+      "[shell restarted — the access boundary changed, so cwd and environment variables were reset and background processes started in the old shell were ended]",
+    );
+    for (const lang of ["ko", "en"]) {
+      const guide = readFileSync(new URL(`../../../../docs/${lang}/10-folder-access.md`, import.meta.url), "utf8");
+      expect(guide).toContain(line);
+      expect(guide).not.toContain("boundary changed, so cwd and environment variables were reset]");
+    }
   });
 
   it("T3 셸이 끝난 뒤 동시에 부른 두 명령 가운데 하나만 알린다", async () => {

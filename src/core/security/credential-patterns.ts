@@ -29,6 +29,8 @@
  *   - `src/adapters/providers/_common/tool-executor.ts` — tool results: masks, logs the pattern names, and goes on.
  *   - `src/platform/observability/structured-logger.ts` — log records: masks every string value.
  *   - `src/core/security/config-audit.ts` — the security audit of the config: reports a finding and changes nothing.
+ *   - `src/platform/security/secret-audit.ts` — the security audit of stored keys: leaves out a config key the line above
+ *     already reports.
  *   - `src/core/tools/tool-display-label.ts` — the tool label shown to the user: masks before the label is cut.
  *   - `src/adapters/providers/_common/picture-refusal.ts` — the log record of a refused picture: masks before the text
  *     is cut.

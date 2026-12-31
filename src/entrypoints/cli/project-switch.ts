@@ -16,8 +16,10 @@ import type { SessionInitResult } from "../../contracts/gateway/payloads.js";
  * switch again) in place of the notice (T-1263).
  *
  * The returned promise settles once the switch is done — the screen redrawn and the notice shown, or the
- * failure logged — and never rejects. `/project new` waits for it before sending the first-run message
- * (T-890): sent earlier, its turn would be drawn first and then wiped when the redraw clears the screen.
+ * failure logged — and never rejects. It says whether the window moved. `/project new` waits for it before
+ * sending the first-run message (T-890): sent earlier, its turn would be drawn first and then wiped when the
+ * redraw clears the screen. When the window did not move, that message is not sent at all (T-2424): its answer
+ * would be drawn in the old project's conversation.
  */
 export type ProjectSwitchDeps = {
   currentKey: () => string | undefined;
@@ -31,7 +33,7 @@ export type ProjectSwitchDeps = {
   warn: (event: string, data: Record<string, unknown>) => void;
 };
 
-export function createSwitchSession(deps: ProjectSwitchDeps): (nextKey: string, notice?: string) => Promise<void> {
+export function createSwitchSession(deps: ProjectSwitchDeps): (nextKey: string, notice?: string) => Promise<boolean> {
   return (nextKey, notice) => {
     const redraw = notice !== undefined && nextKey !== deps.currentKey();
     if (notice !== undefined && !redraw) deps.show(notice);
@@ -39,12 +41,14 @@ export function createSwitchSession(deps: ProjectSwitchDeps): (nextKey: string, 
       (result) => {
         deps.apply(result);
         if (redraw && notice !== undefined) deps.show(notice);
+        return true;
       },
       (err: unknown) => {
         deps.warn("cli.session.init.failed", { error: String(err) });
         // The gateway confirmed the switch but this window could not join it and stays on the old conversation:
         // say so instead of the "switched" notice, and do not retry (T-1263).
         if (redraw && notice !== undefined) deps.show(deps.failedNotice);
+        return false;
       },
     );
   };

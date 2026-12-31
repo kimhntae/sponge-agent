@@ -7,7 +7,7 @@ describe("EXTERNAL_TEXT_READ_TOOLS (T-087)", () => {
     for (const name of EXTERNAL_TEXT_READ_TOOLS) {
       expect(KNOWN_TOOL_NAMES as readonly string[], name).toContain(name);
     }
-    expect([...EXTERNAL_TEXT_READ_TOOLS].sort()).toEqual(["browser_click", "browser_open", "browser_read", "browser_responses", "browser_screenshot", "browser_type", "web_fetch", "web_search"]);
+    expect([...EXTERNAL_TEXT_READ_TOOLS].sort()).toEqual(["browser_click", "browser_open", "browser_read", "browser_responses", "browser_screenshot", "browser_type", "received_file", "web_fetch", "web_search"]);
   });
 
   it("C2 판정 함수는 목록 안의 이름만 참이다", () => {

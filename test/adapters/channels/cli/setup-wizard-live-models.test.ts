@@ -9,6 +9,7 @@ import { PassThrough } from "node:stream";
 import { WizardApp } from "../../../../src/adapters/channels/cli/setup-wizard.js";
 import { setupText } from "../../../../src/adapters/channels/cli/components/setup/setup-text.js";
 import type { SetupEnvironment } from "../../../../src/core/setup/run-mode.js";
+import { saveNotExpected } from "../../../helpers/open-setup.js";
 import { prefillFromRaw } from "../../../helpers/wizard-prefill.js";
 import { telegramSetupDescriptor } from "../../../../src/adapters/channels/telegram/setup-descriptor.js";
 import { IDLE_CLAIM_PAUSE } from "../../../helpers/setup-gateway-port.js";
@@ -48,6 +49,7 @@ async function toModelStep(fetchLiveModels: unknown) {
       environment: env,
       gateway: { probe: async () => env, apply: vi.fn(), ...IDLE_CLAIM_PAUSE },
       prefill: prefillFromRaw({}, telegramSetupDescriptor),
+      saveSetup: saveNotExpected,
       channelSetup: telegramSetupDescriptor,
       // These cases never reach the owner-claim step; a call would mean the test left its path.
       createClaimBot: () => {

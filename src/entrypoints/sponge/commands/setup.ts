@@ -4,7 +4,9 @@
  * and passes it in.
  */
 import type { SetupGatewayOutcome, SetupGatewayPort } from "../../../core/setup/run-mode.js";
-import type { SpongeText } from "../sponge-text.js";
+import type { Locale } from "../../../contracts/config/locale.js";
+import type { StoredSecrets } from "../../../platform/secrets/stored-secrets.js";
+import { spongeText, type SpongeText } from "../sponge-text.js";
 import { errorMessage } from "../../../contracts/errors.js";
 import { GatewayPidFileUnreadableError } from "../../../platform/gateway/pid-file.js";
 import { formatUnobservable } from "./gateway.js";
@@ -18,13 +20,24 @@ export interface SetupCommandDeps {
    * `undefined` when the config is fine.
    */
   readonly blockedByConfig: () => Promise<string | undefined>;
+  /** Guidance when the list of stored secrets cannot be read; `undefined` when it can. */
+  readonly blockedBySecrets: () => string | undefined;
   readonly text: SpongeText["setup"];
   /** The `gateway` copy, for the answer shared with `sponge gateway …` when the pid file may not be read. */
   readonly gatewayText: SpongeText["gateway"];
 }
 
 /**
- * @returns The process exit code — a corrupt or newer config, cancellation, an error, or a failed apply returns 1.
+ * Why setup must not start over an unreadable list of stored secrets, or `undefined`. Which keys are stored is not known
+ * then, so going on would ask for them again and write over them.
+ */
+export function setupBlockedBySecrets(stored: Pick<StoredSecrets, "entries">, locale: Locale): string | undefined {
+  const list = stored.entries();
+  return list.kind === "ok" ? undefined : spongeText(locale).setup.secretListUnreadable(list.reason);
+}
+
+/**
+ * @returns The process exit code — a corrupt or newer config, an unreadable secret list, cancellation, an error, or a failed apply returns 1.
  * Leaving a running Gateway in place is not a failure.
  */
 export async function runSetupCommand(deps: SetupCommandDeps): Promise<number> {
@@ -32,6 +45,11 @@ export async function runSetupCommand(deps: SetupCommandDeps): Promise<number> {
   const blocked = await deps.blockedByConfig();
   if (blocked !== undefined) {
     deps.stderr(`[sponge] ${blocked}\n`);
+    return 1;
+  }
+  const secretsBlocked = deps.blockedBySecrets();
+  if (secretsBlocked !== undefined) {
+    deps.stderr(secretsBlocked);
     return 1;
   }
   // The owner claim may have stopped and restarted the Gateway (T-1847): what that start reported is written however

@@ -85,45 +85,37 @@ describe("computeModelSegment", () => {
     });
   });
 
-  it("TC-03-3: 평시(1회 시도 성공)에는 경고하지 않는다", () => {
-    expect(computeModelSegment("claude", "claude", 1)).toEqual({
+  it("TC-03-3: 평시(쓰려던 모델이 답함)에는 경고하지 않는다", () => {
+    expect(computeModelSegment("claude", "claude", false)).toEqual({
       label: "claude",
       isFallback: false,
     });
   });
 
-  it("TC-03-4: 2회째 시도로 성공했으면 fallback으로 표시한다", () => {
-    expect(computeModelSegment("claude", "gpt-5", 2)).toEqual({
+  it("TC-03-4: 쓰려던 모델 대신 다른 모델이 답했으면 fallback으로 표시한다", () => {
+    expect(computeModelSegment("claude", "gpt-5", true)).toEqual({
       label: "gpt-5",
       isFallback: true,
     });
   });
 
-  it("TC-03-5: 시도 1에서 성공했으면 사용 모델이 선택 모델과 달라도 경고하지 않는다", () => {
-    // 기본 모델이 쿨다운이어서 첫 시도를 양보하는 등, 사용 모델이 선택 모델과 달라도
-    // 그 자체는 정상이다 — fallback 판정은 attempt > 1 하나뿐이다.
-    expect(computeModelSegment("claude", "gpt-5", 1)).toEqual({
+  it.each([false, undefined])("TC-03-5: 대체가 아니라면(%s) 사용 모델이 선택 모델과 달라도 경고하지 않는다", (substituted) => {
+    // 쓰려던 모델은 runtime 만 안다 — 여기서 이름을 비교하지 않는다.
+    expect(computeModelSegment("claude", "gpt-5", substituted)).toEqual({
       label: "gpt-5",
       isFallback: false,
-    });
-  });
-
-  it("TC-03-6: 같은 모델로 재시도해 성공해도 fallback은 사실이다", () => {
-    expect(computeModelSegment("claude", "claude", 3)).toEqual({
-      label: "claude",
-      isFallback: true,
     });
   });
 
   it("TC-03-7: 선택 모델이 없어도 실제 사용 모델로 표시한다", () => {
-    expect(computeModelSegment(undefined, "gpt-5", 2)).toEqual({
+    expect(computeModelSegment(undefined, "gpt-5", true)).toEqual({
       label: "gpt-5",
       isFallback: true,
     });
   });
 
-  it("TC-03-8: 완료된 run이 없으면 attempt 값을 신뢰하지 않는다", () => {
-    expect(computeModelSegment("claude", undefined, 5)).toEqual({
+  it("TC-03-8: 완료된 run이 없으면 대체 여부를 신뢰하지 않는다", () => {
+    expect(computeModelSegment("claude", undefined, true)).toEqual({
       label: "claude",
       isFallback: false,
     });

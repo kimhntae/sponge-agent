@@ -38,6 +38,7 @@ import { declareWriteFilePaths } from "./fs/write-file-tool.js";
 import { declareEditFilePaths } from "./fs/edit-file-tool.js";
 import { declareDeleteFilePaths } from "./fs/delete-file-tool.js";
 import { declareMoveFilePaths } from "./fs/move-file-tool.js";
+import { NAMES_NO_PATH, declareReceivedFilePaths } from "./sessions/received-file-tool.js";
 import { declareSkillDraftPaths } from "./skills/declare-skill-paths.js";
 import { TOOL_CATALOG } from "./catalog.js";
 
@@ -105,7 +106,9 @@ export type DeclareOptions = {
  * The base for relative paths **must match** tool execution for the verdict to mean anything, so
  * declarers receive the same `workingDir` as the tool registry.
  */
-type DeclarerFactory = (opts: DeclareOptions) => PathDeclarer;
+type DeclarerFactory = (
+  opts: DeclareOptions,
+) => PathDeclarer | ((input: unknown) => readonly PathAccess[] | typeof NAMES_NO_PATH);
 
 /**
  * Throws unless the declarer table's names are exactly `declaring` — a path-declaring tool without a declarer would
@@ -135,6 +138,8 @@ const PATH_DECLARERS: Readonly<Record<string, DeclarerFactory>> = checkedDeclare
   edit_file: (opts) => declareEditFilePaths(opts.workingDir),
   delete_file: (opts) => declareDeleteFilePaths(opts.workingDir),
   move_file: (opts) => declareMoveFilePaths(opts.workingDir),
+  // The one tool with calls that name no path: only a copy does (T-2409).
+  received_file: (opts) => declareReceivedFilePaths(opts.workingDir),
   // The path is not in the arguments; it is computed from the session skill root. Unset: `[]`.
   skill_create: (opts) => declareSkillDraftPaths(opts.projectSkillsDir),
   skill_update: (opts) => declareSkillDraftPaths(opts.projectSkillsDir),
@@ -150,12 +155,22 @@ export function isPathExemptToolName(name: string): boolean {
 }
 
 /**
+ * What a declarer's answer is to the policy. Only the named value lifts the check; an answer that is missing is denied
+ * like an input no path could be read from, so a forgotten return cannot open anything. Exported for its test.
+ */
+export function pathsToJudge(
+  declared: readonly PathAccess[] | typeof NAMES_NO_PATH | undefined,
+): readonly PathAccess[] | undefined {
+  return declared === NAMES_NO_PATH ? undefined : (declared ?? []);
+}
+
+/**
  * Declares the access paths for a tool call.
  *
  * The three return values each mean something different:
  *
- * - `undefined` — an **explicitly registered** exempt tool (bash, web, cron, etc.). Not subject to
- *   path decisions.
+ * - `undefined` — an **explicitly registered** exempt tool (bash, web, cron, etc.), or a call of a path tool whose
+ *   declarer read the input and said it names no path (`NAMES_NO_PATH`). Not subject to path decisions.
  * - `[]` — denied. Two cases land here: (1) a path tool whose input yielded no path, and
  *   (2) **a name in neither list.** `PathBoundaryPolicy` denies both.
  *
@@ -173,7 +188,7 @@ export function declarePathsFor(
   opts: DeclareOptions,
 ): readonly PathAccess[] | undefined {
   const declarer = declarerOf(toolName);
-  if (declarer !== undefined) return declarer(opts)(input);
+  if (declarer !== undefined) return pathsToJudge(declarer(opts)(input));
   if (isPathExemptToolName(toolName)) return undefined;
   opts.onUnregisteredTool?.(toolName);
   return [];

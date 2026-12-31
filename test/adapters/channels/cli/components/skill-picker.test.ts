@@ -237,6 +237,18 @@ describe("SkillPicker — 내장 스킬 행과 Space (T-2234)", () => {
     }
   });
 
+  it.each([true, false])("T-2389 K3 가린 스킬이 조건을 못 갖춰도 Space 는 내장의 스위치를 바꾼다 (켜짐 %s)", async (enabled) => {
+    const onToggle = vi.fn();
+    const m = mount({ skills: [builtin("weather", { enabled, shadowedBy: "user", shadowUnmet: { bins: ["gh"], envs: [] } })], onToggle });
+    try {
+      await m.ready();
+      await m.press(" ");
+      await vi.waitFor(() => expect(onToggle).toHaveBeenCalledExactlyOnceWith("weather", !enabled));
+    } finally {
+      m.app.unmount();
+    }
+  });
+
   it("T-2234 P4·P5·P6 Space 는 바꿀 값을 넘기고, 새 항목이 오기 전에는 표식이 그대로이며 커서가 남는다", async () => {
     const m = mount({ skills: mixed });
     try {
@@ -427,5 +439,89 @@ describe("SkillPicker — 내장 스킬의 설명·범례·사유 줄 (T-2377)",
     expect(count(narrow, text.legend)).toBe(1);
     expect(narrow.find((l) => l.includes(text.builtinHeading))).not.toContain(text.legend);
     expect(narrow[narrow.findIndex((l) => l.includes(text.toggleHint)) + 1]).toBe(text.legend);
+  });
+});
+
+describe("SkillPicker — 조건이 안 맞는 스킬에 가려진 내장 스킬 (T-2389)", () => {
+  it.each(["ko", "en"] as const)("K1 상자는 스위치 그대로이고 가려졌지만 쓰이지 않는다고 말한다 (%s)", (locale) => {
+    const text = cliText(locale).skillPicker;
+    const lines = draw([
+      item("first"),
+      item("shared", { shadowedBy: "user", shadowUnmet: envs("KEY") }),
+      item("project", { shadowedBy: "project", shadowUnmet: envs("KEY"), enabled: false }),
+    ], 200, { locale });
+    const out = lines.join("\n");
+    expect(out).toContain(`[x] shared   (${text.shadowedSharedUnmet})`);
+    expect(out).toContain(`[ ] project  (${text.shadowedProjectUnmet})`);
+    expect(out).not.toContain(text.shadowedShared);
+    expect(out).not.toContain(text.shadowedProject);
+    expect(out).not.toContain("KEY");
+    if (locale === "en") expect(out).not.toMatch(/[가-힣]/);
+    else expect(out).not.toContain("대신 쓰임");
+  });
+
+  it("K2·K4 사유 줄은 가린 스킬이 못 갖춘 것만 말한다", () => {
+    const shadow = { shadowedBy: "user" as const, shadowUnmet: { bins: ["gh"], envs: [] } };
+    expect(draw([item("weather", shadow)]).at(-2)).toBe("  weather — 설정 필요: 실행 파일 gh 가 없어 지금은 쓰이지 않습니다.");
+    const both = draw([item("weather", { ...shadow, unmet: envs("KEY") })]);
+    expect(both.join("\n")).toContain("> [-] weather");
+    expect(both.at(-2)).toContain("gh");
+    expect(both.join("\n")).not.toContain("KEY");
+  });
+});
+
+describe("SkillPicker — 조건을 못 채운 프로젝트 스킬 (T-2420)", () => {
+  const unmet = { bins: ["gh"], envs: [] };
+  const list: SkillPickerEntry[] = [
+    { name: "bad", tier: "active", description: "설명", unmet },
+    { name: "ok", tier: "active" },
+    { name: "draft", tier: "pending" },
+  ];
+
+  it.each(["ko", "en"] as const)("T-2420 P1 그 행에만 표식이 있고 행에는 없는 이름이 없다 (%s)", (locale) => {
+    const text = cliText(locale).skillPicker;
+    const lines = draw(list.map((s) => (s.name === "bad" ? { ...s, description: "about" } as SkillPickerEntry : s)), 120, { locale });
+    const row = lines.find((l) => l.startsWith("> bad")) ?? "";
+    expect(row).toBe(`> bad ${text.projectUnmetMark}  about`);
+    expect(count(lines, text.projectUnmetMark)).toBe(1);
+    expect(text.projectUnmetMark).not.toBe(text.approvalMark);
+    if (locale === "ko") expect(text.projectUnmetMark).toBe("⚠ 설정 필요");
+    else expect(lines.join("\n")).not.toMatch(/[ㄱ-힝]/);
+  });
+
+  it("T-2420 P2·P4 사유는 커서가 그 행일 때만 목록 아래에 나오고, Enter 는 고르며 Space 는 아무 일도 없다", async () => {
+    const stdout = new PassThrough() as PassThrough & { columns: number; rows: number; isTTY: boolean };
+    Object.assign(stdout, { columns: 100, rows: 100, isTTY: true });
+    const last = lastScreen(stdout);
+    const noop = (): void => {};
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: noop, ref: noop, unref: noop });
+    const onSelect = vi.fn();
+    const onToggle = vi.fn();
+    const app = inkRender(
+      React.createElement(SkillPicker, { skills: list, onSelect, onCancel: noop, onToggle, text: cliText("ko").skillPicker }),
+      { stdout: stdout as never, stdin: stdin as never, debug: true, exitOnCtrlC: false, patchConsole: false },
+    );
+    const reason = "bad — 설정 필요: 실행 파일 gh 가 없어 지금은 쓰이지 않습니다.";
+    try {
+      await vi.waitFor(() => expect(last()).toContain(reason));
+      stdin.write(" ");
+      // Two keys in one chunk read as one paste, so the first is let through before the next.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      stdin.write("\r");
+      await vi.waitFor(() => expect(onSelect).toHaveBeenCalledExactlyOnceWith("bad", "active"));
+      expect(onToggle).not.toHaveBeenCalled();
+      stdin.write("\u001B[B");
+      await vi.waitFor(() => expect(last()).toContain("> ok"));
+      expect(last()).not.toContain(reason);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("T-2420 P7 조건이 다 맞는 목록에는 표식도 사유 자리도 없다", () => {
+    const plain = list.slice(1);
+    const lines = draw(plain);
+    expect(count(lines, "⚠")).toBe(0);
+    expect(draw([{ name: "bad", tier: "active", unmet }, ...plain]).length - lines.length).toBe(3); // the row and two reason rows
   });
 });

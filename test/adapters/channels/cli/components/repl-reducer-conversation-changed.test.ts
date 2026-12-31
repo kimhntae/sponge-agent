@@ -34,7 +34,7 @@ function busy(overrides: Partial<ReplState> = {}): ReplState {
     tokenOutput: 340,
     contextOccupied: 9000,
     lastRunModel: "m",
-    lastRunAttempt: 2,
+    lastRunSubstituted: true,
     bypassOn: true,
     sessionTrust: { reach: "owner-only", trust: "live-owner" },
     telegramBound: true,
@@ -85,7 +85,7 @@ describe("CONVERSATION_CHANGED (T-1228)", () => {
         tokenOutput: null,
         contextOccupied: null,
         lastRunModel: undefined,
-        lastRunAttempt: undefined,
+        lastRunSubstituted: false,
         modal: null,
       });
     }
@@ -123,5 +123,13 @@ describe("CONVERSATION_CHANGED (T-1228)", () => {
     const joined = reduce(start, { type: "CONVERSATION_CHANGED", why: "join", entries: LINES });
     expect(joined).toEqual({ ...switched, entries: [...start.entries, ...LINES] });
     expect(reduce(start, { type: "CONVERSATION_CHANGED", why: "join", entries: [] }).entries).toEqual(start.entries);
+  });
+});
+
+describe("T-2419 고른 모델은 대화를 바꿔도 이어진다", () => {
+  it.each([...WHYS, "join"] as const)("R4 %s", (why) => {
+    const picked = reduce(initialState("a"), { type: "MODEL_SET", profileId: "b", modelDisplay: "b" });
+    expect(reduce(picked, { type: "CONVERSATION_CHANGED", why, entries: LINES }).pickedModel).toBe("b");
+    expect(reduce(initialState("a"), { type: "CONVERSATION_CHANGED", why, entries: LINES }).pickedModel).toBeUndefined();
   });
 });

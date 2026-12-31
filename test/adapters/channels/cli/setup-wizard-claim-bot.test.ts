@@ -11,6 +11,7 @@ import { WizardApp } from "../../../../src/adapters/channels/cli/setup-wizard.js
 import { setupText } from "../../../../src/adapters/channels/cli/components/setup/setup-text.js";
 import type { TelegramClaimBot } from "../../../../src/adapters/channels/cli/telegram-claim.js";
 import type { SetupEnvironment } from "../../../../src/core/setup/run-mode.js";
+import { saveNotExpected } from "../../../helpers/open-setup.js";
 import { prefillFromRaw } from "../../../helpers/wizard-prefill.js";
 import { telegramSetupDescriptor } from "../../../../src/adapters/channels/telegram/setup-descriptor.js";
 import { IDLE_CLAIM_PAUSE } from "../../../helpers/setup-gateway-port.js";
@@ -67,6 +68,7 @@ describe("WizardApp — owner claim 봇 주입 (T-556 A13)", () => {
         environment: env,
         gateway: { probe: async () => env, apply: vi.fn(), ...IDLE_CLAIM_PAUSE },
         prefill: prefillFromRaw({ channels: { telegram: { enabled: true, botToken: TOKEN } } }, telegramSetupDescriptor),
+        saveSetup: saveNotExpected,
         defaultLanguage: "en",
         // No live listing: the model step offers the built-in candidates.
         channelSetup: telegramSetupDescriptor,

@@ -1,7 +1,7 @@
-/** 여러 화면 찍기의 걸음·겹침·토큰 셈 (T-1979, design 20261213_t1979-screenshot-screens §5 W1~W8). */
+/** 여러 화면 찍기의 걸음·겹침 (T-1979, design 20261213_t1979-screenshot-screens §5 W1~W6). W7·W8 은 `core/tools/picture-tokens.test.ts` 의 PT1·PT2. */
 import { describe, expect, it } from "vitest";
 import type { ScreenView } from "../../../src/contracts/tools/browser.js";
-import { correctedTop, fitsBudget, nextScreenTop, PICTURE_TOKEN_BUDGET, pictureTokens } from "../../../src/core/browser/screen-walk.js";
+import { correctedTop, nextScreenTop } from "../../../src/core/browser/screen-walk.js";
 
 const view = (over: Partial<ScreenView> = {}): ScreenView => ({ y: 0, max: 4000, view: 1000, page: 5000, top: 0, bottom: 0, pending: 0, ...over });
 
@@ -66,19 +66,5 @@ describe("끝까지 걷기", () => {
     const start = bars[bar]!(0).top;
     const end = page - bars[bar]!(page).bottom;
     expect(seen.subarray(start, end).indexOf(0)).toBe(-1);
-  });
-});
-
-describe("그림 토큰", () => {
-  it("W7 28px 칸 수에 안내 글 몫을 더한다", () => {
-    expect(pictureTokens(1280, 1280)).toBe(2176);
-    expect(pictureTokens(1280, 800)).toBe(1394);
-    expect(pictureTokens(1, 1)).toBe(61);
-  });
-
-  it("W8 합이 24,000 까지만 들어간다", () => {
-    expect(PICTURE_TOKEN_BUDGET).toBe(24_000);
-    expect(fitsBudget(22_000, 2_000)).toBe(true);
-    expect(fitsBudget(22_000, 2_001)).toBe(false);
   });
 });

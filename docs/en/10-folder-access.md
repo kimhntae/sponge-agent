@@ -170,8 +170,8 @@ If you do not answer the approval dialog **within 120 seconds, it is treated as 
 - The **whole folder** option appears only when the folder is fine to open. It is absent in these cases — requests from the file delete tool · files directly under the home folder · the home folder and its
   parents · folders holding secrets or settings (writes) · when the requested path is already a folder itself (that approval is the whole folder) · folders that do not exist yet · when the paths in one request are in different folders. **Once** has
   no folder option. A write approval includes deletion, so the dialog for a command that looks like a write, such as bash `rm`, may show the folder option.
-- Approving actually opens things up through the kernel sandbox (macOS and Linux) as well. The bash shell is restarted when the boundary changes, and as a result one line,
-  `[shell restarted — the access boundary changed, so cwd and environment variables were reset]`, is prepended to the output.
+- Approving actually opens things up through the kernel sandbox (macOS and Linux) as well. When the boundary changes (an approval or a revoke), the bash shell is restarted at the next command, background processes started in the old shell end, and one line,
+  `[shell restarted — the access boundary changed, so cwd and environment variables were reset and background processes started in the old shell were ended]`, is prepended to the output.
 - If you choose **Once** in bash, only that command runs, in a separate shell — environment variables or shell functions you `export`ed earlier are not available to that command.
 - **Permanent** is shown only in sessions where the owner chats directly (CLI, Telegram owner DM). Only the owner can press the Telegram buttons.
 - Runs that have nowhere to show an approval dialog, such as scheduled runs (cron), **deny** outside paths. If a scheduled job needs an outside folder, grant permanent approval

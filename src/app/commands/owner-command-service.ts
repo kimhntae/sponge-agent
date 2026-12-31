@@ -71,7 +71,7 @@ import { defaultTone, trimSeed } from "../../core/projects/project-seed-text.js"
 import { identitySummary } from "../../core/projects/lint.js";
 import { formatProjectTable, PROJECT_TABLE_PHONE_WIDTH } from "../../core/projects/project-table.js";
 import { authorizeOwnerCommand } from "../../core/security/owner-command-access.js";
-import { formatSkillSwitched } from "../../core/skills/builtin-skill-report.js";
+import { formatSkillSwitched, unusedBuiltinLines } from "../../core/skills/builtin-skill-report.js";
 import { describeSkillError } from "../../core/skills/skill-error-text.js";
 import { approvalDocument, approvalLine } from "../../core/security/approval-display.js";
 import { approvedWithList, renderSkillList } from "../skills/skill-list-render.js";
@@ -696,7 +696,7 @@ export class OwnerCommandService implements OwnerCommandAdmin {
     if (!skills) return this.unavailable("skills");
     const result = await skills.show(sessionKey, name);
     if (!result.ok) return this.invalid(describeSkillError(result.error, this.options.locale));
-    const { content, tier } = result.value;
+    const { content, tier, unused } = result.value;
     const isDraft = tier === "pending";
     const shownName = approvalLine(name);
     const header =
@@ -704,7 +704,8 @@ export class OwnerCommandService implements OwnerCommandAdmin {
         ? this.text.skills.showHeaderReadOnly(tier === "user", shownName)
         : this.text.skills.showHeader(isDraft, shownName);
     // The file as a document, so a line of it cannot pass for the approve line below; `content` stays as stored (T-2043).
-    const shown = `${header}\n${approvalDocument(content).join("\n")}`;
+    const notice = unused === undefined ? [] : unusedBuiltinLines(name, unused, this.text.skills.builtin);
+    const shown = [header, ...notice, approvalDocument(content).join("\n")].join("\n");
     return { ok: true, content, tier, text: isDraft ? `${shown}\n\n${this.text.skills.approveHint(shownName)}` : shown };
   }
 

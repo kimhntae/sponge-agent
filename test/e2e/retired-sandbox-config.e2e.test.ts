@@ -141,6 +141,7 @@ async function boot(opts: {
       homeDir,
       spongeDataDir: dataDir,
       gatewayPort: 39217, // 이 e2e는 네트워크 축을 다루지 않는다 — 임의의 자리표시 포트
+      mcpPort: 39218,
       guideDir: null,
       bundledSkillsDir: null,
       developerCacheFile: null,

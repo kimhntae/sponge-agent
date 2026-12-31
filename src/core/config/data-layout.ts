@@ -16,6 +16,7 @@
  *
  *   config/   sponge.config.json · tool-policy.yaml · hooks/
  *   state/    projects.json · profiles.json · cache/model-cache.json · system-jobs.json · system-jobs-runs.jsonl
+ *             secrets.json · secret-values.json
  *             projects/<name>/  project.json · skill-approvals.json · sessions.json · sessions/<sessionId>.jsonl · cron.json
  *                               · missed-notifications.json(.taken) · snapshots/ · structure-review/
  *                               · system-jobs.json · system-jobs-runs.jsonl · browser-sites.json · web-grants.json · browser-visits.jsonl
@@ -130,6 +131,11 @@ export type ProjectStateLayout = {
    * state folder, so no agent tool reads another conversation's pictures. The transcript holds only their ids.
    */
   readonly turnPicturesDir: string;
+  /**
+   * The files the user sent on a channel (T-2398), in one folder per UTC day like `turnPicturesDir`, under the names they
+   * came with (`<YYYY-MM-DD>/<name>`, `core/sessions/received-file-name.ts`). Sealed like the pictures.
+   */
+  readonly receivedFilesDir: string;
 };
 
 /**
@@ -177,6 +183,10 @@ export type DataLayout = {
   readonly projectRegistryFile: string;
   readonly profilesFile: string;
   readonly modelCacheFile: string;
+  /** Which secrets are stored and where, without their values (`contracts/secrets/secret-files.ts`). */
+  readonly secretListFile: string;
+  /** The secrets kept in a file instead of the keychain. Not in `quarantinedFiles`: a broken one is never moved aside. */
+  readonly secretValuesFile: string;
   /** Global system jobs: when each last ran (overwritten). Per-project ones sit in `projectState`. */
   readonly systemJobsFile: string;
   /** Global system jobs: one line per run (appended). */
@@ -319,6 +329,7 @@ export function dataLayout(dataDir: string): DataLayout {
       browserVisitsFile: path.join(dir, "browser-visits.jsonl"),
       browserStepsDir: path.join(dir, "browser-steps"),
       turnPicturesDir: path.join(dir, "turn-pictures"),
+      receivedFilesDir: path.join(dir, "received-files"),
     };
   };
   return {
@@ -333,6 +344,8 @@ export function dataLayout(dataDir: string): DataLayout {
     projectRegistryFile: path.join(stateDir, "projects.json"),
     profilesFile: path.join(stateDir, "profiles.json"),
     modelCacheFile: path.join(stateDir, "cache", "model-cache.json"),
+    secretListFile: path.join(stateDir, "secrets.json"),
+    secretValuesFile: path.join(stateDir, "secret-values.json"),
     systemJobsFile: path.join(stateDir, "system-jobs.json"),
     systemJobRunsFile: path.join(stateDir, "system-jobs-runs.jsonl"),
     gatewayLogFile: path.join(logsDir, "gateway.log"),
@@ -400,6 +413,7 @@ export function quarantinedFiles(layout: DataLayout, projectId?: string): readon
     return [
       { file: layout.systemJobsFile, holdsUserData: false },
       { file: layout.profilesFile, holdsUserData: false },
+      { file: layout.secretListFile, holdsUserData: true },
     ];
   }
   const state = layout.projectState(projectId);

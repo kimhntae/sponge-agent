@@ -3,7 +3,10 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { needsSetup } from '../../platform/config/wizard-config-store.js';
-import { getDefaultConfigPath } from '../../platform/config/default-paths.js';
+import { getDefaultConfigPath, getDefaultDataLayout } from '../../platform/config/default-paths.js';
+import { openStoredSecrets } from '../../platform/secrets/open-stored-secrets.js';
+import { KEYCHAIN_ATTENDED_TIMEOUT_MS, KEYCHAIN_TIMEOUT_MS, securityCommand } from '../../platform/secrets/keychain-store.js';
+import { secretText } from '../../core/secrets/secret-text.js';
 import { setupBlockedByConfig } from '../../platform/config/config-file.js';
 import { tsLaunch } from '../../platform/process/ts-launch.js';
 import { resolveLocale } from '../../core/locale/resolve-locale.js';
@@ -24,6 +27,7 @@ const [,, command = 'help', ...rest] = process.argv;
 const COMMANDS: ReadonlyMap<string, () => Promise<void>> = new Map([
   ['chat', runChat],
   ['setup', runSetup],
+  ['secret', runSecret],
   ['security', runSecurity],
   ['project', runProject],
   ['gateway', runGateway],
@@ -62,6 +66,7 @@ if (helpAsked) {
 function printUsage(name: string): void {
   if (name === 'gateway') process.stdout.write(text.gateway.usage);
   else if (name === 'project') process.stdout.write(text.project.usage);
+  else if (name === 'secret') process.stdout.write(secretText(locale).usage);
   else printHelp();
 }
 
@@ -125,7 +130,7 @@ async function runSetup(): Promise<void> {
   const { runSetupWizard } = await import(
     '../../adapters/channels/cli/setup-wizard.js'
   );
-  const { runSetupCommand } = await import('./commands/setup.js');
+  const { runSetupCommand, setupBlockedBySecrets } = await import('./commands/setup.js');
   const { createSetupGatewayPort } = await import('./commands/setup-gateway.js');
   const { createSetupSkillList } = await import('./commands/setup-skills.js');
   const { createRealGatewayDeps } = await import('./commands/gateway.js');
@@ -133,11 +138,15 @@ async function runSetup(): Promise<void> {
   // The wizard's one channel slot is Telegram: its config section and its owner-claim bot come from the channel.
   const { telegramSetupDescriptor } = await import('../../adapters/channels/telegram/setup-descriptor.js');
   const { createTelegramClaimBot } = await import('../../adapters/channels/telegram/claim-bot.js');
+  const { openSetup } = await import('../../platform/config/save-setup.js');
+  // The user is at the terminal, so a keychain prompt may take as long as typing a password.
+  const stored = openStoredSecrets({ layout: getDefaultDataLayout(), runSecurity: securityCommand(KEYCHAIN_ATTENDED_TIMEOUT_MS) });
   const code = await runSetupCommand({
     gateway: createSetupGatewayPort(createRealGatewayDeps(locale)),
     runWizard: (options) =>
       runSetupWizard({
         ...options,
+        openSetup: (configPath) => openSetup({ configPath, stored, platform: process.platform }),
         fetchLiveModels: getLiveModelCandidates,
         checkProviderKey,
         listBuiltinSkills: createSetupSkillList(getDefaultConfigPath()),
@@ -147,6 +156,7 @@ async function runSetup(): Promise<void> {
       }),
     stderr: (text) => process.stderr.write(text),
     blockedByConfig: () => setupBlockedByConfig(getDefaultConfigPath(), locale),
+    blockedBySecrets: () => setupBlockedBySecrets(stored, locale),
     text: text.setup,
     gatewayText: text.gateway,
   });
@@ -154,7 +164,9 @@ async function runSetup(): Promise<void> {
 }
 
 async function runChat(): Promise<void> {
-  if (await needsSetup(getDefaultConfigPath())) {
+  // A key in the secret store makes a finished setup too; nothing is asked of it while the config alone does.
+  const stored = openStoredSecrets({ layout: getDefaultDataLayout(), runSecurity: securityCommand(KEYCHAIN_TIMEOUT_MS) });
+  if (await needsSetup(getDefaultConfigPath(), stored)) {
     // With a broken config, neither the wizard nor the Gateway starts — only show guidance and exit. (A config a
     // newer build wrote never gets here: `needsSetup` does not read it as unfinished, so chat goes on without the wizard.)
     const blocked = await setupBlockedByConfig(getDefaultConfigPath(), locale);
@@ -168,7 +180,7 @@ async function runChat(): Promise<void> {
     // A wizard that saved nothing (no terminal, cancelled, failed) has already said why: no first project, no Gateway.
     // Asked of the config again, not of the exit code — a saved config whose run mode failed to apply also ends
     // non-zero, and chat goes on with that one.
-    if (await needsSetup(getDefaultConfigPath())) {
+    if (await needsSetup(getDefaultConfigPath(), stored)) {
       process.exitCode = 1;
       return;
     }
@@ -274,6 +286,42 @@ async function maybeFirstProjectChoice(
     err: warn,
     createProject: async (name) => createProjectViaGateway(await projectCreateDeps(), { name }),
     text: text.entry,
+  });
+}
+
+async function runSecret(): Promise<void> {
+  const { runSecretCommand } = await import('./commands/secret.js');
+  const { findSecretDependents } = await import('./commands/secret-dependents.js');
+  const { readMaskedLine } = await import('./masked-input.js');
+  const { openLinePrompt } = await import('./line-prompt.js');
+  const { SecretSources } = await import('../../platform/config/secret-sources.js');
+  const { readConfigSnapshot } = await import('../../platform/config/config-file.js');
+  const { readDefaultModel } = await import('../../contracts/config/config-readers.js');
+  const { mergeAliases } = await import('../../platform/config/model-alias.js');
+  const { parseSecretStoreSetting } = await import('../../contracts/config/secrets-config.js');
+  const layout = getDefaultDataLayout();
+  const { raw: config } = await readConfigSnapshot(layout.configFile);
+  const stored = openStoredSecrets({ layout, runSecurity: securityCommand(KEYCHAIN_ATTENDED_TIMEOUT_MS) });
+  process.exitCode = await runSecretCommand(process.argv.slice(3), {
+    locale,
+    stored,
+    sources: new SecretSources(config, stored),
+    place: parseSecretStoreSetting(config, process.platform).place,
+    configPath: layout.configFile,
+    valuesFile: layout.secretValuesFile,
+    interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
+    askHidden: (prompt) => readMaskedLine({ input: process.stdin, output: process.stdout }, prompt),
+    ask: async (question) => {
+      const prompt = openLinePrompt({ input: process.stdin, output: process.stdout });
+      try {
+        return await prompt.question(question);
+      } finally {
+        prompt.close();
+      }
+    },
+    dependents: (secret) => findSecretDependents(secret, { layout, defaultModel: readDefaultModel(config), aliases: mergeAliases(config) }),
+    stdout: (out) => process.stdout.write(out),
+    stderr: (out) => process.stderr.write(out),
   });
 }
 

@@ -36,6 +36,7 @@ function boundaryFor(trust: InputTrust, bypassOn: boolean): PathBoundary {
     homeDir: HOME,
     spongeDataDir: DATA,
     gatewayPort: null,
+    mcpPort: null,
     guideDir: null,
     bundledSkillsDir: null,
   });

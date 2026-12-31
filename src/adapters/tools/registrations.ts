@@ -27,6 +27,7 @@ import type { CronDryRunPort } from "../../contracts/cron/dry-run.js";
 import type { DeclaredFileMoves } from "../../contracts/projects/declared-moves.js";
 import type { ProjectDistillPort } from "../../contracts/projects/distill.js";
 import type { OpenCreatedProject } from "../../contracts/projects/project-admin.js";
+import type { ReceivedFileStore } from "../../contracts/sessions/received-file.js";
 import type { TurnPictureStore } from "../../contracts/sessions/turn-picture.js";
 import type { UserProfileStorePort, UserProfileVerifier } from "../../contracts/projects/user-profile.js";
 import type { OwnerCommandAdmin } from "../../contracts/commands/owner-commands.js";
@@ -48,6 +49,7 @@ import { createBashTool } from "./bash/persistent-registry.js";
 import { PersistentShellManager } from "./bash/persistent-shell-manager.js";
 import type { BashGateInput } from "./bash/permission-gate.js";
 import { createWebToolDeps, createWebTools, type WebToolDeps } from "./web/index.js";
+import type { PdfReader } from "../../contracts/tools/pdf.js";
 import type { ResolveHost } from "../../contracts/tools/resolve-host.js";
 import { createTelegramMessageTools } from "./telegram/message-tools.js";
 import { createSendFileTool } from "./delivery/send-file-tool.js";
@@ -62,6 +64,7 @@ import { createProjectAdminTools } from "./projects/project-admin-tools.js";
 import { createBrowserTools } from "./browser/browser-tools.js";
 import type { BrowserWindows } from "./browser/browser-windows.js";
 import { createPictureViewTool, type PictureViewToolDeps } from "./sessions/picture-view-tool.js";
+import { createReceivedFileTool } from "./sessions/received-file-tool.js";
 import { createToolOutputTool, type ToolOutputToolDeps } from "./sessions/tool-output-tool.js";
 import { createSkillTools } from "./skills/index.js";
 import type { ToolSession } from "./session-handle.js";
@@ -81,6 +84,8 @@ export type ToolEnvironment = {
    * session's web tools get no env keys and caches of their own.
    */
   web?: WebToolDeps;
+  /** Opens a PDF for `read_file` (T-2397), its time limits counting awake time. Absent: wall time. */
+  readPdf?: PdfReader;
   /**
    * The LLM providers switched on, which decide the availability of provider-side `web_search` backends
    * (claude-native rides on the claudecode provider). Empty when absent.
@@ -147,6 +152,11 @@ export type ToolEnvironment = {
    * only (`OWNER_RECORDS_DENY_RULES`).
    */
   turnPictures?: Pick<TurnPictureStore, "read">;
+  /**
+   * `received_file` (T-2409): the files the user sent, read by the session's project. Registered and shown by the rules of
+   * `picture_view`.
+   */
+  receivedFiles?: Pick<ReceivedFileStore, "find" | "read">;
   /**
    * `user_profile_update` (spec PM-20), `live-owner` only, and the tool checks the session's trust again itself —
    * the one line independent of the policy table. Bypass state is deliberately not passed on: the approval window
@@ -288,6 +298,7 @@ export const TOOL_REGISTRATIONS: readonly ToolRegistration[] = [
         getBoundary: session.getBoundary,
         getTrust: session.getTrust,
         ...(env.declaredMoves ? { declaredMoves: env.declaredMoves } : {}),
+        ...(env.readPdf ? { readPdf: env.readPdf } : {}),
         ...withLogger(env),
       }),
   },
@@ -453,6 +464,25 @@ export const TOOL_REGISTRATIONS: readonly ToolRegistration[] = [
               getConversation: session.getConversation,
               getTrust: session.getTrust,
               timeZone: processTimeZone(),
+              ...withLogger(env),
+            }),
+          ]
+        : [],
+  },
+  {
+    // The files the user sent, opened by the same rules as the pictures. A copy's destination is a declared write.
+    group: "received-file",
+    register: (env, session) =>
+      env.conversationRecords && env.receivedFiles
+        ? [
+            createReceivedFileTool({
+              load: env.conversationRecords,
+              files: env.receivedFiles,
+              workingDir: session.workingDir,
+              getConversation: session.getConversation,
+              getTrust: session.getTrust,
+              timeZone: processTimeZone(),
+              ...(env.readPdf ? { readPdf: env.readPdf } : {}),
               ...withLogger(env),
             }),
           ]

@@ -69,3 +69,12 @@ export function claudeCliErrorText(line: unknown): string | undefined {
     .filter(Boolean)
     .join("\n");
 }
+
+/**
+ * Whether the line is the CLI's own word that the API refused the request itself, not that a call failed on the way or for
+ * want of a login. Measured 2026-12-28 (claude 2.1.358): a PDF with a password, a damaged one, one of too many pages and
+ * one longer than the context all gave this `error`. After all but the last the CLI goes on without the PDF by itself.
+ */
+export function isClaudeRefusedRequest(line: unknown): boolean {
+  return claudeCliErrorText(line) !== undefined && asRecord(line)?.["error"] === "invalid_request";
+}

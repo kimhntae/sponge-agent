@@ -89,6 +89,7 @@ async function assemble(
       ownerCommands: ownerCommands as never,
       projectStore: projectStore as never,
       turnPictures: { save: vi.fn() } as never,
+      receivedFiles: { save: vi.fn() } as never,
       builtinSkillService: { isTurnedOff: async () => false } as never,
       missedInbox,
       // The assembly builds this one delivery (`assembleState`); here it is bound to the case's inbox the same way.

@@ -24,6 +24,12 @@
  * the CLI from reading `@path` (`buildSettingsArgs`): measured 2026-12-24 on claude 2.1.358 with both on, 18 of 18 seen.
  * A picture the CLI cannot decode is dropped by it without a word, so this executor cannot report it.
  *
+ * The user's PDF (T-2410) goes the same way as a document block, and everything said of a sent picture holds for it: the
+ * trace, the log cause and the CLI session's removal are the pictures'. One the API refuses the CLI takes out by itself and
+ * asks on, telling the model nothing; so at the CLI's line about it (`isClaudeRefusedRequest`) the process is ended and
+ * the turn runs once more without the PDF, with the note every provider's model gets. A file over the CLI's own size limit
+ * is dropped without any line, which is why the limit is the router's to keep (`turnPdf` of the descriptor).
+ *
  * Every other CLI session a conversation started is removed when that sponge session ends or the Gateway stops
  * (`session-ends.ts`, T-1878): the CLI keeps the whole conversation, tool results included, outside sponge's data
  * folder, where deleting the project or starting a new conversation would not reach it. The executor therefore keeps,
@@ -51,6 +57,7 @@ import { asRecord, isRecord, parseJsonRecord } from "../../../contracts/parse.js
 import { pickContextWindowFromUsage } from "../../../core/models/context-window.js";
 import type { CredentialScanner } from "../../../contracts/security/monitor.js";
 import { buildAttemptOnChunk } from "../_common/chunk-wrapper.js";
+import { refusalForLog } from "../_common/picture-refusal.js";
 import { pictureStandIn } from "../_common/picture-stand-in.js";
 import { stripProviderModelPrefix } from "../../../contracts/providers/descriptor.js";
 import type { KernelSandbox } from "../../../contracts/security/sandbox.js";
@@ -69,7 +76,7 @@ import {
   stripMcpPrefix,
 } from "../../../core/mcp/tool-name.js";
 import { removeTempFile, writeChildFile } from "./child-files.js";
-import { claudeCliErrorText, type ClaudeInit } from "../../../contracts/providers/claude-stream.js";
+import { claudeCliErrorText, isClaudeRefusedRequest, type ClaudeInit } from "../../../contracts/providers/claude-stream.js";
 import {
   createClaudeStreamGate,
   isClaudeSuccessResult,
@@ -92,6 +99,8 @@ import {
 import type { ClaudeCodeSessionEnds } from "./session-ends.js";
 import type { StoreSessionKey } from "../../../core/routing/session-key.js";
 import type { TurnPicture } from "../../../contracts/sessions/turn-picture.js";
+import { PDF_MIME_TYPE, type TurnPdf } from "../../../contracts/sessions/turn-pdf.js";
+import { pdfStandIn, withoutTurnPdf } from "../_common/turn-pdf.js";
 import { sessionKindOf } from "../../../core/routing/session-key-view.js";
 import { CliProcess } from "./cli-process.js";
 import { WarmCliProcesses, type WarmCliEntry, type WarmDiscardReason } from "./warm-cli-processes.js";
@@ -100,7 +109,7 @@ import { WarmCliProcesses, type WarmCliEntry, type WarmDiscardReason } from "./w
 type DiscardReason = "picture" | "session-end" | "shutdown";
 
 /**
- * What one `claude` process left for the end of the run: whether a picture was sent to it (the user's or a tool's).
+ * What one `claude` process left for the end of the run: whether a picture (the user's or a tool's) or the user's PDF was sent to it.
  */
 type SpawnTrace = { pictureSent: boolean };
 
@@ -126,8 +135,10 @@ type TurnRead = {
   readonly workingDir: string;
   readonly isolation: ToolIsolationMode;
   readonly trace: SpawnTrace;
-  /** `stdin` carries the user's pictures, so writing it marks the trace (T-2232). */
+  /** `stdin` carries the user's pictures or PDF, so writing it marks the trace (T-2232). */
   readonly sendsPictures: boolean;
+  /** `stdin` carries the user's PDF: a request refused before the model wrote anything rejects with `TurnPdfRefused`. */
+  readonly sendsPdf: boolean;
   /** The process was just spawned with `--resume`: a failure before `init` is retried as a new session. */
   readonly resuming: boolean;
   /** The process is kept after the turn (T-1918): stdin stays open and the listener is cleared when the turn ends. */
@@ -447,6 +458,9 @@ function cliSessionArgs(plan: CliSessionPlan | undefined): string[] {
  */
 class ResumeFailedBeforeInit extends Error {}
 
+/** The CLI said that the request with the user's PDF was refused (T-2410). Internal like the above: `execute` runs the turn without it. */
+class TurnPdfRefused extends Error {}
+
 /** Notes that the leading block is not user speech (moved from system instructions to the user message). */
 const PROJECT_CONTEXT_NOTE = MODEL_COPY.results.claudecode.projectContextNote;
 
@@ -665,7 +679,7 @@ export class ClaudeCodeAttemptExecutor {
     if (started.size === 0) this.startedSessions.delete(sessionKey);
   }
 
-  readonly execute: AttemptExecutor = (input: AttemptInput): Promise<AttemptOutput> => {
+  readonly execute: AttemptExecutor = async (input: AttemptInput): Promise<AttemptOutput> => {
     const onChunk = buildAttemptOnChunk(input, {
       provider: "claudecode",
       granularity: "block",
@@ -674,7 +688,18 @@ export class ClaudeCodeAttemptExecutor {
       logger: this.logger,
       usageAggregator: this.usageAggregator,
     });
-    return this._run(input, onChunk);
+    try {
+      return await this._run(input, onChunk);
+    } catch (e) {
+      if (!(e instanceof TurnPdfRefused)) throw e;
+      if (input.abortSignal.aborted) throw new DOMException("Run aborted", "AbortError");
+      this.logger?.warn("provider.pdf_refused", {
+        provider: "claudecode", model: stripProviderModelPrefix(input.model), sessionKey: input.sessionKey, ...refusalForLog(e),
+      });
+      // The refused run's CLI session is removed by now, so this one starts fresh. What was sent is reported once per attempt.
+      const { onPromptSent: _reported, ...rest } = withoutTurnPdf(input, "refused-this-time");
+      return this._run(rest, onChunk);
+    }
   };
 
   private async _run(
@@ -749,7 +774,13 @@ export class ClaudeCodeAttemptExecutor {
     // what goes to stdin first — on a resume, this turn only. Reported once per attempt: the flat resend
     // after a failed resume is visible through `claudecode.session.resume_failed` instead.
     const pictures = input.pictures ?? [];
-    const reportedPrompt = [...pictures.map((p) => pictureStandIn(p.mimeType, p.data)), promptFor(plan)].join("\n");
+    const { pdf } = input;
+    const attaches = pictures.length > 0 || pdf !== undefined;
+    const reportedPrompt = [
+      ...(pdf !== undefined ? [pdfStandIn(pdf.data)] : []),
+      ...pictures.map((p) => pictureStandIn(p.mimeType, p.data)),
+      promptFor(plan),
+    ].join("\n");
     input.onPromptSent?.({ kind: "prompt", systemPrompt: effectiveSystemPrompt, prompt: reportedPrompt });
     const skipReason = claudeSandboxSkipReason(input.kernel);
     if (skipReason !== undefined && !this.sandboxSkipLogged) {
@@ -774,14 +805,14 @@ export class ClaudeCodeAttemptExecutor {
       const runWith = (p: CliSessionPlan | undefined): Promise<AttemptOutput> => {
         if (!this.mayStart(abortSignal)) return Promise.reject(new DOMException("Run aborted", "AbortError"));
         const trace: SpawnTrace = { pictureSent: false };
-        const proc = this._startCli(model, [...systemArgs, ...settingsArgs, ...mcp.args, ...cliSessionArgs(p)], workingDir, pictures.length > 0);
+        const proc = this._startCli(model, [...systemArgs, ...settingsArgs, ...mcp.args, ...cliSessionArgs(p)], workingDir, attaches);
         if (p) {
           spawned.push({ cliSessionId: p.id, trace });
           this.trackCli(proc, input.sessionKey, p.id);
         }
-        return this._runTurn(proc, pictures.length > 0 ? stdinUserLine(promptFor(p), pictures) : promptFor(p), {
+        return this._runTurn(proc, attaches ? stdinUserLine(promptFor(p), pictures, pdf) : promptFor(p), {
           ...this.turnCallbacks(input, onChunk),
-          model, workingDir, isolation: mcp.isolation, trace, sendsPictures: pictures.length > 0,
+          model, workingDir, isolation: mcp.isolation, trace, sendsPictures: attaches, sendsPdf: pdf !== undefined,
           resuming: p?.mode === "resume", keepProcess: false,
         });
       };
@@ -834,7 +865,7 @@ export class ClaudeCodeAttemptExecutor {
   ): Promise<AttemptOutput> {
     const key = input.sessionKey;
     const configKey = warmConfigKey(w.model, w.systemPrompt, w.settingsArgs, w.workingDir);
-    const pictures = input.pictures ?? [];
+    const { pictures = [], pdf } = input;
     let plan = w.plan;
     let current: WarmCliEntry | undefined;
     const taken = warm.take(key);
@@ -853,9 +884,10 @@ export class ClaudeCodeAttemptExecutor {
       const trace: SpawnTrace = { pictureSent: false };
       spawned.push({ cliSessionId: p.id, trace });
       this.trackStarted(key, p.id);
-      return this._runTurn(entry.process, stdinUserLine(w.promptFor(p), pictures), {
+      return this._runTurn(entry.process, stdinUserLine(w.promptFor(p), pictures, pdf), {
         ...this.turnCallbacks(input, onChunk),
-        model: w.model, workingDir: w.workingDir, isolation: "mcp", trace, sendsPictures: pictures.length > 0,
+        model: w.model, workingDir: w.workingDir, isolation: "mcp", trace,
+        sendsPictures: pictures.length > 0 || pdf !== undefined, sendsPdf: pdf !== undefined,
         resuming: spawnedNow && p.mode === "resume", keepProcess: true,
       });
     };
@@ -1141,7 +1173,7 @@ export class ClaudeCodeAttemptExecutor {
         "--verbose",
         "--model", model,
         // A kept process reads one stream-json user line per turn from stdin, which stays open between turns; a process
-        // used once reads such a line only when the turn has pictures, which plain text cannot carry.
+        // used once reads such a line only when the turn has pictures or a PDF, which plain text cannot carry.
         ...(streamInput ? ["--input-format", "stream-json"] : []),
         ...launchArgs,
       ],
@@ -1164,7 +1196,7 @@ export class ClaudeCodeAttemptExecutor {
   private _runTurn(proc: CliProcess, stdin: string, turn: TurnRead): Promise<AttemptOutput> {
     const {
       abortSignal, sessionKey, model, usageModel, isolation, trace, onChunk, onToolCall, onToolResult, workingDir,
-      resuming, keepProcess, sendsPictures,
+      resuming, keepProcess, sendsPictures, sendsPdf,
     } = turn;
     return new Promise<AttemptOutput>((resolve, reject) => {
       let settled = false;
@@ -1220,6 +1252,10 @@ export class ClaudeCodeAttemptExecutor {
       // `null` or array is dropped the same way, T-712), but the first one per turn is logged so a broken
       // stream is visible. Only reason and length are logged: a line can carry conversation.
       let unparseableLogged = false;
+      // Whether the model wrote anything in this turn: a request refused after that is not refused for the PDF.
+      let modelWrote = false;
+      // The turn runs again without the PDF, so what the CLI still says on its own before it dies must not reach the user.
+      let pdfRefused = false;
 
       // Line handlers run from EventEmitter callbacks, so an exception thrown by a caller callback
       // (credential monitor in the chunk wrapper, tool subscribers) would become an uncaughtException and
@@ -1240,6 +1276,7 @@ export class ClaudeCodeAttemptExecutor {
         }
       };
       const handleLine = (line: string) => {
+        if (pdfRefused) return;
         const parsed = parseJsonRecord(line);
         if (!parsed.ok) {
           if (!unparseableLogged) {
@@ -1266,10 +1303,16 @@ export class ClaudeCodeAttemptExecutor {
         const cliError = claudeCliErrorText(msg);
         if (cliError !== undefined) {
           this.logger?.warn("claudecode.stream.cli_error", { sessionKey, error: cliError.slice(0, 300) });
+          if (sendsPdf && !modelWrote && isClaudeRefusedRequest(msg)) {
+            pdfRefused = true;
+            proc.kill();
+            settle(() => reject(new TurnPdfRefused(cliError)));
+          }
           return;
         }
 
         if (msg["type"] === "assistant") {
+          modelWrote = true;
           const occupied = occupancyOf(asRecord(msg["message"])?.["usage"]);
           if (occupied !== undefined) lastCallOccupied = occupied;
           const content = asRecord(msg["message"])?.["content"];
@@ -1610,13 +1653,14 @@ function warmMismatch(entry: WarmCliEntry, plan: CliSessionPlan, configKey: stri
 
 /**
  * One turn as a stream-json user line (the shape measured in T-1917). With the user's pictures the content is blocks,
- * pictures before the text as in the Anthropic API path (T-2232).
+ * pictures before the text as in the Anthropic API path (T-2232); so with the PDF (T-2410).
  */
-function stdinUserLine(prompt: string, pictures: readonly TurnPicture[]): string {
+function stdinUserLine(prompt: string, pictures: readonly TurnPicture[], pdf: TurnPdf | undefined): string {
   const content =
-    pictures.length === 0
+    pictures.length === 0 && pdf === undefined
       ? prompt
       : [
+          ...(pdf !== undefined ? [{ type: "document", source: { type: "base64", media_type: PDF_MIME_TYPE, data: pdf.data } }] : []),
           ...pictures.map((p) => ({ type: "image", source: { type: "base64", media_type: p.mimeType, data: p.data } })),
           { type: "text", text: prompt },
         ];

@@ -1,3 +1,4 @@
+import { isTrustRoot } from "../../../src/core/routing/session-trust.js";
 import { MODEL_COPY } from "../../../src/contracts/model-copy/catalog.js";
 import { fillTemplate } from "../../../src/core/text/template.js";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -111,6 +112,7 @@ const BOUNDARY_OPTS: NonNullable<Parameters<typeof createSessionAwareExecutor>[0
   homeDir: HOME,
   spongeDataDir: `${HOME}/.sponge`,
   gatewayPort: 39217,
+  mcpPort: 39218,
   guideDir: null,
   bundledSkillsDir: null,
   developerCacheFile: null,
@@ -1000,6 +1002,7 @@ function makeBundleWithFakeShell(opts: {
       return fakeShell;
     },
     consumeBoundaryRestart: () => false,
+    consumeWithdrawnRestart: () => false,
     consumeEndedRestart: () => false,
     consumeClosedRestart: () => false,
   } as unknown as PersistentShellManager;
@@ -1515,6 +1518,7 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
         homeDir: HOME,
         spongeDataDir: `${HOME}/.sponge`,
         gatewayPort: 39217,
+        mcpPort: 39218,
         guideDir: null,
         bundledSkillsDir: null,
         developerCacheFile: null,
@@ -1537,6 +1541,7 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
           homeDir: HOME,
           spongeDataDir: `${HOME}/.sponge`,
           gatewayPort: 39217,
+          mcpPort: 39218,
           guideDir: null,
           bundledSkillsDir: B,
           developerCacheFile: null,
@@ -1583,6 +1588,7 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
         homeDir: HOME,
         spongeDataDir: `${HOME}/.sponge`,
         gatewayPort: 39217,
+        mcpPort: 39218,
         guideDir: null,
         bundledSkillsDir: null,
         developerCacheFile: null,
@@ -1625,6 +1631,7 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
           homeDir: HOME,
           spongeDataDir: `${HOME}/.sponge`,
           gatewayPort: 39217,
+          mcpPort: 39218,
           guideDir: null,
           bundledSkillsDir: null,
           developerCacheFile: null,
@@ -1703,6 +1710,7 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
           homeDir: HOME,
           spongeDataDir: `${HOME}/.sponge`,
           gatewayPort: 39217,
+          mcpPort: 39218,
           guideDir: G,
           bundledSkillsDir: null,
           developerCacheFile: null,
@@ -1810,10 +1818,10 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
     expect(received[0]!.sandbox!.denyWritePaths).toEqual([...PROTECTED_SET_PATHS]);
   });
 
-  it("PM-06/PM-14 gatewayPort 옵션이 SandboxSpec.denyOutboundPort로 전달된다", async () => {
+  it("PM-06/PM-14 gatewayPort·mcpPort 옵션이 SandboxSpec.denyOutboundPorts로 전달된다 (T-2361)", async () => {
     const { bundle, received } = makeWithSandbox(AVAILABLE);
     await bundle.execute(input({ sessionKey: normalizeStoreSessionKey("project:main:cli"), isOwner: true }));
-    expect(received[0]!.sandbox!.denyOutboundPorts).toEqual([39217]);
+    expect(received[0]!.sandbox!.denyOutboundPorts).toEqual([39217, 39218]);
   });
 
   // 2026-10-18 T-084: PM-25 개정(#640)으로 STRUCTURE.md 가 지시 파일에 들어갔다 — 이전 기대값(지시 파일 2개·합 8)은 개정 전 명세.
@@ -1831,6 +1839,7 @@ describe("createSessionAwareExecutor — 경계/커널 분리", () => {
         homeDir: HOME,
         spongeDataDir: `${HOME}/.sponge`,
         gatewayPort: 39217,
+        mcpPort: 39218,
         guideDir: null,
         bundledSkillsDir: null,
         developerCacheFile: null,
@@ -1900,6 +1909,7 @@ describe("createSessionAwareExecutor — onProbeUnavailable (CS-1~CS-8)", () => 
         homeDir: HOME,
         spongeDataDir: `${HOME}/.sponge`,
         gatewayPort: 39217,
+        mcpPort: 39218,
         guideDir: null,
         bundledSkillsDir: null,
         developerCacheFile: null,
@@ -2074,6 +2084,33 @@ describe("createSessionAwareExecutor — 다른 채널이 소유한 세션 키 (
     await bundle.execute(input({ sessionKey: dmKey, channelType: "telegram", isOwner: true, sessionTrust: LIVE_OWNER }));
     expect(bundle.getSessionTrust(normalizeStoreSessionKey(dmKey))).toEqual(LIVE_OWNER);
     expect(reaches).toEqual(["owner-only"]);
+  });
+
+  // T-2394: `chat.send` 는 사진을 받을지 run 이 시작되기 전에 정한다 — 그 답이 run 이 받는 신뢰와 갈라지면 안 된다.
+  it.each([
+    ["T1 소유자로 붙은 CLI 키", "project:p:cli:main", true, true],
+    ["T2 소유자로 확인되지 않은 연결의 키", "project:p:cli:main", false, false],
+    ["T3 붙은 적 없는 CLI 키", "project:p:cli:main", undefined, false],
+    ["T4 Telegram 그룹의 키", GROUP_KEY, true, false],
+  ])("T-2394 %s: connectionRunTrust 는 신뢰를 싣지 않은 run 이 받는 값이다", async (_label, raw, ownerVerified, root) => {
+    const { bundle } = makeObserved();
+    const key = normalizeStoreSessionKey(raw);
+    if (ownerVerified !== undefined) bundle.attachSession(key, { ownerVerified, cwd: "/x" });
+    const before = bundle.connectionRunTrust(key);
+    await bundle.execute(input({ sessionKey: key }));
+    expect(before).toEqual(bundle.getSessionTrust(key));
+    expect(isTrustRoot(before.trust)).toBe(root);
+  });
+
+  it("T-2394 T5 소유자 Telegram 1:1 의 키도 연결로 온 run 에는 trust root 가 아니다 — 마지막 기록은 소유자다", async () => {
+    const { bundle } = makeObserved();
+    const key = normalizeStoreSessionKey("project:main:tg:42");
+    await bundle.execute(input({ sessionKey: key, channelType: "telegram", isOwner: true, sessionTrust: LIVE_OWNER }));
+    expect(bundle.getSessionTrust(key)).toEqual(LIVE_OWNER);
+    const before = bundle.connectionRunTrust(key);
+    expect(isTrustRoot(before.trust)).toBe(false);
+    await bundle.execute(input({ sessionKey: key }));
+    expect(bundle.getSessionTrust(key)).toEqual(before);
   });
 });
 
@@ -2316,6 +2353,7 @@ describe("예약 실행 — 커널 가용성에 따른 셸 노출 (PM-02)", () =
         homeDir: HOME,
         spongeDataDir: `${HOME}/.sponge`,
         gatewayPort: 39217,
+        mcpPort: 39218,
         guideDir: null,
         bundledSkillsDir: null,
         developerCacheFile: null,
@@ -2401,13 +2439,13 @@ describe("createSessionAwareExecutor — 노출은 정책 표에서 파생된다
     "live-owner": [] as readonly string[],
     "deferred-owner": [
       "skill_create", "skill_update", "project_distill", "user_profile_update",
-      "cron_create", "cron_update", "cron_delete", "cron_list", "system_jobs_history", "picture_view",
+      "cron_create", "cron_update", "cron_delete", "cron_list", "system_jobs_history", "picture_view", "received_file",
       "project_list", "project_create", "project_delete",
       // T-1472 D1: the browser tools are shown to a scheduled run — the site verdict decides what it opens (PM-30).
     ] as readonly string[],
     "third-party": [
       "bash", "write_file", "edit_file", "delete_file", "move_file", "skill_create", "skill_update",
-      "project_distill", "user_profile_update", "cron_create", "cron_update", "cron_delete", "cron_list", "system_jobs_history", "picture_view",
+      "project_distill", "user_profile_update", "cron_create", "cron_update", "cron_delete", "cron_list", "system_jobs_history", "picture_view", "received_file",
       "project_list", "project_create", "project_delete",
       "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_screenshot", "browser_responses", "browser_close",
       // T-1863: send_file is denied only on the third-party axis (sendsFiles).
@@ -2433,6 +2471,7 @@ describe("createSessionAwareExecutor — 노출은 정책 표에서 파생된다
       systemJobHistory: { read: () => [] },
       conversationRecords: async () => ({ entries: [], complete: true }),
       turnPictures: { read: async () => undefined },
+      receivedFiles: { find: async () => undefined, read: async () => undefined },
       userProfile: { store: { read: () => undefined, write: () => ({ ok: true }) } } as never,
       projectAdmin: { service: () => undefined },
       browser: {
@@ -2473,11 +2512,11 @@ describe("createSessionAwareExecutor — 노출은 정책 표에서 파생된다
       }));
   }
 
-  it("W6 live-owner 는 전체 35종을 본다 (T-174 D7 이 system_jobs_history 를, T-308 이 cron_update 를, T-818 이 프로젝트 도구 셋을, T-1152 가 tool_output 을, T-1183 이 skill_status 를 더했고, T-1179 가 skill_run 을 뺐고, T-046 이 브라우저 도구 8개를, T-1771 이 move_file 을, T-1863 이 send_file 을, T-2231 이 picture_view 를 더했다)", () =>
+  it("W6 live-owner 는 전체 36종을 본다 (T-174 D7 이 system_jobs_history 를, T-308 이 cron_update 를, T-818 이 프로젝트 도구 셋을, T-1152 가 tool_output 을, T-1183 이 skill_status 를 더했고, T-1179 가 skill_run 을 뺐고, T-046 이 브라우저 도구 8개를, T-1771 이 move_file 을, T-1863 이 send_file 을, T-2231 이 picture_view 를, T-2409 가 received_file 을 더했다)", () =>
     withPorts(async (h) => {
       await h.bundle.execute(runOf("live-owner"));
       expect(sorted(await h.received[0]!.toolRegistry!.listTools())).toEqual(ALL);
-      expect(ALL).toHaveLength(35);
+      expect(ALL).toHaveLength(36);
     }));
 
   it("W6 skill_create·skill_update 는 비-live-owner 에 노출되지 않는다 (이 run 에서 새로 숨는 둘)", () =>

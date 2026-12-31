@@ -1,12 +1,13 @@
 import type { ChatSendRejection } from "../ws-repl-client.js";
 import type { ReplAction } from "./repl-reducer.js";
+import { shownLine, type Outgoing } from "../outgoing.js";
 
 /**
  * Sends one chat message. Returns whether the frame was written. `onNotSent` runs just before the not-sent
  * notice; `onRejected` runs when the gateway answers without a run (see `WsReplClient.sendMessage`).
  */
 export type SendMessageFn = (
-  text: string,
+  message: Outgoing,
   modelProfileId?: string,
   onNotSent?: () => void,
   onRejected?: (reason: ChatSendRejection) => void,
@@ -15,7 +16,8 @@ export type SendMessageFn = (
 export type QueuedSendDeps = {
   sendMessage: SendMessageFn;
   dispatch: (action: ReplAction) => void;
-  currentModel: string | undefined;
+  /** The model the user chose, not the one on screen (`ReplState.pickedModel`). */
+  pickedModel: string | undefined;
 };
 
 /**
@@ -28,10 +30,11 @@ export type QueuedSendDeps = {
  * `onNotSent` replaces the user entry of a line that was never sent: a line sent straight from the input box goes
  * back there instead (T-2273).
  */
-export function sendQueued(text: string, deps: QueuedSendDeps, onNotSent?: () => void): void {
+export function sendQueued(message: Outgoing, deps: QueuedSendDeps, onNotSent?: () => void): void {
+  const text = shownLine(message);
   const showUnsent = onNotSent ?? (() => deps.dispatch({ type: "ADD_USER_ENTRY", text }));
   const closeRejected = (reason: ChatSendRejection) => deps.dispatch({ type: "QUEUED_SEND_REJECTED", text, reason });
-  if (deps.sendMessage(text, deps.currentModel, showUnsent, closeRejected)) deps.dispatch({ type: "QUEUE_MESSAGE", text });
+  if (deps.sendMessage(message, deps.pickedModel, showUnsent, closeRejected)) deps.dispatch({ type: "QUEUE_MESSAGE", text });
 }
 
 /**
@@ -40,18 +43,18 @@ export function sendQueued(text: string, deps: QueuedSendDeps, onNotSent?: () =>
  * line, the way a message typed now would: queued while a run is going, a user entry while idle.
  */
 export function resendAfterMismatch(
-  blocked: { originalMessage: string; lineDropped?: true },
+  blocked: { originalMessage: Outgoing; lineDropped?: true },
   deps: QueuedSendDeps & { isRunning: boolean },
 ): void {
-  const text = blocked.originalMessage;
+  const message = blocked.originalMessage;
   if (blocked.lineDropped !== true) {
-    deps.sendMessage(text, deps.currentModel);
+    deps.sendMessage(message, deps.pickedModel);
     return;
   }
   if (deps.isRunning) {
-    sendQueued(text, deps);
+    sendQueued(message, deps);
     return;
   }
-  deps.dispatch({ type: "ADD_USER_ENTRY", text });
-  deps.sendMessage(text, deps.currentModel);
+  deps.dispatch({ type: "ADD_USER_ENTRY", text: shownLine(message) });
+  deps.sendMessage(message, deps.pickedModel);
 }

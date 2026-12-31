@@ -5,6 +5,7 @@
  * Bridges events to React state through an EventEmitter typed by `ReplEvents` (`components/repl-events.ts`).
  */
 
+import type { Outgoing } from "./outgoing.js";
 import { render } from "ink";
 import { EventEmitter } from "node:events";
 import React from "react";
@@ -20,6 +21,7 @@ import type { ConversationIndicators, ProjectPrompt } from "./components/repl-re
 import type { ConversationChange } from "./ws-repl-client.js";
 import type { ChatEntry } from "./components/ChatLog.js";
 import type { SendMessageFn } from "./components/queued-send.js";
+import type { DroppedPictureReader } from "./input/dropped-pictures.js";
 import type { ModelProfileEntry, PermissionChallengeParams } from "../../../contracts/gateway/payloads.js";
 import type { ApprovalChoice } from "../../../contracts/security/approval.js";
 import type { SessionTrust } from "../../../contracts/projects/context.js";
@@ -31,10 +33,12 @@ import { cliText, type CliText } from "./cli-text.js";
 
 export type InkRendererOptions = {
   onInput: SendMessageFn;
+  /** Reads a pasted chunk as image files (T-2395). */
+  readDroppedPictures?: DroppedPictureReader;
   onPermissionRespond: (requestId: string, answer: ApprovalChoice | "deny") => void;
   onFetchModels: () => void;
   onProjectCommand?: (args: string) => void;
-  onSkillCommand?: (args: string) => void;
+  onSkillCommand?: (args: string, onNotSent?: () => void) => void;
   onUsageCommand?: () => void;
   onContextCommand?: (args: string) => void;
   onGrantsCommand?: (args: string) => void;
@@ -89,6 +93,7 @@ export class InkRenderer implements CliRenderer {
       <ReplApp
         emitter={this.emitter}
         onSendMessage={opts.onInput}
+        readDroppedPictures={opts.readDroppedPictures}
         onRespondPermission={opts.onPermissionRespond}
         onFetchModels={opts.onFetchModels}
         onProjectCommand={opts.onProjectCommand}
@@ -179,9 +184,10 @@ export class InkRenderer implements CliRenderer {
    *
    * Severity is passed because this one path carries everything from the `/help` guide to policy warnings.
    * With one color, warnings got lost in the guide text. The default is the existing `info` behavior.
+   * With `afterAnswer` the line waits for the run's end, since the answer is live text until then.
    */
-  showSystemMessage(text: string, severity?: "info" | "warning", toolResultText?: string): void {
-    this.emitter.emit("systemMessage", text, severity, toolResultText);
+  showSystemMessage(text: string, severity?: "info" | "warning", toolResultText?: string, afterAnswer?: true): void {
+    this.emitter.emit("systemMessage", text, severity, toolResultText, afterAnswer);
   }
 
   showShellProgress(text: string | null): void {
@@ -280,7 +286,7 @@ export class InkRenderer implements CliRenderer {
     savedProfileId: string;
     fallbackProfileId: string;
     profiles: ModelProfileEntry[];
-    originalMessage: string;
+    originalMessage: Outgoing;
   }): void {
     this.emitter.emit("defaultModelMismatchBlocked", payload);
   }

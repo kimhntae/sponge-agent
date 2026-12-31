@@ -22,6 +22,8 @@ type Props = {
   currentValue: string;
   /** Whether the config file's key is kept as-is. Pressing Enter alone keeps it; typing replaces it. */
   kept: boolean;
+  /** The kept key is stored but cannot be read now; the screen says that instead of "set". */
+  unreadable?: boolean;
   onKeep: () => void;
   index: number;
   total: number;
@@ -35,10 +37,10 @@ type Props = {
   rejection?: KeyCheck | undefined;
   /** Warning about the key of the step before (`KeyCheck` `unconfirmed`). */
   warning?: string | undefined;
-  text: Pick<SetupText, "apiKey" | "keptSecret" | "typing">;
+  text: Pick<SetupText, "apiKey" | "keptSecret" | "keptUnreadable" | "typing">;
 };
 
-export function ApiKeyStep({ provider, currentValue, kept, onKeep, index, total, onSubmit, onPrev, error, attempted, checking = false, rejection, warning, text }: Props) {
+export function ApiKeyStep({ provider, currentValue, kept, unreadable = false, onKeep, index, total, onSubmit, onPrev, error, attempted, checking = false, rejection, warning, text }: Props) {
   const [buffer, setBuffer] = useState(currentValue);
   const [seenRejection, setSeenRejection] = useState(rejection);
 
@@ -89,7 +91,7 @@ export function ApiKeyStep({ provider, currentValue, kept, onKeep, index, total,
       <Box marginTop={1}>
         <Text color={COLOR.brand}>❯ </Text>
         {kept && buffer === "" ? (
-          <Text color={COLOR.success}>{text.keptSecret} <Text dimColor>{text.apiKey.replaceHint}</Text></Text>
+          <Text color={unreadable ? COLOR.warning : COLOR.success}>{unreadable ? text.keptUnreadable : text.keptSecret} <Text dimColor>{text.apiKey.replaceHint}</Text></Text>
         ) : (
           <Text>{masked || <Text dimColor>{text.typing}</Text>}</Text>
         )}

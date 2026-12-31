@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CLI_OWNER_COMMANDS } from "../../../../src/adapters/channels/cli/builtin-commands.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -83,6 +84,7 @@ function makeAdapter(locale: Locale, extra: Partial<TelegramAdapterOptions> & Le
   const pipeline = new AutoReplyPipeline(runtime);
   const submitSpy = vi.spyOn(pipeline, "submit");
   const adapter = new TelegramChannelAdapter({
+    cliCommands: CLI_OWNER_COMMANDS,
     token: "bot-test-token",
     screenInbound: bindInboundScreen(undefined),
     locale,

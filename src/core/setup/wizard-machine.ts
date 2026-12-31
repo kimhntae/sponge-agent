@@ -11,6 +11,8 @@ import {
   type SetupEnvironment,
 } from "./run-mode.js";
 import { type KeptSecrets, type WizardPrefill } from "./wizard-prefill.js";
+import { NO_SETUP_SECRETS, handledSecrets, type SetupSecrets } from "./setup-secrets.js";
+import type { SecretPlace } from "../../contracts/secrets/secret-store.js";
 import type { KeyedSearchBackendId, SearchApiKeys } from "../../contracts/tools/web-config.js";
 import { wizardValidationText } from "./wizard-validation-text.js";
 
@@ -26,6 +28,7 @@ export type WizardStep =
   | "owner_claim"
   | "runmode"
   | "restart"
+  | "secretplace"
   | "review"
   | "applying"
   | "done";
@@ -96,6 +99,12 @@ export type WizardState = {
   /** Secret values loaded from the config file that the user has not touched yet.
    * The screen shows only a "configured" marker instead of the value. */
   keptSecrets: KeptSecrets;
+  /** See `WizardPrefill.storedOffKeys`. Does not change within the wizard. */
+  readonly storedOffKeys: WizardPrefill["storedOffKeys"];
+  /** What the store and the config file held when the wizard opened. Does not change within the wizard. */
+  readonly secrets: SetupSecrets;
+  /** Where the keys go on saving. */
+  secretPlace: SecretPlace;
 };
 
 export type WizardAction =
@@ -119,6 +128,7 @@ export type WizardAction =
   | { type: "toggle_skill"; name: string; saved: boolean }
   | { type: "set_run_mode"; mode: RunMode }
   | { type: "set_restart"; answer: RestartAnswer }
+  | { type: "set_secret_place"; place: SecretPlace }
   /** Saving and applying have finished — moves to `done` only from `applying`. */
   | { type: "apply_done" };
 
@@ -140,6 +150,7 @@ export const STEP_ORDER: readonly WizardStep[] = [
   "owner_claim",
   "runmode",
   "restart",
+  "secretplace",
   "review",
   "applying",
   "done",
@@ -158,6 +169,7 @@ export const STEP_NUMBER: Partial<Record<WizardStep, number>> = {
   channel: 6,
   runmode: 7,
   restart: 7,
+  secretplace: 7,
   review: 8,
 };
 
@@ -197,6 +209,11 @@ function runsClaim(state: WizardState): boolean {
  * Not asked if the owner verification ran. */
 export function asksRestart(state: WizardState): boolean {
   return needsRestartQuestion(selectedRunMode(state), state.environment) && !runsClaim(state);
+}
+
+/** The step before saving: where the keys go, asked only when there is one to keep. */
+function beforeReview(state: WizardState): WizardStep {
+  return handledSecrets(state).length > 0 ? "secretplace" : "review";
 }
 
 /** Restart answer to pass to apply. undefined if the question was not asked — but after
@@ -251,6 +268,9 @@ export function createInitialState(
     environment,
     restartChoice: "restart",
     keptSecrets: prefill?.keptSecrets ?? { apiKeys: new Set(), channelToken: false, searchApiKeys: new Set() },
+    storedOffKeys: prefill?.storedOffKeys ?? {},
+    secrets: prefill?.secrets ?? NO_SETUP_SECRETS,
+    secretPlace: (prefill?.secrets ?? NO_SETUP_SECRETS).place,
   };
 }
 
@@ -278,6 +298,8 @@ export function validateStep(state: WizardState): ValidationError {
       if (state.keyCheck?.kind === "rejected" && state.keyCheck.provider === current) {
         return text.apiKeyRejected(providerKeyName(current));
       }
+      // Kept without a value: stored, but not readable now. There is nothing to ask for.
+      if (isKeyKept(state, current)) return null;
       const key = state.apiKeys[current] ?? "";
       return key.trim().length === 0 ? text.apiKeyRequired : null;
     }
@@ -286,7 +308,7 @@ export function validateStep(state: WizardState): ValidationError {
     case "tools":
       return null;
     case "channel":
-      if (state.channel.enabled && state.channel.token.trim().length === 0) {
+      if (state.channel.enabled && !state.keptSecrets.channelToken && state.channel.token.trim().length === 0) {
         return text.channelTokenRequired(state.channelName);
       }
       return null;
@@ -342,7 +364,14 @@ export function reduce(state: WizardState, action: WizardAction): WizardState {
         };
       }
       next.add(action.provider);
-      return { ...state, selectedProviders: next };
+      const storedKey = state.storedOffKeys[action.provider];
+      if (storedKey === undefined) return { ...state, selectedProviders: next };
+      return {
+        ...state,
+        selectedProviders: next,
+        apiKeys: { ...state.apiKeys, [action.provider]: storedKey },
+        keptSecrets: { ...state.keptSecrets, apiKeys: new Set([...state.keptSecrets.apiKeys, action.provider]) },
+      };
     }
 
     case "set_api_key": {
@@ -454,6 +483,10 @@ export function reduce(state: WizardState, action: WizardAction): WizardState {
     case "set_restart":
       return { ...state, restartChoice: action.answer };
 
+    case "set_secret_place":
+      if (action.place === "keychain" && !state.secrets.keychainAvailable) return state;
+      return { ...state, secretPlace: action.place };
+
     case "apply_done":
       return state.step === "applying" ? { ...state, step: "done" } : state;
 
@@ -487,8 +520,9 @@ export function reduce(state: WizardState, action: WizardAction): WizardState {
 
       // runmode step → if the restart question is not needed, skip the restart step
       if (state.step === "runmode" && !asksRestart(state)) {
-        return { ...state, step: "review", apiKeyIndex: 0 };
+        return { ...state, step: beforeReview(state), apiKeyIndex: 0 };
       }
+      if (state.step === "restart") return { ...state, step: beforeReview(state), apiKeyIndex: 0 };
 
       const idx = STEP_ORDER.indexOf(state.step);
       const nextStep = STEP_ORDER[idx + 1] ?? state.step;
@@ -506,9 +540,10 @@ export function reduce(state: WizardState, action: WizardAction): WizardState {
       }
       // Does not go back once applying has started.
       if (state.step === "applying" || state.step === "done") return state;
-      // review step, going back → if the restart question was not asked, skip the restart step
-      if (state.step === "review" && !asksRestart(state)) {
-        return { ...state, step: "runmode" };
+      if (state.step === "review" && beforeReview(state) === "secretplace") return { ...state, step: "secretplace" };
+      // going back to before the keys' place → if the restart question was not asked, skip the restart step
+      if (state.step === "review" || state.step === "secretplace") {
+        return { ...state, step: asksRestart(state) ? "restart" : "runmode" };
       }
       // runmode step, going back after confirming an owner → drop the confirmation and its id, and claim again.
       // Checked before the skip below, which the id would otherwise satisfy for a kept token.

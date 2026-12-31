@@ -1,5 +1,10 @@
-import { describe, it, expect } from "vitest";
-import { runSetupCommand } from "../../../src/entrypoints/sponge/commands/setup.js";
+import fs from "node:fs";
+import { describe, it, expect, vi } from "vitest";
+import { dataLayout } from "../../../src/core/config/data-layout.js";
+import { openStoredSecrets } from "../../../src/platform/secrets/open-stored-secrets.js";
+import { FakeSecurity } from "../../helpers/fake-security.js";
+import { cleanupDir, makeTempDir } from "../../helpers/temp-dir.js";
+import { runSetupCommand, setupBlockedBySecrets } from "../../../src/entrypoints/sponge/commands/setup.js";
 import type { SetupGatewayOutcome, SetupGatewayPort } from "../../../src/core/setup/run-mode.js";
 import { spongeText } from "../../../src/entrypoints/sponge/sponge-text.js";
 import { IDLE_CLAIM_PAUSE } from "../../helpers/setup-gateway-port.js";
@@ -21,6 +26,7 @@ const run = async (wizard: () => Promise<{ outcome: SetupGatewayOutcome }>, bloc
     text: spongeText("ko").setup,
     gatewayText: spongeText("ko").gateway,
     blockedByConfig: async () => blocked,
+    blockedBySecrets: () => undefined,
     runWizard: (options) => {
       received.push(options.gateway);
       return wizard();
@@ -54,6 +60,37 @@ describe("sponge setup 종료 코드 (D6)", () => {
     expect(aborted).toMatchObject({ code: 1, err: ["[sponge] 설정이 취소되었습니다.\n"] });
     const failed = await run(async () => Promise.reject(new Error("TTY 없음")));
     expect(failed).toMatchObject({ code: 1, err: ["[sponge] 설정 오류: TTY 없음\n"] });
+  });
+
+  it("E5 보관 목록을 읽을 수 없으면 위자드를 시작하지 않고 이유와 파일 경로를 말하며 1로 끝난다 (T-2433)", async () => {
+    const dir = makeTempDir("setup-broken-list-");
+    try {
+      const layout = dataLayout(dir);
+      fs.mkdirSync(layout.stateDir, { recursive: true });
+      for (const list of ["{ broken", JSON.stringify({ version: 99, secrets: [] })]) {
+        fs.writeFileSync(layout.secretListFile, list);
+        const security = new FakeSecurity();
+        const stored = openStoredSecrets({ layout, runSecurity: security.run });
+        const runWizard = vi.fn();
+        const err: string[] = [];
+        const code = await runSetupCommand({
+          gateway: port,
+          text: spongeText("ko").setup,
+          gatewayText: spongeText("ko").gateway,
+          blockedByConfig: async () => undefined,
+          blockedBySecrets: () => setupBlockedBySecrets(stored, "ko"),
+          runWizard,
+          stderr: (t) => err.push(t),
+        });
+        expect(code).toBe(1);
+        expect(runWizard).not.toHaveBeenCalled();
+        expect(err.join("")).toContain(layout.secretListFile);
+        expect(fs.readFileSync(layout.secretListFile, "utf-8")).toBe(list);
+        expect(security.calls).toEqual([]);
+      }
+    } finally {
+      cleanupDir(dir);
+    }
   });
 
   it("깨진 설정이면 위자드를 시작하지 않고 안내와 함께 1로 끝난다", async () => {
@@ -107,6 +144,7 @@ describe("T-1596 sponge setup 은 위자드가 끝난 뒤 기동 안내를 stder
       text: spongeText("ko").setup,
       gatewayText: spongeText("ko").gateway,
       blockedByConfig: async () => undefined,
+      blockedBySecrets: () => undefined,
       runWizard: async () => {
         await Promise.resolve();
         log.push("done");
@@ -148,6 +186,7 @@ describe("T-1847 owner 확인 뒤 Gateway 를 다시 켠 알림도 위자드가 
       text: spongeText("ko").setup,
       gatewayText: spongeText("ko").gateway,
       blockedByConfig: async () => undefined,
+      blockedBySecrets: () => undefined,
       runWizard: wizard,
       stderr: (t) => err.push(t),
     });
@@ -177,6 +216,7 @@ describe("T-1847 owner 확인 뒤 Gateway 를 다시 켠 알림도 위자드가 
       text: spongeText("ko").setup,
       gatewayText: spongeText("ko").gateway,
       blockedByConfig: async () => undefined,
+      blockedBySecrets: () => undefined,
       runWizard: async () => {
         log.push("done");
         return { outcome: done };
@@ -207,6 +247,7 @@ describe("T-1955 pid 파일을 읽을 수 없으면 sponge setup 도 '확인할 
       text: spongeText(locale).setup,
       gatewayText: spongeText(locale).gateway,
       blockedByConfig: async () => undefined,
+      blockedBySecrets: () => undefined,
       runWizard: async ({ gateway }) => {
         await gateway.probe();
         throw new Error("probe 가 던지지 않았다");

@@ -958,3 +958,27 @@ describe("크기 인자 도구는 이번 턴 8,000자 상한에서 빠진다 (T-
     expect(outcome.text).toContain("chars omitted");
   });
 });
+
+describe("판정한 경로를 도구에 넘긴다 (T-2423 JP-1)", () => {
+  const run = async (name: string, input: unknown) => {
+    const judged = vi.fn(() => ({ verdict: "allow" }) as const);
+    const executeTool = vi.fn<ToolRegistry["executeTool"]>(async () => "ok");
+    const definition = defineTool(name, "", Type.Unknown(), TEST_TOOL_SECURITY);
+    await executeToolCall({ id: "t", name, input }, makeInput(), new AbortController().signal, {
+      model: "m",
+      toolPolicy: { check: () => "allow", decide: judged },
+      toolRegistry: { listTools: async () => [definition], executeTool },
+    });
+    return { policySaw: (judged.mock.calls as unknown as [{ paths?: unknown }][])[0]![0].paths, args: executeTool.mock.calls[0]! };
+  };
+
+  it("PM-06 경로를 선언하는 도구는 정책이 본 바로 그 목록을 받는다", async () => {
+    const { policySaw, args } = await run("read_file", { path: "a.txt" });
+    expect(policySaw).toEqual([expect.objectContaining({ mode: "read" })]);
+    expect(args[3]?.judgedPaths).toBe(policySaw);
+  });
+
+  it("경로가 없는 도구는 전처럼 세 인자로 불린다", async () => {
+    expect((await run("web_fetch", { url: "https://example.com" })).args).toHaveLength(3);
+  });
+});

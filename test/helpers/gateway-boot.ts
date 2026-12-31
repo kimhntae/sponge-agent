@@ -130,6 +130,8 @@ export interface BootOptions {
   readonly readBuildIdentity?: GatewayHost["readBuildIdentity"];
   /** 가짜 Telegram Bot API 주소(`http://127.0.0.1:<포트>`, T-1782). 봇 토큰은 `env` 로 가짜 글자만 넘긴다. */
   readonly telegramLoopbackApiRoot?: GatewayHost["telegramLoopbackApiRoot"];
+  /** macOS `security` 대역(T-2430) — 비밀 값을 다루는 기동은 실제 키체인에 닿지 않게 넘긴다. */
+  readonly runSecurity?: GatewayHost["runSecurity"];
 }
 
 export interface Booted {
@@ -182,6 +184,7 @@ export async function boot(
     ...(options.launcherPid !== undefined ? { launcherPid: options.launcherPid } : {}),
     ...(options.isLauncherAlive ? { isLauncherAlive: options.isLauncherAlive } : {}),
     ...(options.readBuildIdentity ? { readBuildIdentity: options.readBuildIdentity } : {}),
+    ...(options.runSecurity ? { runSecurity: options.runSecurity } : {}),
     ...(options.telegramLoopbackApiRoot !== undefined ? { telegramLoopbackApiRoot: options.telegramLoopbackApiRoot } : {}),
   }).catch((error: unknown) => {
     // 종료로 멈춘 경우는 남은 것을 볼 수 있게 폴더를 둔다 — 그 밖의 실패는 흔적을 지우고 그대로 던진다.

@@ -29,9 +29,13 @@ const DEFAULT_TIMEOUT = 30_000;
 
 /**
  * Tells the model that the shell restarted due to a boundary change — explains why earlier cd and export
- * are gone.
+ * are gone, and that a server it left running in the background is too. The folder-access guide quotes this line.
  */
-const BOUNDARY_RESTART_NOTICE = "[shell restarted — the access boundary changed, so cwd and environment variables were reset]";
+const BOUNDARY_RESTART_NOTICE =
+  "[shell restarted — the access boundary changed, so cwd and environment variables were reset and background processes started in the old shell were ended]";
+/** The same for a shell replaced because the owner turned off a skill whose keys it may hold. */
+const WITHDRAWN_RESTART_NOTICE =
+  "[shell restarted — a skill was turned off and its environment variables were taken out, so cwd and environment variables were reset and background processes started in the old shell were ended]";
 /**
  * The same for a shell that ended: a stop or a time limit ends the shell (spec PM-34), and so does `exit`. It goes on
  * the next result, where the new shell is a fact.
@@ -352,6 +356,7 @@ class PersistentBashTool {
     const ended = this.manager.consumeEndedRestart(this.sessionKey);
     const closed = this.manager.consumeClosedRestart(this.sessionKey);
     if (this.manager.consumeBoundaryRestart(this.sessionKey)) return `${BOUNDARY_RESTART_NOTICE}\n`;
+    if (this.manager.consumeWithdrawnRestart(this.sessionKey)) return `${WITHDRAWN_RESTART_NOTICE}\n`;
     if (ended) return `${ENDED_RESTART_NOTICE}\n`;
     return closed ? `${CLOSED_RESTART_NOTICE}\n` : "";
   }

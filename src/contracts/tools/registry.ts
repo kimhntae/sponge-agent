@@ -1,4 +1,5 @@
 import type { PolicyLayer } from "../security/tool-policy.js";
+import type { PathAccess } from "../security/path-access.js";
 import type { PathTierRule } from "../security/path-tier.js";
 import type { ParseResult } from "../parse.js";
 import type { ChannelType } from "../channels/chat-type.js";
@@ -16,7 +17,7 @@ export type ToolSecurity = {
   readonly shapesLaterSessions: boolean;
   /** Creates, changes or lists scheduled jobs. */
   readonly schedules: boolean;
-  /** Hands out records that are the owner's own: what sponge did for them (job history), the pictures they sent. */
+  /** Hands out records that are the owner's own: what sponge did for them (job history), the pictures and files they sent. */
   readonly readsOwnerRecords: boolean;
   /** Lists, creates or deletes the owner's projects. */
   readonly administersProjects: boolean;
@@ -119,8 +120,13 @@ export type ToolDenial = { readonly layer: ToolDenialLayer; readonly rule?: Path
  * order, nothing the returned result does not show. The injection scan reads both: a mark in the middle of a phrase
  * hid it (T-2055, T-2060). A tool defined with `attachesLineMarks` calls it once per success, with
  * the returned result itself when no mark was attached. What the model reads is the returned result only.
+ *
+ * `judgedPaths` is what the policy and the approval window judged for this call, links resolved. A file tool acts on
+ * these paths and does not resolve its input again: a link changed in between would lead it elsewhere (T-2423). Absent
+ * when the call declares no path, and when nothing judged it (a tool called directly).
  */
 export type ToolCallHooks = {
+  readonly judgedPaths?: readonly PathAccess[];
   readonly onDenied?: (denial: ToolDenial) => void;
   readonly onUnmarkedResult?: (result: unknown) => void;
 };

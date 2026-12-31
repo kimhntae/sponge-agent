@@ -4,15 +4,20 @@
  * 진입점이 import 하면 곧 Gateway 에 붙어 부를 수 없었기 때문이다. 실제 Gateway 와 함께 도는 배선은
  * `test/e2e/cli-repl-assembly.e2e.test.ts` 가 본다.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { assembleCliRepl, createWindowKey, type CliRendererHandlers } from "../../../src/entrypoints/cli/repl-assembly.js";
 import { WsReplClient } from "../../../src/adapters/channels/cli/ws-repl-client.js";
 import type { SelectedCliRenderer } from "../../../src/adapters/channels/cli/ink-renderer.js";
+import { commandText } from "../../../src/entrypoints/cli/command-text.js";
 import { cliText } from "../../../src/adapters/channels/cli/cli-text.js";
 import { CLI_WINDOW_KEY_PREFIX } from "../../../src/contracts/gateway/admin-params.js";
 import { InMemoryStructuredLogger } from "../../../src/platform/observability/structured-logger.js";
 import type { Locale } from "../../../src/contracts/config/locale.js";
 import type { SessionInitResult } from "../../../src/contracts/gateway/payloads.js";
+import { png } from "../../helpers/photo-bytes.js";
 
 const HOME = "/home/u";
 
@@ -76,6 +81,12 @@ describe("assembleCliRepl — WS 콜백을 렌더러에 잇는다", () => {
       ["안내", "info", "결과 줄"],
       ["결정", "warning", undefined],
     ]);
+  });
+
+  it("T-2428 W1 답 뒤의 알림 표시는 네 번째 인자로 넘어간다", () => {
+    const { repl, fns } = setup();
+    repl.callbacks.onNotice?.("kind", "안내", { severity: "info", afterAnswer: true });
+    expect(fns["showSystemMessage"]!.mock.calls).toEqual([["안내", "info", undefined, true]]);
   });
 });
 
@@ -233,6 +244,53 @@ describe("assembleCliRepl — 렌더러 입력과 종료", () => {
       expect(t.exit).toHaveBeenCalledTimes(1);
       expect(t.fns["stop"]).toHaveBeenCalledTimes(1);
     }
+  });
+});
+
+describe("assembleCliRepl — 사진 첨부 (T-2395)", () => {
+  it("AS1 렌더러가 받은 읽기 함수는 주입한 homeDir 로 ~/ 를 푼다", () => {
+    const home = mkdtempSync(join(tmpdir(), "sponge-as1-"));
+    writeFileSync(join(home, "a.png"), png("as1"));
+    let handlers: CliRendererHandlers | undefined;
+    assembleCliRepl({
+      client: new WsReplClient({ locale: "ko", windowKey: createWindowKey() }),
+      createRenderer: (given) => {
+        handlers = given;
+        return recordingRenderer().renderer;
+      },
+      locale: "ko",
+      logger: new InMemoryStructuredLogger(),
+      cwd: () => home,
+      homeDir: home,
+      platform: "linux",
+      columns: () => 80,
+      exit: vi.fn(),
+    });
+    expect(handlers!.readDroppedPictures?.("~/a.png", 0)?.attached.map((a) => a.name)).toEqual(["a.png"]);
+    rmSync(home, { recursive: true, force: true });
+  });
+});
+
+describe("assembleCliRepl — 보내지 못한 /skills new (T-2390)", () => {
+  const requested = commandText("ko").skills.draftRequested("my-skill");
+  const shownLines = (fns: Recorder): unknown[] => (fns["showSystemMessage"]?.mock.calls ?? []).map((call) => call[0]);
+
+  it("K7 연결 전이면 바로 못 보냈다고 알리고 요청했다는 줄이 없다", () => {
+    const { handlers, fns } = setup();
+    const onNotSent = vi.fn();
+    handlers.onSkillCommand?.("new my-skill", onNotSent);
+    expect(onNotSent).toHaveBeenCalledTimes(1);
+    expect(shownLines(fns)).not.toContain(requested);
+  });
+
+  it("K8 보냈으면 요청했다는 줄이 하나 뜨고 못 보냈다고 알리지 않는다", () => {
+    const { client, handlers, fns } = setup();
+    const request = vi.spyOn(client, "requestSkillNew").mockReturnValue(true);
+    const onNotSent = vi.fn();
+    handlers.onSkillCommand?.("new my-skill", onNotSent);
+    expect(request.mock.calls[0]?.[0]).toBe("my-skill");
+    expect(onNotSent).not.toHaveBeenCalled();
+    expect(shownLines(fns).filter((line) => line === requested)).toHaveLength(1);
   });
 });
 

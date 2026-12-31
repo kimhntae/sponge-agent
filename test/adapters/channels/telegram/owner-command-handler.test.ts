@@ -1473,6 +1473,7 @@ describe("TelegramOwnerCommands — /skills 목록에 공용·번들 읽기 전�
             { name: "web-access", source: "bundled" },
           ],
         }),
+        unmet: async () => ({ ok: true, value: [] }),
         listTrash: () => notFound,
         restore: () => notFound,
         show: async () => notFound,

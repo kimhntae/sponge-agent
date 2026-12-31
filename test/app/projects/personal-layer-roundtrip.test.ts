@@ -83,6 +83,7 @@ function toolVerdictFor(target: string): "allow" | "deny" {
       spongeDataDir: dataDir,
       trust: DEFERRED_OWNER.trust,
       gatewayPort: null,
+      mcpPort: null,
       guideDir: null,
       bundledSkillsDir: null,
       bypassOn: false,

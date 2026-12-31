@@ -3,8 +3,16 @@
   "nonLoopbackBindFixWithToken": "인증 토큰을 충분히 길고 추측하기 어렵게 두고 방화벽으로 포트를 막아 두세요. 원격 클라이언트는 토큰을 내야 접속됩니다.",
   "nonLoopbackBindFixWithoutToken": "127.0.0.1(기본값)에 바인드하거나 gateway.authToken 을 설정하세요 — 토큰 없이 외부 주소에 열면 비밀값과 RPC 가 로컬 네트워크에 드러납니다.",
   "plainSecret": "설정 파일에 평문 비밀값({{patternName}})이 있습니다",
-  "plainSecretFix": "설정 파일은 키와 토큰을 두는 자리입니다. {{configPath}} 를 나만 읽게(권한 600) 유지하고, 백업이나 공유에 넣지 마세요.",
+  "plainSecretFix": "업체·Telegram·검색 키는 `sponge setup` 을 다시 실행하면 보관 자리로 옮겨지고 설정 파일에서 지워집니다. 그때까지, 그리고 그 밖의 값은 {{configPath}} 를 나만 읽게(권한 600) 유지하고 백업이나 공유에 넣지 마세요.",
   "plainSecretExposedFix": "먼저 chmod 600 {{configPath}} 를 실행하세요. 이미 다른 사람이 읽었을 수 있으면 키나 토큰을 다시 발급받으세요.",
+  "secretsInFile": "비밀 값이 암호화하지 않은 파일에 보관돼 있습니다: {{names}}",
+  "secretsInFileFix": "이 계정으로 도는 프로그램은 이 파일을 읽을 수 있습니다. macOS 라면 설정 파일의 secrets.store 를 \"keychain\" 으로 두고 값을 다시 넣으면 키체인으로 옮겨집니다: sponge secret set <이름>",
+  "secretsFilePermissions": "비밀 값 파일을 다른 사용자도 읽거나 쓸 수 있습니다 ({{mode}}): {{path}}",
+  "secretsConfigPlain": "보관하지 않은 키가 설정 파일에 평문으로 있습니다: {{name}}",
+  "secretsConfigPlainFix": "`sponge setup` 을 다시 실행하면 보관 자리로 옮기고 설정 파일에서 지웁니다: {{configPath}}",
+  "secretsConfigUnused": "보관한 값이 따로 있는데 같은 키가 설정 파일에도 평문으로 남아 있습니다: {{names}}",
+  "secretsConfigUnusedFix": "보관한 값이 먼저 쓰입니다. 설정 파일에서 그 키를 지우세요: {{configPath}}",
+  "secretsUnreadable": "비밀 값 보관 목록이나 파일을 읽지 못해 점검하지 못했습니다: {{path}}",
   "stateDirNotFound": "상태 폴더가 없습니다: {{path}}",
   "stateDirSymlink": "상태 폴더가 심볼릭 링크입니다: {{path}}",
   "stateDirSymlinkFix": "sponge 데이터 폴더에는 심볼릭 링크 대신 실제 폴더를 쓰세요",
@@ -29,6 +37,5 @@
   "noIssues": "발견한 보안 문제가 없습니다.",
   "summary": "요약: 심각 {{critical}} · 경고 {{warning}} · 정보 {{info}}",
   "criticalExit": "종료 코드: 1 (심각한 발견이 있습니다)",
-  "uncheckedExit": "종료 코드: 2 (검사하지 못한 것이 있습니다)",
-  "fixFlagRenamed": "--fix 는 아무것도 고치지 않습니다 — 고치는 방법만 보여 줍니다. 새 이름은 --how-to-fix 입니다."
+  "uncheckedExit": "종료 코드: 2 (검사하지 못한 것이 있습니다)"
 }

@@ -23,11 +23,13 @@ export function respondAcceptedThenFinal(
   workflow: AgentServiceRunResult,
   logger: StructuredLogger,
   events: SubmitLogEvents,
+  /** See `AcceptedAgentPayload.pictures`. */
+  pictures?: number,
 ): void {
   const runId = workflow.accepted.runId;
   // Without this registration the run's events reach no connection (there is no fallback).
   connection.gateway.registerRun(runId, connection.connId);
-  connection.push({ type: "res", id: requestId, ok: true, payload: buildAcceptedAgentPayload(workflow.accepted) });
+  connection.push({ type: "res", id: requestId, ok: true, payload: buildAcceptedAgentPayload(workflow.accepted, pictures) });
   logger.info(events.accepted, { requestId, runId });
 
   queueMicrotask(async () => {

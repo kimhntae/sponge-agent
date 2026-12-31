@@ -618,3 +618,47 @@ describe("ProfileStore — 건넨 쓰기 실패 수 (T-1824)", () => {
     expect(store.getWriteErrorCount()).toBe(1);
   });
 });
+
+describe("ProfileStore — 마지막 실패 이유 (T-2403)", () => {
+  const read = (storePath: string) =>
+    JSON.parse(fs.readFileSync(storePath, "utf-8")) as Record<string, Record<string, unknown>>;
+
+  it("P1 실패마다 이유를 새로 쓰고, 성공해도 남기며, 새 인스턴스도 읽는다", async () => {
+    const { store, storePath } = makeTempStore();
+    store.markFailure("p1", "auth");
+    await vi.waitFor(() => expect(read(storePath)["p1"]).toMatchObject({ errorCount: 1, lastFailureReason: "auth" }));
+    store.markFailure("p1", "rate_limit");
+    await vi.waitFor(() => expect(read(storePath)["p1"]).toMatchObject({ errorCount: 2, lastFailureReason: "rate_limit" }));
+    store.markSucceeded("p1");
+    await vi.waitFor(() => expect(read(storePath)["p1"]).toMatchObject({ errorCount: 0, lastFailureReason: "rate_limit" }));
+    expect(store.isAvailable("p1")).toBe(true);
+    expect(new ProfileStore(storePath).getState("p1").lastFailureReason).toBe("rate_limit");
+    expect(read(storePath)).not.toHaveProperty("$version");
+  });
+
+  it("P1b 분류되지 않은 실패는 앞 이유를 지운다 — 칸 없음이 모름이다", async () => {
+    const { store, storePath } = makeTempStore();
+    store.markFailure("p1", "auth");
+    store.markFailure("p1", "unknown");
+    await vi.waitFor(() => expect(read(storePath)["p1"]).toMatchObject({ errorCount: 2 }));
+    expect(read(storePath)["p1"]).not.toHaveProperty("lastFailureReason");
+  });
+
+  it("P2·P3 이유 칸 없는 옛 파일은 그대로 읽히고, 실패를 더해도 다른 항목과 모르는 칸이 남는다", async () => {
+    const dir = makeTempDir("sponge-profile-store-");
+    const storePath = path.join(dir, "profiles.json");
+    const until = Date.now() + 3_600_000;
+    const old = { p1: { profileId: "p1", errorCount: 2, cooldownUntil: until, later: "kept" }, p2: { profileId: "p2", errorCount: 1 } };
+    fs.writeFileSync(storePath, JSON.stringify(old));
+    const logger = new InMemoryStructuredLogger();
+    const store = new ProfileStore(storePath, { cacheTtlMs: 0, logger });
+    expect(store.getState("p1")).toEqual(old.p1);
+    expect(store.isAvailable("p1")).toBe(false);
+    expect(logger.snapshot()).toEqual([]);
+
+    store.markFailure("p1", "auth");
+    await vi.waitFor(() => expect(read(storePath)["p1"]).toMatchObject({ errorCount: 3, lastFailureReason: "auth", later: "kept" }));
+    expect(read(storePath)["p2"]).toEqual(old.p2);
+    expect(fs.readdirSync(dir)).toEqual(["profiles.json"]);
+  });
+});

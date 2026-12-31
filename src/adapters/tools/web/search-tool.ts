@@ -26,6 +26,7 @@ import type {
   SearchExtraArg,
   SearchExtras,
   SearchOutcome,
+  StoredSearchKeys,
   WebSearchPayload,
 } from "./search-providers/index.js";
 import { errorMessage } from "../../../contracts/errors.js";
@@ -107,12 +108,16 @@ class WebSearcher {
     config: unknown,
     logger: StructuredLogger | undefined,
     enabledProviders: ReadonlySet<ProviderId>,
-    deps: { backends: readonly SearchBackend[]; cache: WebSearchCache; envKeys?: WebToolKeys },
+    deps: { backends: readonly SearchBackend[]; cache: WebSearchCache; envKeys?: WebToolKeys; storedKeys?: StoredSearchKeys },
   ) {
     this.logger = logger;
     this.backends = deps.backends;
     this.cache = deps.cache;
-    this.ctx = { enabledProviders, ...(deps.envKeys ? { envKeys: deps.envKeys } : {}) };
+    this.ctx = {
+      enabledProviders,
+      ...(deps.envKeys ? { envKeys: deps.envKeys } : {}),
+      ...(deps.storedKeys ? { storedKeys: deps.storedKeys } : {}),
+    };
 
     const parsed = parseWebSearchConfig(config);
     if (!parsed.ok) {
@@ -247,6 +252,7 @@ class WebSearcher {
           signal,
           logger: this.logger,
           ...(this.ctx.envKeys ? { envKeys: this.ctx.envKeys } : {}),
+          ...(this.ctx.storedKeys ? { storedKeys: this.ctx.storedKeys } : {}),
         });
       } catch (error) {
         outcome = { ok: false, reason: "bad_response", message: errorMessage(error) };
@@ -280,7 +286,7 @@ class WebSearcher {
   }
 }
 
-type WebSearchDeps = { backends: readonly SearchBackend[]; cache: WebSearchCache; envKeys?: WebToolKeys };
+type WebSearchDeps = { backends: readonly SearchBackend[]; cache: WebSearchCache; envKeys?: WebToolKeys; storedKeys?: StoredSearchKeys };
 
 /**
  * The tool and whether an assembly lists it, from one reading of the config. The tool exists even when it is off:

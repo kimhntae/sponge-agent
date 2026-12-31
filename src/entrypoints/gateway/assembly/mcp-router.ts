@@ -66,6 +66,7 @@ export async function assembleMcpAndRouter(
     | "dataLayoutPaths"
   > &
     Pick<ModelCatalog, "aliasMap" | "learnedContextWindows"> &
+    Partial<Pick<Foundation, "secretSources">> &
     Pick<State, "sandboxAvailability"> & {
       readonly profilesAccessor: Pick<ModelCatalog["profilesAccessor"], "maxOutputTokens">;
       readonly stderr: (text: string) => void;
@@ -87,6 +88,7 @@ export async function assembleMcpAndRouter(
     stderr,
     dataLayoutPaths,
     sandboxAvailability,
+    secretSources,
   } = deps;
 
   // Before the MCP server starts, so a refusal here leaves no open socket behind.
@@ -171,7 +173,7 @@ export async function assembleMcpAndRouter(
     // One per Gateway: a model that refused pictures gets text from then on, on every route (T-1870).
     pictureRefusals: new PictureRefusalMemory(),
     // No toolRegistry — sessionAwareExecute injects it per session
-  });
+  }, secretSources ? (id) => secretSources.provider(id) : undefined);
   // Checks the registration result, not key presence: a claudecode-only config is a valid provider config.
   if (router.providerCount === 0) {
     stderr(noProvidersWarning(locale));

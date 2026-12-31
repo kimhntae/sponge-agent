@@ -64,6 +64,11 @@ describe("claudeSandboxSettings", () => {
     expect(settings.sandbox.network.deniedDomains).toEqual(["127.0.0.1:4317", "[::1]:4317"]);
   });
 
+  it("T-2361 MCP 서버 포트도 빼지 않고 deniedDomains 에 든다", () => {
+    const settings: Record<string, any> = claudeSandboxSettings({ ...spec, denyOutboundPorts: [4317, 4318], denyOutboundNetwork: false, denyUnlinkPaths: [], denyUnlinkRoots: [], broadWrite: null, narrowRead: null }, true);
+    expect(settings.sandbox.network.deniedDomains).toEqual(["127.0.0.1:4317", "[::1]:4317", "127.0.0.1:4318", "[::1]:4318"]);
+  });
+
   it("PM-27 R-2 조종 포트까지 목록의 포트마다 deniedDomains 두 줄 — 목록 순서대로", () => {
     const settings: Record<string, any> = claudeSandboxSettings({ ...spec, denyOutboundPorts: [4317, 51001, 51002], denyOutboundNetwork: false, denyUnlinkPaths: [], denyUnlinkRoots: [], broadWrite: null, narrowRead: null }, true);
     expect(settings.sandbox.network.deniedDomains).toEqual([

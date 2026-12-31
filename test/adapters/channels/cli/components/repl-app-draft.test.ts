@@ -569,3 +569,81 @@ describe("ReplApp — 입력 줄은 글자 묶음 단위로 고친다 (T-2380)",
     expect(current.onSendMessage.mock.calls.map(([text]) => text)).toEqual(["a👨\u200D👩\u200D👧b"]);
   });
 });
+
+describe("ReplApp — 창이 키를 쥔 동안의 입력 줄 (T-2405)", () => {
+  const MODELS = [{ profileId: "p/alpha", provider: "p", model: "alpha-model", isDefault: true }];
+  const ESC = "\u001b";
+  let current: Mounted | null = null;
+  const start = async () => {
+    current = mount(30);
+    await sleep(120);
+    return current;
+  };
+  afterEach(() => {
+    current?.app.unmount();
+    current = null;
+  });
+  const openPicker = async (m: Mounted) => {
+    m.emitter.emit("modelsReceived", MODELS, true);
+    await vi.waitFor(() => expect(onScreen(m, "alpha-model (p)")).toBe(true));
+    await m.app.waitUntilRenderFlush();
+  };
+
+  it.each([
+    ["본문의 공백", 3],
+    ["줄 끝", 0],
+    ["글자", 4],
+  ])("S1·S2 커서가 %s 위여도 초안이 그대로 그려진다", async (_name, lefts) => {
+    const m = await start();
+    await m.press("ab cd", ...Array.from({ length: lefts }, () => LEFT));
+    await openPicker(m);
+    expect(draftOnScreen(m)).toEqual(["❯ ab cd"]);
+  });
+
+  // Under a picker the input box is one row, the one the cursor is on.
+  it.each([
+    ["S3 빈 이어짐 줄", "a\n\nb", 2, ["❯ a", "", "  b"], [""]],
+    ["S6 둘째 줄의 공백", "a\ncd ef", 3, ["❯ a", "  cd ef"], ["  cd ef"]],
+  ])("%s 에 커서가 있어도 그 행이 그대로고, 닫으면 초안이 돌아온다", async (_name, draft, lefts, whole, under) => {
+    const m = await start();
+    await m.paste(draft);
+    await m.press(...Array.from({ length: lefts }, () => LEFT));
+    expect(draftOnScreen(m)).toEqual(whole);
+    await openPicker(m);
+    expect(draftOnScreen(m)).toEqual(under);
+    await m.press(ESC);
+    await vi.waitFor(() => expect(draftOnScreen(m)).toEqual(whole));
+  });
+
+  it("S4 빈 초안의 행이 그대로다", async () => {
+    const m = await start();
+    expect(draftOnScreen(m)).toEqual(["❯"]);
+    await openPicker(m);
+    expect(draftOnScreen(m)).toEqual(["❯"]);
+  });
+
+  it("S5 창이 떠 있으면 커서 칸이 없고, 닫으면 돌아온다", async () => {
+    const ink = createRequire(import.meta.resolve("ink"));
+    const { default: chalk } = await import(pathToFileURL(ink.resolve("chalk")).href) as { default: { level: number } };
+    const level = chalk.level;
+    chalk.level = 3;
+    try {
+      const m = await start();
+      await m.press("ab cd", LEFT, LEFT, LEFT);
+      const opened = m.written().length;
+      await openPicker(m);
+      // eslint-disable-next-line no-control-regex
+      const plain = (text: string) => text.replace(/\u001b\[[0-9;]*m/gu, "");
+      const drawn = m.written().slice(opened).split("\n").filter((row) => plain(row).includes("❯")).at(-1)!;
+      expect(plain(drawn)).toContain("ab cd");
+      expect(drawn).not.toContain("\u001b[7m");
+      const closed = m.written().length;
+      await m.press(ESC);
+      // eslint-disable-next-line no-control-regex
+      await vi.waitFor(() => expect([...m.written().slice(closed).matchAll(/\u001b\[7m(.*?)\u001b\[27m/gu)].at(-1)?.[1]).toBe(" "));
+      expect(draftOnScreen(m)).toEqual(["❯ ab cd"]);
+    } finally {
+      chalk.level = level;
+    }
+  });
+});

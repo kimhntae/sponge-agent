@@ -16,6 +16,7 @@ import type { SkillLoader } from "../../../../src/platform/skills/loader.js";
 import type { SkillEntry } from "../../../../src/contracts/skills/types.js";
 import type { StructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import { toolRegistryForTest } from "../../../helpers/test-tool-registry.js";
+import { seedDraft } from "../../../helpers/skill-draft-seed.js";
 
 const newSkillViewToolRegistry = (...args: Parameters<typeof createSkillViewTool>) =>
   toolRegistryForTest([createSkillViewTool(...args)]);
@@ -319,7 +320,7 @@ describe("꺼진 내장 스킬 — skill_view 와 skill_status 가 같은 말을
           fs.mkdirSync(dir, { recursive: true });
           fs.writeFileSync(path.join(dir, "SKILL.md"), md(name, extra));
         },
-        draft: (name) => void store.writeDraft(skillsRoot, name, md(name)),
+        draft: (name) => void seedDraft(skillsRoot, name, md(name)),
         view: (name) => tools.executeTool("skill_view", { name }, SIGNAL),
         status: (name) => tools.executeTool("skill_status", { name }, SIGNAL),
       });

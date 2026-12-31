@@ -55,6 +55,7 @@ describe("예약 실행 — 개인 기억 쓰기 carve-out 이름 (CB-07)", () =
       spongeDataDir: viaLink(f.dataDir),
       trust: "deferred-owner",
       gatewayPort: null,
+      mcpPort: null,
       bypassOn: false,
       guideDir: null,
       bundledSkillsDir: null,

@@ -11,19 +11,22 @@ type Props = {
   telegramToken: string;
   /** Whether the config file's token is kept as-is */
   tokenKept: boolean;
+  /** The kept token is stored but cannot be read now. */
+  tokenUnreadable?: boolean;
   onToggleTelegram: () => void;
   onSetToken: (token: string) => void;
   onNext: () => void;
   onPrev: () => void;
   error: string | null;
   attempted: boolean;
-  text: Pick<SetupText, "channel" | "keptSecret" | "typing" | "notSet" | "editHint">;
+  text: Pick<SetupText, "channel" | "keptSecret" | "keptUnreadable" | "typing" | "notSet" | "editHint">;
 };
 
 export function ChannelStep({
   telegramEnabled,
   telegramToken,
   tokenKept,
+  tokenUnreadable = false,
   onToggleTelegram,
   onSetToken,
   onNext,
@@ -97,7 +100,7 @@ export function ChannelStep({
               </>
             ) : (
               <Text dimColor>
-                {text.channel.tokenLabel} {tokenKept ? text.keptSecret : maskedToken || text.notSet}{" "}
+                {text.channel.tokenLabel} {tokenKept ? (tokenUnreadable ? text.keptUnreadable : text.keptSecret) : maskedToken || text.notSet}{" "}
                 <Text color={COLOR.brand}>{text.editHint}</Text>
               </Text>
             )}

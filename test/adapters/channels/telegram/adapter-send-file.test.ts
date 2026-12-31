@@ -2,18 +2,27 @@
  * T-1863 — the adapter's two file sends: a live run's (`sendFileForRun`, through the renderer) and a scheduled result's
  * (`sendFileTo`, the chat and topic a session key names), plus the capability guards the assembly asks with.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import { chatIdToSessionKey } from "../../../../src/adapters/channels/telegram/session-key.js";
 import { hasConversationFileSender, hasRunFileSender } from "../../../../src/contracts/channels/capabilities.js";
 import type { OutgoingFile } from "../../../../src/contracts/channels/file-send.js";
+import { cleanupDir, makeTempDir } from "../../../helpers/temp-dir.js";
 import { mockApi } from "../../../helpers/telegram-grammy-mock.js";
 import { makeAdapter } from "../../../helpers/telegram-adapter-harness.js";
 
 vi.mock("grammy", async () => (await import("../../../helpers/telegram-grammy-mock.js")).grammyModule);
 
-const photo: OutgoingFile = { path: "/p/shot.jpg", name: "shot.jpg", kind: "photo" };
-const doc: OutgoingFile = { path: "/p/a.csv", name: "a.csv", kind: "document" };
+// The sender reads the file itself (T-2437), so the files are real.
+const dir = fs.realpathSync.native(makeTempDir("sponge-adapter-send-file-"));
+const photo: OutgoingFile = { path: path.join(dir, "shot.jpg"), name: "shot.jpg", kind: "photo" };
+const doc: OutgoingFile = { path: path.join(dir, "a.csv"), name: "a.csv", kind: "document" };
+beforeAll(() => {
+  for (const file of [photo, doc]) fs.writeFileSync(file.path, file.name);
+});
+afterAll(() => cleanupDir(dir));
 
 beforeEach(() => {
   vi.clearAllMocks();

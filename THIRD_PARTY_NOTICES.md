@@ -89,3 +89,6 @@ SOFTWARE.
 ## Dependencies
 
 sponge installs its npm dependencies from the registry; each keeps its own license, and none of them is copyleft.
+
+`clawpdf` (MIT, by the OpenClaw team) carries a WebAssembly build of [PDFium](https://pdfium.googlesource.com/pdfium/), the
+PDF engine of Chromium: BSD-style terms of the PDFium Authors, with Apache License 2.0 parts. `read_file` opens PDF files with it.

@@ -62,7 +62,7 @@ function setup(options: {
       shown.push(text);
     },
     sessionKey: () => KEY,
-    requestSkillNew: () => {},
+    requestSkillNew: () => true,
     refreshSkillCatalog: () => {},
     resumeSession,
     ...(tty

@@ -127,6 +127,7 @@ export function makeSharedZoneFixture(): SharedZoneFixture {
         spongeDataDir: dataDir,
         trust: options.trust ?? "live-owner",
         gatewayPort: null,
+        mcpPort: null,
         bypassOn: options.bypassOn ?? false,
         guideDir: options.guideDir ?? null,
         bundledSkillsDir: options.bundledSkillsDir ?? null,

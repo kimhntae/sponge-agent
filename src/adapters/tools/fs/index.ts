@@ -7,11 +7,14 @@ import { createDeleteFileTool } from "./delete-file-tool.js";
 import { createMoveFileTool } from "./move-file-tool.js";
 import type { Tool } from "../../../contracts/tools/registry.js";
 import type { DeclaredFileMoves } from "../../../contracts/projects/declared-moves.js";
+import type { PdfReader } from "../../../contracts/tools/pdf.js";
 import type { WalkToolOptions } from "./shared.js";
 
 export type FsToolsOptions = WalkToolOptions & {
   /** Told of every file `move_file` moved. Unset: a running skeleton check puts back what it took out of `archive/`. */
   readonly declaredMoves?: DeclaredFileMoves;
+  /** Opens a PDF for `read_file`. Unset: a reader whose time limits count wall time. */
+  readonly readPdf?: PdfReader;
 };
 
 /**
@@ -33,7 +36,7 @@ export function createFsTools(options: FsToolsOptions): Tool[] {
   return [
     createGlobTool(options),
     createGrepTool(options),
-    createReadFileTool(options.workingDir, options.logger),
+    createReadFileTool(options.workingDir, options.logger, options.readPdf),
     createWriteFileTool(options.workingDir, options.logger),
     createEditFileTool(options.workingDir, options.logger),
     createDeleteFileTool(options.workingDir, options.logger),

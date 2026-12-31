@@ -22,6 +22,14 @@
 import { homedir } from "node:os";
 import { mkdir } from "node:fs/promises";
 import { loadEnv } from "../../../platform/config/env.js";
+import { SecretSources } from "../../../platform/config/secret-sources.js";
+import { openStoredSecrets } from "../../../platform/secrets/open-stored-secrets.js";
+import { KEYCHAIN_TIMEOUT_MS, securityCommand, type RunSecurity } from "../../../platform/secrets/keychain-store.js";
+import type { StoredSecrets } from "../../../platform/secrets/stored-secrets.js";
+import { searchSecretName } from "../../../contracts/secrets/secret-name.js";
+import { KEYED_SEARCH_BACKENDS } from "../../../contracts/tools/web-config.js";
+import { configSecretNames } from "../../../contracts/config/config-secrets.js";
+import { parseSecretStoreSetting } from "../../../contracts/config/secrets-config.js";
 import { SinkStructuredLogger, type LogSink, type StructuredLogger } from "../../../platform/observability/structured-logger.js";
 import { FileLogSink } from "../../../platform/observability/file-log-sink.js";
 import { UsageAggregator } from "../../../platform/observability/usage.js";
@@ -75,6 +83,8 @@ export async function assembleFoundation(
      * Tests pass a recording sink to read what the assembly logged (the logger itself keeps nothing).
      */
     readonly logSink?: LogSink;
+    /** Runs the macOS `security` command. Unset in production; tests pass a stand-in, never the real keychain. */
+    readonly runSecurity?: RunSecurity;
   },
 ) {
   // The data folder is located once per process, here; every path under it (the config file, the log, the pid file,
@@ -144,7 +154,19 @@ export async function assembleFoundation(
   }
 
   // Built only from a config that read cleanly (or no file): never from a corrupt one read as `{}`.
-  const env = await loadEnv(configSnapshot.raw);
+  // The stored secrets are asked together: a locked keychain holds each lookup until its time limit, and the start should
+  // wait that long once. What cannot be read turns off only what needs it.
+  const storedSecrets = openStoredSecrets({
+    layout: dataLayoutPaths,
+    runSecurity: host.runSecurity ?? securityCommand(KEYCHAIN_TIMEOUT_MS),
+    logger: logger.child({ component: "secrets" }),
+  });
+  const secretSources = new SecretSources(configSnapshot.raw, storedSecrets);
+  const [env] = await Promise.all([
+    loadEnv(configSnapshot.raw, storedSecrets),
+    ...KEYED_SEARCH_BACKENDS.map((backend) => storedSecrets.read(searchSecretName(backend.id))),
+  ]);
+  logSecretPlaces({ config: configSnapshot.raw, storedSecrets, logger });
 
   if (env.disabledByConfig?.length) {
     logger.info("env.provider_disabled_by_config", { providers: env.disabledByConfig });
@@ -238,6 +260,8 @@ export async function assembleFoundation(
     logger,
     getLogWriteErrors,
     logWriteFailures,
+    storedSecrets,
+    secretSources,
     spongeConfig,
     locale,
     injectionScan,
@@ -254,6 +278,41 @@ export async function assembleFoundation(
     wakeSignal,
     networkSignal,
   };
+}
+
+/** Once per start: values in a plain-text file, config keys that are not used, and a wrong `secrets.store`. Names only. */
+function logSecretPlaces(deps: {
+  readonly config: Readonly<Record<string, unknown>>;
+  readonly storedSecrets: StoredSecrets;
+  readonly logger: StructuredLogger;
+}): void {
+  const { config, storedSecrets, logger } = deps;
+  if (parseSecretStoreSetting(config, process.platform).invalid) {
+    logger.warn("secrets.store_setting_invalid", {
+      message: "secrets.store in sponge.config.json is not usable here; new secrets go to the default place.",
+    });
+  }
+  const list = storedSecrets.entries();
+  if (list.kind !== "ok") return;
+  const inFile = list.entries.filter((entry) => entry.place === "file").map((entry) => entry.name);
+  if (inFile.length > 0) {
+    logger.warn("secrets.kept_in_file", { names: inFile, message: "These secrets are kept in a file without encryption." });
+  }
+  const listed = new Set(list.entries.map((entry) => entry.name));
+  const plain = configSecretNames(config).filter((name) => !listed.has(name));
+  if (plain.length > 0) {
+    logger.warn("secrets.config_value_plain", {
+      names: plain,
+      message: "sponge.config.json holds these keys in plain text. Run `sponge setup` to move them to the secret store.",
+    });
+  }
+  const unused = configSecretNames(config).filter((name) => storedSecrets.peek(name) === "found");
+  if (unused.length > 0) {
+    logger.warn("secrets.config_value_unused", {
+      names: unused,
+      message: "sponge.config.json still holds these keys in plain text; the stored ones are used.",
+    });
+  }
 }
 
 export type Foundation = Awaited<ReturnType<typeof assembleFoundation>>;

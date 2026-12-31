@@ -11,6 +11,9 @@
  *   such a run may still arrive; it is dropped so a closed turn does not reopen as a fragment.
  * - **Ended runs**: the last 32 that ended here. A new window's `session.init` answer may name a run whose end
  *   already arrived (the end raced the answer); following it would open a turn that never closes.
+ * - **Answered**: the shown run's answer has arrived whole (its `assistant` event). A notice after it is about that
+ *   answer — another model gave it, it was cut off — and is marked `afterAnswer`, so the screen puts it below
+ *   (T-2428). The order the runtime sends says this for every kind; no list of kinds is kept here.
  * - **Skill drafts**: the drafts this window's own runs saved (T-1173), handed over once after that run's end so
  *   the turn closes first. Another window's or seat's run is not collected — the seat that started it asks.
  *
@@ -24,6 +27,9 @@ import type { NoticeOptions } from "../../../contracts/execution.js";
 import type { TranscriptLine } from "../../../contracts/gateway/transcript-line.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 import type { RunEndSummary } from "./renderer.js";
+
+/** `afterAnswer`: the run's whole answer came before this notice, so it reads below that answer. Absent otherwise. */
+export type RunNoticeOptions = NoticeOptions & { afterAnswer?: true };
 
 /** The client callbacks a run's events reach. */
 export type RunViewCallbacks = {
@@ -69,7 +75,7 @@ export type RunViewCallbacks = {
    * `options` passes on what the sender attached: the color to use and the tool-result lines that say
    * the same thing. Notices the client raises itself (connection loss) attach neither.
    */
-  onNotice?(kind: string, message: string, options?: NoticeOptions): void;
+  onNotice?(kind: string, message: string, options?: RunNoticeOptions): void;
   /**
    * This window's own run ended after saving skill drafts (T-1173): their names, each once, in save order.
    * Called right after `onRunEnd`. Not called for another window's or seat's run, nor for a run the
@@ -92,6 +98,8 @@ export class RunView {
   private readonly chunkBuffers = new Map<string, string>();
   private readonly ownRunIds = new Set<string>();
   private viewedRunId: string | undefined;
+  /** The run whose current attempt's answer has arrived whole. */
+  private answeredRunId: string | undefined;
   private readonly abandonedRunIds = new Set<string>();
   private readonly runSkillDrafts = new Map<string, string[]>();
   private readonly endedRunIds: string[] = [];
@@ -190,6 +198,7 @@ export class RunView {
         cb.onNotice?.(d.kind, d.message, {
           ...(d.severity ? { severity: d.severity } : {}),
           ...(d.toolResultText !== undefined ? { toolResultText: d.toolResultText } : {}),
+          ...(this.answeredRunId === runId ? { afterAnswer: true as const } : {}),
         });
         if (d.skillDraft && this.ownRunIds.has(runId)) {
           const names = this.runSkillDrafts.get(runId) ?? [];
@@ -247,6 +256,7 @@ export class RunView {
           cb.onChunk(d.text, d.text);
           this.chunkBuffers.set(runId, d.text);
         }
+        this.answeredRunId = runId;
         break;
       }
 
@@ -280,6 +290,7 @@ export class RunView {
         if (!d) { this.noteRejected(stream, runId); break; }
         if (d.phase !== "attempt.start" || d.attempt <= 1) break;
         this.chunkBuffers.set(runId, "");
+        if (this.answeredRunId === runId) this.answeredRunId = undefined;
         cb.onAttemptRestart?.(runId);
         break;
       }
@@ -316,6 +327,7 @@ export class RunView {
     this.endedRunIds.push(runId);
     if (this.endedRunIds.length > ENDED_RUNS_KEPT) this.endedRunIds.shift();
     if (this.viewedRunId === runId) this.viewedRunId = undefined;
+    if (this.answeredRunId === runId) this.answeredRunId = undefined;
     this.ownRunIds.delete(runId);
     this.abandonedRunIds.delete(runId);
     this.chunkBuffers.delete(runId);

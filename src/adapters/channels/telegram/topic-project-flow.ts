@@ -7,7 +7,7 @@
  * (`owner-command-handler.ts`) own one of these and forward to it; the creation itself and the inbox shown after
  * a switch stay theirs and come in through `TopicFlowPort`. Who may do any of it is the service's verdict.
  */
-import type { TurnPhotos } from "./held-turns.js";
+import type { TurnAttached } from "./held-turns.js";
 import { InlineKeyboard, type Api } from "grammy";
 import type { OwnerCommandAdmin, OwnerCommandCaller } from "../../../contracts/commands/owner-commands.js";
 import type { ProjectNameExtraction, ProjectNameExtractor } from "../../../contracts/projects/project-name.js";
@@ -85,7 +85,7 @@ export type UnboundTopicMessage = {
   readonly ownerVerified: boolean;
   readonly message: string;
   readonly incomingMessageId: number | undefined;
-  readonly photos?: TurnPhotos | undefined;
+  readonly attached?: TurnAttached | undefined;
   /** Forwarded, so not the owner's own words. */
   readonly forwarded: boolean;
 };
@@ -237,7 +237,7 @@ export class TelegramTopicProjectFlow {
       ownerVerified,
       isDirect,
       incomingMessageId: held.incomingMessageId,
-      photos: held.photos,
+      attached: held.attached,
       forwarded: held.forwarded,
     });
   }
@@ -373,7 +373,7 @@ export class TelegramTopicProjectFlow {
       await this.sayNotAnAnswer(input, ask.stage === "name" ? this.text.project.topicForwardedNotName : this.text.project.topicForwardedNotAnswer);
       return true;
     }
-    if (ask?.stage === "name" && input.photos === undefined) {
+    if (ask?.stage === "name" && input.attached === undefined) {
       await this.answerNameAsk(service, input);
       return true;
     }
@@ -408,7 +408,7 @@ export class TelegramTopicProjectFlow {
         ownerVerified: input.ownerVerified,
         isDirect: input.isDirect,
         incomingMessageId: input.incomingMessageId,
-        photos: input.photos,
+        attached: input.attached,
         forwarded: input.forwarded,
       });
       return true;
@@ -429,7 +429,7 @@ export class TelegramTopicProjectFlow {
     this.topics.hold(chatId, topicId, {
       message: input.message,
       incomingMessageId: input.incomingMessageId,
-      photos: input.photos,
+      attached: input.attached,
       forwarded: input.forwarded,
     });
     this.logger?.info("telegram.topic.pick_offered", { chatId, topicId, count: free.length, reclaimed });
@@ -454,7 +454,7 @@ export class TelegramTopicProjectFlow {
   /** Tells the owner that a forwarded message was not taken; the open question stays as it is. */
   private async sayNotAnAnswer(input: UnboundTopicMessage, line: string): Promise<void> {
     const place = destinationOf(input.chatId, input.topicId);
-    if (input.photos !== undefined) await this.sender.sendWithThread(place, this.text.photo.notKept);
+    if (input.attached !== undefined) await this.sender.sendWithThread(place, this.text[input.attached.kind].notKept);
     await this.sender.sendWithThread(place, line);
   }
 
@@ -478,8 +478,8 @@ export class TelegramTopicProjectFlow {
   private async offerCreate(service: OwnerCommandAdmin, input: UnboundTopicMessage): Promise<void> {
     const { chatId, topicId, caller } = input;
     const sendHere = (body: string) => this.sender.sendWithThread(destinationOf(chatId, topicId), body);
-    // The message's pictures are let go: they are not kept for the project that may follow.
-    if (input.photos !== undefined) await sendHere(this.text.photo.notKept);
+    // The message's pictures or file are let go: they are not kept for the project that may follow.
+    if (input.attached !== undefined) await sendHere(this.text[input.attached.kind].notKept);
     const refusal = service.admit(caller, "project.create", { bindingKey: telegramBindingKey(chatId, topicId) });
     if (refusal) {
       await sendHere(refusal.text);
@@ -568,7 +568,7 @@ export class TelegramTopicProjectFlow {
       ownerVerified: press.ownerVerified,
       message: held.message,
       incomingMessageId: held.incomingMessageId,
-      photos: held.photos,
+      attached: held.attached,
       forwarded: held.forwarded,
     });
   }
@@ -603,7 +603,7 @@ export class TelegramTopicProjectFlow {
   /** Reads a project name from the message. A missing extractor or a failed call is logged and gives `failed`. */
   private async extractName(input: UnboundTopicMessage): Promise<ProjectNameExtraction> {
     const { chatId, topicId } = input;
-    // Pictures without a caption: there is nothing to read a name from.
+    // Pictures or a file without a caption: there is nothing to read a name from.
     if (input.message === "") return { kind: "none" };
     const found: ProjectNameExtraction = this.extractProjectName
       ? await this.extractProjectName.extract(input.message)

@@ -5,6 +5,7 @@ import { isTerminalRunStatus, type ToolCall } from "./run-store.js";
 import type { HookRegistry } from "../hooks/hook-registry.js";
 import type { RuntimeStream, PayloadFor } from "../../contracts/runtime-events.js";
 import type { AttemptCutOff, ToolCutOff } from "../../contracts/execution.js";
+import type { FailoverReason } from "../../core/models/failover.js";
 import { toolOutputRef } from "../../core/sessions/tool-output-ref.js";
 
 function nowIso(): string {
@@ -107,12 +108,20 @@ export class AgentRunLifecycle {
     });
   }
 
-  attemptErrored(record: RunRecord, params: { attempt: number; model: string; message: string }): void {
+  /**
+   * `reason` is what the run does with the failure — the failover class, or the cut-off code of an answer that was
+   * not whole — so this line names the same value as the run's later log lines. It is logged only (T-2446).
+   */
+  attemptErrored(
+    record: RunRecord,
+    params: { attempt: number; model: string; message: string; reason: FailoverReason | AttemptCutOff },
+  ): void {
     this.logger?.warn("agent.run.attempt_error", {
       runId: record.runId,
       attempt: params.attempt,
       model: params.model,
       message: params.message,
+      reason: params.reason,
     });
     this.emit(record, "lifecycle", {
       phase: "attempt.error",
@@ -220,6 +229,8 @@ export class AgentRunLifecycle {
       lastTextStart?: number | undefined;
       contextOccupiedTokens?: number;
       cutOff?: AttemptCutOff | undefined;
+      /** Whether `model` ran in place of the one the run was meant for; sent only when true (T-2408). */
+      substituted?: boolean | undefined;
       /** This run's cache tokens as the provider reported them; absent means not reported (never 0 by default). */
       cacheReadTokens?: number | undefined;
       cacheWriteTokens?: number | undefined;
@@ -273,6 +284,7 @@ export class AgentRunLifecycle {
       phase: "complete",
       attempt: params.attempt,
       model: params.model,
+      ...(params.substituted === true ? { substituted: true } : {}),
       sessionTotalInput: sessionAfterRun?.usage.totalInputTokens ?? 0,
       sessionTotalOutput: sessionAfterRun?.usage.totalOutputTokens ?? 0,
       sessionTotalCacheRead: sessionAfterRun?.usage.totalCacheReadTokens ?? 0,

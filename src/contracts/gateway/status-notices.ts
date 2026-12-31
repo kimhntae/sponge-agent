@@ -28,6 +28,12 @@ export const STATUS_NOTICE_ID = {
   newerFormat: "newerFormat",
   /** This Gateway could not read its own build identity, so a changed checkout is not picked up (T-1910). */
   buildIdentity: "buildIdentity",
+  /** Stored secrets that cannot be read right now, or the list of them (T-2430). */
+  secretsUnreadable: "secretsUnreadable",
+  /** Secrets listed as stored whose place holds no value. */
+  secretsMissing: "secretsMissing",
+  /** Keys left in the config file in plain text while the stored ones are used. */
+  secretsConfigUnused: "secretsConfigUnused",
   /** Gateway log lines that could not be written. */
   gatewayLog: "gatewayLog",
   /** Conversation-record lines that could not be written. */

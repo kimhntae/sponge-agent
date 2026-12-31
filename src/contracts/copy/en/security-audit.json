@@ -3,8 +3,16 @@
   "nonLoopbackBindFixWithToken": "Ensure the auth token is strong and the port is firewalled; remote clients must present the token.",
   "nonLoopbackBindFixWithoutToken": "Bind to 127.0.0.1 (default) or set gateway.authToken — without a token, a non-loopback bind exposes secrets and RPCs to the local network.",
   "plainSecret": "Plain-text credential ({{patternName}}) detected in config",
-  "plainSecretFix": "The config file is where keys and tokens belong. Keep {{configPath}} readable only by you (mode 600), and leave it out of backups and anything you share.",
+  "plainSecretFix": "Running `sponge setup` again moves provider, Telegram and search keys to the secret store and removes them from the config file. Until then, and for any other value, keep {{configPath}} readable only by you (mode 600), and leave it out of backups and anything you share.",
   "plainSecretExposedFix": "First run: chmod 600 {{configPath}}. If someone may already have read it, issue a new key or token.",
+  "secretsInFile": "Secrets are stored in a file without encryption: {{names}}",
+  "secretsInFileFix": "Any program running as this account can read the file. On macOS, set secrets.store to \"keychain\" in the config file and enter the values again to move them: sponge secret set <name>",
+  "secretsFilePermissions": "Other users can read or write the file of secrets ({{mode}}): {{path}}",
+  "secretsConfigPlain": "This key is not stored; the config file holds it in plain text: {{name}}",
+  "secretsConfigPlainFix": "Run `sponge setup` again: it stores the key and removes it from the config file: {{configPath}}",
+  "secretsConfigUnused": "These keys are stored, and the config file still holds them in plain text too: {{names}}",
+  "secretsConfigUnusedFix": "The stored values come first. Delete the keys from the config file: {{configPath}}",
+  "secretsUnreadable": "The list or the file of stored secrets could not be read, so it was not checked: {{path}}",
   "stateDirNotFound": "State directory not found: {{path}}",
   "stateDirSymlink": "State directory is a symlink: {{path}}",
   "stateDirSymlinkFix": "Use a real directory instead of a symlink for the sponge data directory",
@@ -29,6 +37,5 @@
   "noIssues": "No security issues found.",
   "summary": "Summary: {{critical}} critical · {{warning}} warning · {{info}} info",
   "criticalExit": "Exit code: 1 (critical findings present)",
-  "uncheckedExit": "Exit code: 2 (some checks could not be done)",
-  "fixFlagRenamed": "--fix does not fix anything — it only shows how to fix. Its new name is --how-to-fix."
+  "uncheckedExit": "Exit code: 2 (some checks could not be done)"
 }

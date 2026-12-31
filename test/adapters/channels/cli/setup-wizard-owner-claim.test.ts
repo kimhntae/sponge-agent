@@ -51,6 +51,8 @@ async function chooseYes(wizard: ClaimWizard) {
 
 async function toReview(wizard: ClaimWizard) {
   wizard.press(ENTER);
+  await wizard.see(wizard.text.secretPlace.title);
+  wizard.press(ENTER);
   await wizard.see(wizard.text.review.hint);
 }
 
@@ -160,7 +162,8 @@ describe("PM-31 설치 화면은 확인한 사람만 Telegram 소유자로 정�
       }
       wizard.press(ENTER);
       await vi.waitFor(() => expect(wizard.apply).toHaveBeenCalledTimes(1));
-      expect(wizard.savedTelegram()).toEqual({ enabled: true, botToken: FAKE_TOKEN, ownerId: ME.chatId });
+      expect(wizard.savedTelegram()).toEqual({ enabled: true, ownerId: ME.chatId });
+    expect(await wizard.stored.read("telegram.bot-token")).toEqual({ kind: "found", value: FAKE_TOKEN });
       for (const trace of ["Zebra", "zebra_user", code, nthCode(1), String(STRANGER.chatId), "ownerConfirmed"]) {
         expect(wizard.file()).not.toContain(trace);
       }
@@ -270,7 +273,8 @@ describe("확인 화면 (T-1806)", () => {
     expect(wizard.frame()).toContain(`(owner ID ${ME.chatId})`);
     wizard.press(ENTER);
     await vi.waitFor(() => expect(wizard.apply).toHaveBeenCalledTimes(1));
-    expect(wizard.savedTelegram()).toEqual({ enabled: true, botToken: FAKE_TOKEN, ownerId: ME.chatId });
+    expect(wizard.savedTelegram()).toEqual({ enabled: true, ownerId: ME.chatId });
+    expect(await wizard.stored.read("telegram.bot-token")).toEqual({ kind: "found", value: FAKE_TOKEN });
   });
 
   it("F5 PM-31 T-1847 W7 기다리는 화면의 링크와 코드는 같은 코드이고, 확인 동안 Gateway 를 멈췄을 때만 그 안내가 있다", async () => {
@@ -538,7 +542,8 @@ describe("저장값은 비교와 안내에만 쓴다 — 밀린 글 (T-1806)", (
     await toReview(second);
     second.press(ENTER);
     await vi.waitFor(() => expect(second.apply).toHaveBeenCalledTimes(1));
-    expect(second.savedTelegram()).toEqual({ enabled: true, botToken: FAKE_TOKEN, ownerId: ME.chatId });
+    expect(second.savedTelegram()).toEqual({ enabled: true, ownerId: ME.chatId });
+    expect(await second.stored.read("telegram.bot-token")).toEqual({ kind: "found", value: FAKE_TOKEN });
     await second.leave();
   });
 

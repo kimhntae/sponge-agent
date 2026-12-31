@@ -4,6 +4,7 @@
  *
  * CLI 자리의 run 은 같은 runtime 에 직접 넣는다 — CLI 가 `session.init` 으로 붙은 뒤 `chat.send` 한 것과 같은 자리·대화다.
  */
+import { CLI_OWNER_COMMANDS } from "../../../../src/adapters/channels/cli/builtin-commands.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { TelegramChannelAdapter } from "../../../../src/adapters/channels/telegram/adapter.js";
 import { chatIdToSessionKey } from "../../../../src/adapters/channels/telegram/session-key.js";
@@ -46,6 +47,7 @@ function world() {
 function adapterOver(w: ReturnType<typeof world>, execute: AttemptExecutor = done) {
   const submitSpy = vi.spyOn(w.pipeline, "submit");
   const adapter = new TelegramChannelAdapter({
+    cliCommands: CLI_OWNER_COMMANDS,
     token: "bot-test-token",
     screenInbound: bindInboundScreen(undefined),
     locale: "ko",

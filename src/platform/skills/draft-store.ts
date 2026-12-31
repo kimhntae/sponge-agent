@@ -7,8 +7,8 @@
  * only into `.pending/`, and since `SkillLoader` never scans dot-prefixed directories, **a draft cannot
  * enter the catalog before approval**. Only the user command (`/skills approve`) activates it.
  *
- * Paths are not built here. `core/skills/skill-paths.ts` owns them. Rebuilding them here could make
- * the path the policy (path declarer) checked differ from the path actually written.
+ * Paths are not built here. `core/skills/skill-paths.ts` owns them. A draft is written to the very path the policy
+ * judged, which the tool hands over (`writeDraft`).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -16,6 +16,7 @@ import type { ApprovalManifest, SkillApprovalsLocator } from "../../contracts/sk
 import { manifestOfRead, readApprovalRecord, type ApprovalRecordRead } from "./approval-state.js";
 import { writeFileAtomic } from "../fs/atomic.js";
 import { isNotFound } from "../fs/errors.js";
+import { linkFreeAccess } from "../fs/link-free-path.js";
 import { hasErrorCode } from "../../contracts/errors.js";
 import {
   isValidSkillName,
@@ -152,12 +153,19 @@ export class SkillDraftStore {
   /**
    * Writes a draft. An existing draft with the same name is overwritten; rewriting is a normal flow
    * (both `skill_update` and the model revising a draft and writing it again come through here).
+   *
+   * `draftFile` is the real path the policy judged for this draft, not one built here: the folders on the way may have
+   * become links since, and a path built again would follow them (T-2437, spec PM-06·PM-19). Each step runs below a
+   * folder opened without passing a link, so such a write fails and lands nowhere.
    */
-  writeDraft(skillsRoot: string, name: string, content: string): DraftStoreResult<void> {
+  async writeDraft(name: string, draftFile: string, content: string): Promise<DraftStoreResult<void>> {
     if (!isValidSkillName(name)) return err(`invalid skill name: ${name}`);
-    const dir = skillDirIn(skillsRoot, "pending", name);
+    const folder = path.dirname(draftFile);
     try {
-      writeFileAtomic(path.join(dir, "SKILL.md"), content);
+      const links = await linkFreeAccess();
+      // Owner-only, as `writeFileAtomic` makes them: it finds the folder already there and makes none itself.
+      await links.makeFolders(folder, 0o700);
+      await links.inFolder(folder, async (opened) => writeFileAtomic(path.join(opened, path.basename(draftFile)), content));
       return ok(undefined);
     } catch (error) {
       return err(`draft write failed: ${String(error)}`);

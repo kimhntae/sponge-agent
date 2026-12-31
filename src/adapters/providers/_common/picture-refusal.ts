@@ -127,7 +127,8 @@ function loggedText(text: string): string {
   return maskCredentials(text).masked.slice(0, LOGGED_TEXT_MAX);
 }
 
-function hasStatus(error: unknown, status: number): boolean {
+/** Whether a thrown SDK error carries this HTTP status. */
+export function hasStatus(error: unknown, status: number): boolean {
   if (typeof error !== "object" || error === null) return false;
   return (error as { status?: unknown }).status === status;
 }

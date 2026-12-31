@@ -17,7 +17,7 @@ const RAW = '401 {"type":"error","error":{"type":"authentication_error","message
 const http = (status: number, message = `HTTP ${status} raw-body`) => Object.assign(new Error(message), { status });
 const refused = () => http(401, RAW);
 
-async function runWith(models: string[], failures: Record<string, () => Error>, locale: "ko" | "en" = "ko", maxAttempts = models.length) {
+async function runWith(models: string[], failures: Record<string, () => Error>, locale: "ko" | "en" = "ko", maxAttempts = models.length, storedNames: readonly string[] = []) {
   const cooled: { id: string; reason: string }[] = [];
   const profileStore = {
     sortByAvailability: (ids: string[]) => [...ids],
@@ -26,7 +26,7 @@ async function runWith(models: string[], failures: Record<string, () => Error>, 
     isAvailable: vi.fn().mockReturnValue(true),
   } as unknown as ProfileStore;
   const logger = new InMemoryStructuredLogger();
-  const runtime = new SpongeAgentRuntime({ sessionStore: new InMemorySessionStore(), locale, logger, profileStore });
+  const runtime = new SpongeAgentRuntime({ sessionStore: new InMemorySessionStore(), locale, logger, profileStore, isSecretStored: (name) => storedNames.includes(name) });
   const events: RuntimeEvent[] = [];
   runtime.onEvent((event) => events.push(event));
   const { runId } = runtime.run({
@@ -96,6 +96,16 @@ describe("SpongeAgentRuntime — 인증 실패의 안내 (T-2119)", () => {
     expect(first).toContain("sponge setup");
     expect(second).toContain(`${GEMINI} (rate_limit) → ${SONNET} (auth)`);
     for (const raw of ["raw-body", "authentication_error", "{"]) expect(run.message).not.toContain(raw);
+  });
+
+  it.each(["ko", "en"] as const)("N6~N8 보관한 키가 거절되면 끝난 run 은 sponge secret set 을 말한다 (%s)", async (locale) => {
+    const command = "sponge secret set provider.anthropic";
+    const ended = await runWith([SONNET], { [SONNET]: refused }, locale, 1, ["provider.anthropic"]);
+    expect(ended.message).toContain(command);
+    expect(ended.message).not.toContain("sponge setup");
+    const other = await runWith([SONNET], { [SONNET]: refused }, locale, 1, ["provider.google"]);
+    expect(other.message).toContain("sponge setup");
+    expect(other.message).not.toContain("sponge secret");
   });
 
   it("R6 끝낸 것이 다른 종류면 지금의 후보 요약이다", async () => {

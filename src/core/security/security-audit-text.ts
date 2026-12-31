@@ -20,12 +20,20 @@ function build(locale: Locale) {
     /** Only the detected pattern's name goes in — never the secret itself (`SecurityFinding.message`). */
     plainSecret: (patternName: string): string => fillTemplate(c.plainSecret, { patternName }),
     /**
-     * The same advice for a key and a bot token: the config file is where they belong. It does not suggest the
+     * The same advice for a key and a bot token: `sponge setup` moves them to the secret store. It does not suggest the
      * environment — a Gateway run as an OS service would lose the key, and a key in the shell profile reaches the
      * children of every shell (T-2338). A file others can reach needs its permissions fixed and the secret replaced.
      */
     plainSecretFix: (configPath: string, exposed: boolean): string =>
       fillTemplate(exposed ? c.plainSecretExposedFix : c.plainSecretFix, { configPath }),
+    secretsInFile: (names: string): string => fillTemplate(c.secretsInFile, { names }),
+    secretsInFileFix: c.secretsInFileFix,
+    secretsFilePermissions: (mode: string, path: string): string => fillTemplate(c.secretsFilePermissions, { mode, path }),
+    secretsConfigPlain: (name: string): string => fillTemplate(c.secretsConfigPlain, { name }),
+    secretsConfigPlainFix: (configPath: string): string => fillTemplate(c.secretsConfigPlainFix, { configPath }),
+    secretsConfigUnused: (names: string): string => fillTemplate(c.secretsConfigUnused, { names }),
+    secretsConfigUnusedFix: (configPath: string): string => fillTemplate(c.secretsConfigUnusedFix, { configPath }),
+    secretsUnreadable: (path: string): string => fillTemplate(c.secretsUnreadable, { path }),
     stateDirNotFound: (path: string): string => fillTemplate(c.stateDirNotFound, { path }),
     stateDirSymlink: (path: string): string => fillTemplate(c.stateDirSymlink, { path }),
     stateDirSymlinkFix: c.stateDirSymlinkFix,
@@ -59,8 +67,6 @@ function build(locale: Locale) {
       fillTemplate(c.summary, { critical: String(critical), warning: String(warning), info: String(info) }),
     criticalExit: c.criticalExit,
     uncheckedExit: c.uncheckedExit,
-    /** Said on stderr when the old flag name is used. */
-    fixFlagRenamed: c.fixFlagRenamed,
   };
 }
 

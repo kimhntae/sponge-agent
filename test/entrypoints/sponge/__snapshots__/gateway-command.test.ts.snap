@@ -46,7 +46,7 @@ exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 install Linux 성공 1`]
   · 상시 모드입니다 — CLI를 닫아도 Gateway가 꺼지지 않습니다.
   · 비정상 종료 시 OS가 되살립니다. \`sponge gateway stop\`으로 끈 것은 되살리지 않습니다. 설정 오류로 뜨지 못하면 Linux는 되살리지 않고 macOS는 1분에 한 번만 다시 시도합니다.
   · 로그인 없이 부팅 시 시작하려면 \`loginctl enable-linger $USER\`를 한 번 실행하세요.
-  · API 키는 서비스에 전달되지 않습니다. \`sponge setup\`이 저장한 /home/u/.sponge/config/sponge.config.json의 키만 쓰입니다.
+  · API 키는 서비스에 전달되지 않습니다. \`sponge setup\`이나 \`sponge secret set\`으로 보관한 키와 /home/u/.sponge/config/sponge.config.json에 남은 키만 쓰입니다.
   · 부트 실패 로그: /home/u/.sponge/logs/daemon.log
   · node 경로(nvm 등)나 설치 위치가 바뀌거나 sponge를 업데이트하면 \`sponge gateway install\`을 다시 실행해 서비스 정의를 갱신하세요.
 ",
@@ -65,7 +65,7 @@ exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 install macOS 성공 1`]
   · 상시 모드입니다 — CLI를 닫아도 Gateway가 꺼지지 않습니다.
   · 비정상 종료 시 OS가 되살립니다. \`sponge gateway stop\`으로 끈 것은 되살리지 않습니다. 설정 오류로 뜨지 못하면 Linux는 되살리지 않고 macOS는 1분에 한 번만 다시 시도합니다.
   · macOS는 로그인 시 자동 시작됩니다 (LaunchAgent — 부팅 후 로그인 전에는 뜨지 않음).
-  · API 키는 서비스에 전달되지 않습니다. \`sponge setup\`이 저장한 /home/u/.sponge/config/sponge.config.json의 키만 쓰입니다.
+  · API 키는 서비스에 전달되지 않습니다. \`sponge setup\`이나 \`sponge secret set\`으로 보관한 키와 /home/u/.sponge/config/sponge.config.json에 남은 키만 쓰입니다.
   · 부트 실패 로그: /home/u/.sponge/logs/daemon.log
   · node 경로(nvm 등)나 설치 위치가 바뀌거나 sponge를 업데이트하면 \`sponge gateway install\`을 다시 실행해 서비스 정의를 갱신하세요.
 ",
@@ -107,7 +107,7 @@ exports[`S-84 D7 gateway 명령 출력 골든 > S-84 D7 install 실행 중인 �
   · 상시 모드입니다 — CLI를 닫아도 Gateway가 꺼지지 않습니다.
   · 비정상 종료 시 OS가 되살립니다. \`sponge gateway stop\`으로 끈 것은 되살리지 않습니다. 설정 오류로 뜨지 못하면 Linux는 되살리지 않고 macOS는 1분에 한 번만 다시 시도합니다.
   · macOS는 로그인 시 자동 시작됩니다 (LaunchAgent — 부팅 후 로그인 전에는 뜨지 않음).
-  · API 키는 서비스에 전달되지 않습니다. \`sponge setup\`이 저장한 /home/u/.sponge/config/sponge.config.json의 키만 쓰입니다.
+  · API 키는 서비스에 전달되지 않습니다. \`sponge setup\`이나 \`sponge secret set\`으로 보관한 키와 /home/u/.sponge/config/sponge.config.json에 남은 키만 쓰입니다.
   · 부트 실패 로그: /home/u/.sponge/logs/daemon.log
   · node 경로(nvm 등)나 설치 위치가 바뀌거나 sponge를 업데이트하면 \`sponge gateway install\`을 다시 실행해 서비스 정의를 갱신하세요.
 ",

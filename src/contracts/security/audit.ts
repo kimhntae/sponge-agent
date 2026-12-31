@@ -11,6 +11,8 @@ export const UNCHECKED_CHECK_ID = {
   path: "fs.path-unreadable",
   /** A hook file, or the hooks folder, could not be read. */
   hook: "hook.unreadable",
+  /** The list or the file of stored secrets could not be read. */
+  secrets: "secrets.unreadable",
 } as const;
 
 /** The check ids that say other users can reach the config file. The secrets in it are graded by them. */

@@ -115,6 +115,19 @@ describe("buildSeatbeltProfile", () => {
     expect([...lines.slice(0, at - 1), ...lines.slice(at + 5)].join("\n")).toBe(gatewayOnly);
     expect(gatewayOnly).not.toContain("browser control ports");
   });
+
+  it("PM-14 T-2361 Gateway 뒤의 포트 묶음은 설명 한 줄이 MCP 서버와 조종 포트를 함께 적고, Gateway 만이면 없다", () => {
+    const base = { ...spec, denyOutboundNetwork: false, denyUnlinkPaths: [], denyUnlinkRoots: [], broadWrite: null, narrowRead: null };
+    const lines = buildSeatbeltProfile({ ...base, denyOutboundPorts: [4317, 4318, 51001] }).split("\n");
+    expect(lines.filter((line) => line.startsWith("(deny network-outbound (remote tcp"))).toEqual(
+      [4317, 4318, 51001].map((p) => `(deny network-outbound (remote tcp "localhost:${p}"))`),
+    );
+    const named = lines.filter((line) => line.includes("MCP server") || line.includes("browser control ports"));
+    expect(named).toHaveLength(1);
+    expect(named[0]).toContain("MCP server");
+    expect(named[0]).toContain("browser control ports");
+    expect(buildSeatbeltProfile({ ...base, denyOutboundPorts: [4317] })).not.toContain("MCP server");
+  });
 });
 
 /**

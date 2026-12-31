@@ -7,11 +7,17 @@
  * skill that is off, lacks a requirement or is replaced by another tier, and those are the ones whose reason the owner
  * needs. Whether a skill is really used stays the loader's verdict (`SkillLoader.selectEligible`).
  */
-import type { BuiltinSkillAdmin, BuiltinSkillItem, BuiltinSkillSwitched } from "../../contracts/skills/builtin-admin.js";
+import type {
+  BuiltinSkillAdmin,
+  BuiltinSkillItem,
+  BuiltinSkillSwitched,
+  UnusedBuiltin,
+} from "../../contracts/skills/builtin-admin.js";
 import type { SkillServiceResult } from "../../contracts/skills/draft-admin.js";
 import type { SkillEntry } from "../../contracts/skills/types.js";
+import { listedAsUnused } from "../../core/skills/builtin-skill-report.js";
 import { bareToolName, renderToolNames } from "../../core/tools/tool-name-placeholder.js";
-import { getMissingBins, getMissingEnvs } from "../../platform/skills/gate.js";
+import { getMissingNames } from "../../platform/skills/gate.js";
 import type { SkillLoader } from "../../platform/skills/loader.js";
 
 export type BuiltinSkillServiceOptions = {
@@ -28,14 +34,23 @@ export class BuiltinSkillService implements BuiltinSkillAdmin {
   constructor(private readonly options: BuiltinSkillServiceOptions) {}
 
   async list(sessionKey: string): Promise<readonly BuiltinSkillItem[]> {
-    const { loader, skillsRootFor, disabledSkills } = this.options;
-    const projectSkillsDir = skillsRootFor(sessionKey);
-    const bundled = await loader.scanBundled();
-    const used = new Map(
-      (await loader.scanSkills(projectSkillsDir ? { projectSkillsDir } : undefined)).map((s) => [s.name, s.source]),
-    );
-    const disabled = await disabledSkills();
-    return bundled.map((skill) => itemOf(skill, !disabled.has(skill.name), used.get(skill.name)));
+    const bundled = await this.options.loader.scanBundled();
+    const winners = new Map((await this.winners(sessionKey)).map((skill) => [skill.name, skill]));
+    const disabled = await this.options.disabledSkills();
+    return bundled.map((skill) => itemOf(skill, !disabled.has(skill.name), winners.get(skill.name)));
+  }
+
+  async unused(sessionKey: string, name: string): Promise<UnusedBuiltin | undefined> {
+    const item = (await this.list(sessionKey)).find((skill) => skill.name === name);
+    if (item === undefined || !listedAsUnused(item)) return undefined;
+    if (item.shadowUnmet !== undefined) {
+      const shared = (await this.winners(sessionKey)).find((skill) => skill.name === name && skill.source === "user");
+      return shared && { dirPath: shared.dirPath, tier: "user", state: { enabled: true, ...item.shadowUnmet } };
+    }
+    const entry = (await this.options.loader.scanBundled()).find((skill) => skill.name === name);
+    if (entry === undefined) return undefined;
+    const { enabled, missingBins, missingEnvs } = item;
+    return { dirPath: entry.dirPath, tier: "bundled", state: { enabled, missingBins, missingEnvs } };
   }
 
   isTurnedOff(sessionKey: string, name: string): Promise<boolean> {
@@ -56,15 +71,27 @@ export class BuiltinSkillService implements BuiltinSkillAdmin {
     const item = (await this.list(sessionKey)).find((skill) => skill.name === name);
     return { ok: true, value: { ...item, name, enabled, changed } };
   }
+
+  /** The skill each name means in this session, before the eligibility gate. */
+  private winners(sessionKey: string): Promise<SkillEntry[]> {
+    const projectSkillsDir = this.options.skillsRootFor(sessionKey);
+    return this.options.loader.scanSkills(projectSkillsDir ? { projectSkillsDir } : undefined);
+  }
 }
 
-function itemOf(skill: SkillEntry, enabled: boolean, usedFrom: SkillEntry["source"] | undefined): BuiltinSkillItem {
+function itemOf(skill: SkillEntry, enabled: boolean, winner: SkillEntry | undefined): BuiltinSkillItem {
   return {
     name: skill.name,
     ...(skill.description ? { description: renderToolNames(skill.description, bareToolName) } : {}),
     enabled,
-    missingBins: getMissingBins(skill.metadata),
-    missingEnvs: getMissingEnvs(skill.metadata),
-    ...(usedFrom !== undefined && usedFrom !== "bundled" ? { shadowedBy: usedFrom } : {}),
+    ...getMissingNames(skill.metadata),
+    ...(winner === undefined ? {} : shadowOf(winner)),
   };
+}
+
+function shadowOf({ source, metadata }: SkillEntry): Pick<BuiltinSkillItem, "shadowedBy" | "shadowUnmet"> {
+  if (source === "bundled") return {};
+  const missing = getMissingNames(metadata);
+  const usable = missing.missingBins.length + missing.missingEnvs.length === 0;
+  return usable ? { shadowedBy: source } : { shadowedBy: source, shadowUnmet: missing };
 }

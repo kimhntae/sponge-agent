@@ -16,7 +16,7 @@ function local(iso: string): string {
 }
 
 const BASE: VisitLine = {
-  v: 2,
+  v: 3,
   at: AT,
   sessionKey: "project:alpha:cli:main",
   window: "anonymous",
@@ -33,6 +33,16 @@ describe("formatVisitLine", () => {
   it("H-06 막힘 줄 — 사유가 괄호로", () => {
     const line: VisitLine = { ...BASE, window: "login", run: "user", sessionKey: "", outcome: "blocked", reason: "other-site" };
     expect(formatVisitLine(line, LABELS)).toBe(`${local(AT)}  로그인 창(/browser login)·사용자  ⛔ 막힘(승인 없는 사이트)  ex.com/p`);
+  });
+
+  it.each([
+    ["ko", "⛔ 막힘(답 없음)"],
+    ["en", "(no answer)"],
+  ] as const)("T-1942 N5 %s 답 없음 줄은 거부 줄과 다른 사유를 보인다", (locale, shown) => {
+    const labels = ownerCommandText(locale).browser.visit;
+    const unanswered = formatVisitLine({ ...BASE, outcome: "blocked", reason: "no-answer" }, labels);
+    expect(unanswered).toContain(shown);
+    expect(unanswered).not.toBe(formatVisitLine({ ...BASE, outcome: "blocked", reason: "user-denied" }, labels));
   });
 
   it("H-06 81자 이상 주소는 80자로 줄인다", () => {

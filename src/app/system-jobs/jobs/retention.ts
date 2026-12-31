@@ -6,7 +6,7 @@
  * state root and every project's state folder and applies `RETENTION_RULES`
  * (`core/system-jobs/retention.ts` — what goes and why).
  *
- * It removes those files, point folders and day folders (browser steps, turn pictures) and drops those history lines, logging per rule and scope what went
+ * It removes those files, point folders and day folders (browser steps, turn pictures, received files) and drops those history lines, logging per rule and scope what went
  * (`system_jobs.retention.removed`, paths relative to the state folder). The first release ran a
  * remove-nothing report mode against real data first (TC-SJOB-09); that check is done, so the mode is gone.
  *
@@ -20,7 +20,7 @@
  */
 import path from "node:path";
 import type { SystemJob } from "../../../contracts/system-jobs/job.js";
-import { quarantinedFiles, type DataLayout } from "../../../core/config/data-layout.js";
+import { quarantinedFiles, type DataLayout, type ProjectStateLayout } from "../../../core/config/data-layout.js";
 import {
   isRetentionTarget,
   planDateFolderRemovals,
@@ -31,6 +31,7 @@ import {
   retentionCutoffMs,
   type RetentionFileEntry,
   type RetentionRule,
+  type RetentionTarget,
 } from "../../../core/system-jobs/retention.js";
 import { isSkeletonPointFolderName, skeletonPointFolderName } from "../../../platform/projects/skeleton-restore-point.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
@@ -72,6 +73,17 @@ export type RetentionJobDeps = {
   readonly logger?: StructuredLogger;
 };
 
+/** The rules that remove whole day folders, and the folder each looks in. */
+const DAY_FOLDERS = {
+  "browser-steps": (state) => state.browserStepsDir,
+  "turn-pictures": (state) => state.turnPicturesDir,
+  "received-files": (state) => state.receivedFilesDir,
+} as const satisfies Partial<Record<RetentionTarget, (state: ProjectStateLayout) => string>>;
+
+function isDayFolderTarget(target: RetentionTarget): target is keyof typeof DAY_FOLDERS {
+  return target in DAY_FOLDERS;
+}
+
 export function createRetentionJob(deps: RetentionJobDeps): SystemJob<void> {
   const { layout, files, history, logger } = deps;
   const rules = deps.rules ?? RETENTION_RULES;
@@ -105,10 +117,9 @@ export function createRetentionJob(deps: RetentionJobDeps): SystemJob<void> {
       const live = new Set(deps.liveSessionKeys().map((key) => skeletonPointFolderName(key)));
       return planSkeletonPointRemovals(names, isSkeletonPointFolderName, live).map((name) => path.join(dir, name));
     }
-    if (rule.target === "browser-steps" || rule.target === "turn-pictures") {
+    if (rule.target !== "run-history") {
       if (projectId === undefined) return [];
-      const state = layout.projectState(projectId);
-      const dir = rule.target === "browser-steps" ? state.browserStepsDir : state.turnPicturesDir;
+      const dir = DAY_FOLDERS[rule.target](layout.projectState(projectId));
       return planDateFolderRemovals(files.listFolders(dir, layout.stateDir), rule, nowMs).map((name) => path.join(dir, name));
     }
     return [];
@@ -116,7 +127,7 @@ export function createRetentionJob(deps: RetentionJobDeps): SystemJob<void> {
 
   /** Whether a rule removes whole folders (restore points, day folders) rather than files. */
   const removesFolders = (rule: RetentionRule): boolean =>
-    rule.target === "skeleton-points" || rule.target === "browser-steps" || rule.target === "turn-pictures";
+    rule.target === "skeleton-points" || isDayFolderTarget(rule.target);
 
   /** Removes one file or folder; a failure is logged and the file is not counted, the rest go on. */
   function removeOne(rule: RetentionRule, projectId: string | undefined, target: string): boolean {
@@ -151,8 +162,7 @@ export function createRetentionJob(deps: RetentionJobDeps): SystemJob<void> {
       }
       let fileCount = 0;
       let pointCount = 0;
-      let stepDayCount = 0;
-      let pictureDayCount = 0;
+      const dayCounts = { "browser-steps": 0, "turn-pictures": 0, "received-files": 0 };
       let lineCount = 0;
       let errors = 0;
       for (const projectId of [undefined, ...projects]) {
@@ -179,8 +189,7 @@ export function createRetentionJob(deps: RetentionJobDeps): SystemJob<void> {
               files: done.map((target) => path.relative(layout.stateDir, target)),
             });
             if (rule.target === "skeleton-points") pointCount += done.length;
-            else if (rule.target === "browser-steps") stepDayCount += done.length;
-            else if (rule.target === "turn-pictures") pictureDayCount += done.length;
+            else if (isDayFolderTarget(rule.target)) dayCounts[rule.target] += done.length;
             else fileCount += done.length;
           } catch (error) {
             errors += 1;
@@ -189,12 +198,15 @@ export function createRetentionJob(deps: RetentionJobDeps): SystemJob<void> {
         }
       }
       const points = pointCount === 0 ? "" : ` · ${pointCount} restore points`;
-      const stepDays = stepDayCount === 0 ? "" : ` · ${stepDayCount} browser step days`;
-      const pictureDays = pictureDayCount === 0 ? "" : ` · ${pictureDayCount} picture days`;
-      const summary = `delete: ${fileCount} files · ${lineCount} history lines${points}${stepDays}${pictureDays}`;
+      const days = (count: number, what: string): string => (count === 0 ? "" : ` · ${count} ${what} days`);
+      const stepDays = days(dayCounts["browser-steps"], "browser step");
+      const pictureDays = days(dayCounts["turn-pictures"], "picture");
+      const fileDays = days(dayCounts["received-files"], "received file");
+      const dayCount = dayCounts["browser-steps"] + dayCounts["turn-pictures"] + dayCounts["received-files"];
+      const summary = `delete: ${fileCount} files · ${lineCount} history lines${points}${stepDays}${pictureDays}${fileDays}`;
       const reason = errors > 0 ? `${errors} scope(s) skipped` : undefined;
       return {
-        outcome: fileCount + lineCount + pointCount + stepDayCount + pictureDayCount === 0 ? "nothing" : "done",
+        outcome: fileCount + lineCount + pointCount + dayCount === 0 ? "nothing" : "done",
         summary,
         ...(reason === undefined ? {} : { reason }),
       };

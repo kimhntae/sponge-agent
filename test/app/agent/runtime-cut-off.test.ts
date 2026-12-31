@@ -270,6 +270,9 @@ describe("runtime — 도구가 안 돈 잘린 답은 다음 모델로 (T-1266)"
     const assistants = r.transcript.filter((e) => e.role === "assistant");
     expect(assistants).toHaveLength(1);
     expect(JSON.stringify(assistants[0])).toContain("b 의 답");
+    expect(r.logger.snapshot().filter((e) => e.event === "agent.run.attempt_error")).toEqual([
+      expect.objectContaining({ attempt: 1, model: "model-a", reason: "empty" }),
+    ]);
   });
 
   it("C2 넘어간 a 에는 markSucceeded·markFailure 가 없고 b 만 markSucceeded", async () => {
@@ -290,12 +293,19 @@ describe("runtime — 도구가 안 돈 잘린 답은 다음 모델로 (T-1266)"
     const failoverLogs = r.logger.snapshot().filter((e) => e.event === "agent.run.failover");
     expect(failoverLogs).toHaveLength(1);
     expect(failoverLogs[0]).toMatchObject({ runId: r.runId, fromModel: "model-a", reason: "incomplete-stream", attempt: 1 });
+    expect(r.logger.snapshot().filter((e) => e.event === "agent.run.attempt_error")).toEqual([
+      expect.objectContaining({ attempt: 1, model: "model-a", reason: "incomplete-stream" }),
+    ]);
   });
 
   it("C3b 던진 오류 failover 와 phase 순서·notice kind 가 같다", async () => {
     const thrown = await runSteps(["model-a", "model-b"], [throws, answer("ok")], "c3b-thrown");
     const cut = await runSteps(["model-a", "model-b"], [answer("", "empty"), answer("ok")], "c3b-cut");
     expect(cut.sequence).toEqual(thrown.sequence);
+    // The reason is a log field only; the wire event keeps its shape (T-2446).
+    for (const event of [...thrown.events, ...cut.events]) {
+      if ((event.data as Record<string, unknown>)["phase"] === "attempt.error") expect(event.data).not.toHaveProperty("reason");
+    }
   });
 
   it("C4 부분 텍스트 뒤 incomplete-stream → transcript 에 그 텍스트 없음, assistant 줄 1개, 잘림 알림 0건, usage 는 b 것만", async () => {

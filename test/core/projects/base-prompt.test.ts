@@ -8,6 +8,7 @@ import {
   parseBasePrompt,
   renderBasePrompt,
   renderConversationLine,
+  renderModelLine,
   renderTodayLine,
   type BasePromptTemplate,
 } from "../../../src/core/projects/base-prompt.js";
@@ -37,6 +38,7 @@ const SECTIONS: ReadonlyArray<readonly [name: string, body: string]> = [
   ["conversationThirdParty", "대화: {{channel}} — 소유자가 아닌 사람이 함께 있는 대화"],
   ["conversationNoTables", "FIXTURE_NO_TABLES {{channel}} 은 표를 못 보인다."],
   ["today", "FIXTURE_TODAY {{date}} ({{weekday}})"],
+  ["model", "FIXTURE_MODEL {{model}}"],
 ];
 
 function fixtureText(options: { omit?: string; replace?: Record<string, string> } = {}): string {
@@ -689,6 +691,22 @@ describe("오늘 날짜 줄 (T-2019)", () => {
     ["해가 바뀌는 자정", "2026-12-31T15:00:00Z", "Asia/Seoul", "2027-01-01", "Friday"],
   ])("TD-03 %s — 그 시간대의 날짜와 요일을 쓴다", (_label, iso, timeZone, date, weekday) => {
     expect(renderTodayLine(template(), { atMs: Date.parse(iso), timeZone })).toBe(`FIXTURE_TODAY ${date} (${weekday})`);
+  });
+});
+
+describe("모델 이름 줄 (T-2402)", () => {
+  it.each([
+    ["구획이 없다", { omit: "model" }, "model"],
+    ["모르는 자리표시가 있다", { replace: { model: "{{model}} {{nope}}" } }, "nope"],
+    ["두 줄이다", { replace: { model: "a {{model}}\nb" } }, "model"],
+  ])("AM-01 model 구획 — %s: 그 이름을 담아 실패한다", (_label, options, named) => {
+    const parsed = parseBasePrompt(fixtureText(options));
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.reason).toContain(named);
+  });
+
+  it.each(["claude-haiku-4-5", "openrouter:vendor/name", "a$&b$1$$"])("AM-03 받은 이름 %s 을 글자 그대로 한 번 싣는다", (model) => {
+    expect(renderModelLine(template(), model)).toBe(`FIXTURE_MODEL ${model}`);
   });
 });
 

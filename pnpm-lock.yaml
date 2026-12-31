@@ -32,6 +32,9 @@ importers:
       '@sinclair/typebox':
         specifier: ^0.34.49
         version: 0.34.49
+      clawpdf:
+        specifier: ^0.3.6
+        version: 0.3.6
       croner:
         specifier: ^10.0.1
         version: 10.0.1
@@ -42,8 +45,8 @@ importers:
         specifier: ^8.0.0
         version: 8.0.0(@types/react@19.3.4)(react@19.3.1)
       js-yaml:
-        specifier: ^4.3.2
-        version: 4.3.2
+        specifier: ^4.3.3
+        version: 4.3.3
       linkedom:
         specifier: ^0.18.15
         version: 0.18.15
@@ -52,7 +55,7 @@ importers:
         version: 11.0.9
       openai:
         specifier: ^6.37.0
-        version: 6.37.0(ws@8.23.0(bufferutil@4.2.0)(utf-8-validate@5.0.10))(zod@4.6.7)
+        version: 6.37.0(ws@8.23.4(bufferutil@4.2.0)(utf-8-validate@5.0.10))(zod@4.6.7)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -72,8 +75,8 @@ importers:
         specifier: ^10.0.0
         version: 10.0.0
       ws:
-        specifier: ^8.23.0
-        version: 8.23.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)
+        specifier: ^8.23.4
+        version: 8.23.4(bufferutil@4.2.0)(utf-8-validate@5.0.10)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -685,6 +688,11 @@ packages:
     resolution: {integrity: sha512-/Ce6KNm3vIbWdMlNna6RVIZ/ICQxnJxCicet5LBKK9ZffBkqzDw0xh9EiKSljdRtiIQ1S1z4YgcscUUGzNCWrA==}
     engines: {node: '>=22'}
 
+  clawpdf@0.3.6:
+    resolution: {integrity: sha512-/q5xSC2o3PTFri3oSBfhz7Yn7ClTR0NAckGARyrVGcP+qtTZbQu85Dk+tX9VvQZcsBm4HPyTVj/Q1W/a1Hh+Xw==}
+    engines: {node: '>=22'}
+    hasBin: true
+
   cli-boxes@4.0.1:
     resolution: {integrity: sha512-5IOn+jcCEHEraYolBPs/sT4BxYCe2nHg374OPiItB1O96KZFseS2gthU4twyYzeDcFew4DaUM/xwc5BQf08JJw==}
     engines: {node: '>=18.20 <19 || >=20.10'}
@@ -1131,8 +1139,8 @@ packages:
   js-tokens@10.0.0:
     resolution: {integrity: sha512-lM/UBzQmfJRo9ABXbPWemivdCW8V2G8FHaHdypQaIy523snUjog0W71ayWXTjiR+ixeMyVHN2XcpnTd/liPg/Q==}
 
-  js-yaml@4.3.2:
-    resolution: {integrity: sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==}
+  js-yaml@4.3.3:
+    resolution: {integrity: sha512-Ba8qCsNXxvfnGJyExbqwstn5IFwq8XC2HkzWmJasttDy0B+wDPhZ6CfwcSpSUcgjChic8VBPQG0yumFhofT0rQ==}
     hasBin: true
 
   json-bigint@1.0.0:
@@ -1713,8 +1721,8 @@ packages:
   write-file-atomic@1.3.4:
     resolution: {integrity: sha512-SdrHoC/yVBPpV0Xq/mUZQIpW2sWXAShb/V4pomcJXh92RuaO+f3UTWItiR3Px+pLnV2PvC2/bfn5cwr5X6Vfxw==}
 
-  ws@8.23.0:
-    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -1856,7 +1864,7 @@ snapshots:
       google-auth-library: 10.9.1
       p-retry: 4.6.2
       protobufjs: 7.6.6
-      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)
+      ws: 8.23.4(bufferutil@4.2.0)(utf-8-validate@5.0.10)
     optionalDependencies:
       '@modelcontextprotocol/sdk': 1.32.1(zod@4.6.7)
     transitivePeerDependencies:
@@ -2189,6 +2197,8 @@ snapshots:
   chai@6.3.0: {}
 
   chalk@6.0.1: {}
+
+  clawpdf@0.3.6: {}
 
   cli-boxes@4.0.1: {}
 
@@ -2685,7 +2695,7 @@ snapshots:
 
   js-tokens@10.0.0: {}
 
-  js-yaml@4.3.2:
+  js-yaml@4.3.3:
     dependencies:
       argparse: 2.0.1
 
@@ -2808,9 +2818,9 @@ snapshots:
     dependencies:
       mimic-fn: 2.1.0
 
-  openai@6.37.0(ws@8.23.0(bufferutil@4.2.0)(utf-8-validate@5.0.10))(zod@4.6.7):
+  openai@6.37.0(ws@8.23.4(bufferutil@4.2.0)(utf-8-validate@5.0.10))(zod@4.6.7):
     optionalDependencies:
-      ws: 8.23.0(bufferutil@4.2.0)(utf-8-validate@5.0.10)
+      ws: 8.23.4(bufferutil@4.2.0)(utf-8-validate@5.0.10)
       zod: 4.6.7
 
   p-retry@4.6.2:
@@ -3236,7 +3246,7 @@ snapshots:
       imurmurhash: 0.1.4
       slide: 1.1.6
 
-  ws@8.23.0(bufferutil@4.2.0)(utf-8-validate@5.0.10):
+  ws@8.23.4(bufferutil@4.2.0)(utf-8-validate@5.0.10):
     optionalDependencies:
       bufferutil: 4.2.0
       utf-8-validate: 5.0.10

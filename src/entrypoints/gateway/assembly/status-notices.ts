@@ -18,6 +18,10 @@ import type { Locale } from "../../../contracts/config/locale.js";
 import type { UserStoreProblem } from "../../../contracts/projects/user-store-problem.js";
 import type { DataLayout } from "../../../core/config/data-layout.js";
 import { StatusNoticeBoard } from "../../../app/notifications/status-notice-board.js";
+import { configSecretNames } from "../../../contracts/config/config-secrets.js";
+import { secretText } from "../../../core/secrets/secret-text.js";
+import { loadWizardConfig } from "../../../platform/config/wizard-config-store.js";
+import type { SecretHealth, StoredSecrets } from "../../../platform/secrets/stored-secrets.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 import { WriteFailureCount } from "../../../platform/observability/write-failure-count.js";
 import { readNewerFormatStatus } from "./newer-format-status.js";
@@ -54,6 +58,29 @@ export function assembleStatusNotices(deps: {
     });
   };
 
+  // From the last reads: asking a locked keychain here would hold every `status` until its time limit. The config file
+  // is read afresh, so its line goes once the keys are deleted from it.
+  const watchSecrets = (stored: Pick<StoredSecrets, "lastHealth">): void => {
+    const secrets = secretText(locale).status;
+    const namesThatAre = (health: SecretHealth): string[] =>
+      [...stored.lastHealth().names].filter(([, each]) => each === health).map(([name]) => name);
+    board.watch(STATUS_NOTICE_ID.secretsUnreadable, () => {
+      if (!stored.lastHealth().listReadable) return secrets.listUnreadable(dataLayoutPaths.secretListFile);
+      const names = namesThatAre("unreadable");
+      return names.length > 0 ? secrets.unreadable(names.join(", ")) : undefined;
+    });
+    board.watch(STATUS_NOTICE_ID.secretsMissing, () => {
+      const names = namesThatAre("missing");
+      return names.length > 0 ? secrets.missing(names.join(", ")) : undefined;
+    });
+    board.watch(STATUS_NOTICE_ID.secretsConfigUnused, async () => {
+      const found = new Set(namesThatAre("found"));
+      if (found.size === 0) return undefined;
+      const names = configSecretNames(await loadWizardConfig(configPath, { logger })).filter((name) => found.has(name));
+      return names.length > 0 ? secrets.configUnused(names.join(", "), configPath) : undefined;
+    });
+  };
+
   return {
     board,
     writeFailures,
@@ -61,7 +88,11 @@ export function assembleStatusNotices(deps: {
      * Registers every notice, in the order the displays show them: what stops work first, then lost writes, then
      * the problems already told this start (those slots open at their first report).
      */
-    register(sources: { readonly registryUnreadable: () => boolean; readonly buildIdentityUnreadable?: () => boolean }): void {
+    register(sources: {
+      readonly registryUnreadable: () => boolean;
+      readonly buildIdentityUnreadable?: () => boolean;
+      readonly storedSecrets?: Pick<StoredSecrets, "lastHealth">;
+    }): void {
       board.watch(STATUS_NOTICE_ID.projectRegistry, () =>
         sources.registryUnreadable() ? text.projectRegistryUnreadable(dataLayoutPaths.projectRegistryFile) : undefined,
       );
@@ -82,6 +113,7 @@ export function assembleStatusNotices(deps: {
       board.watch(STATUS_NOTICE_ID.buildIdentity, () =>
         sources.buildIdentityUnreadable?.() ? text.buildIdentityUnreadable(logPath) : undefined,
       );
+      if (sources.storedSecrets) watchSecrets(sources.storedSecrets);
       if (logWriteFailures) countWrites("gatewayLog", logWriteFailures);
       for (const store of COUNTED_STORES) countWrites(store, writeFailures[store]);
     },

@@ -162,4 +162,42 @@ describe("moveFileWithoutOverwrite", () => {
     await moveFileWithoutOverwrite(from, to, { unlink });
     expect(read(to)).toBe("content\n");
   });
+
+  it.each<[string, Buffer, number]>([
+    ["1바이트", Buffer.from("x"), 0o600],
+    ["0바이트", Buffer.alloc(0), 0o755],
+    ["버퍼보다 큰 이진 파일", Buffer.from(Array.from({ length: 3_000_000 }, (_, i) => (i * 7) % 256)), 0o755],
+  ])("MV-L1 T-2423 기본 사본 길이 내용·모드·시각을 지킨다 — %s", async (_name, bytes, mode) => {
+    fs.writeFileSync(from, bytes);
+    fs.chmodSync(from, mode);
+    fs.utimesSync(from, new Date("2026-01-02T03:04:05Z"), new Date("2026-02-03T04:05:06Z"));
+    await moveFileWithoutOverwrite(from, to, { link: failing("EXDEV") });
+    const made = fs.statSync(to);
+    expect(fs.readFileSync(to).equals(bytes)).toBe(true);
+    expect([made.mode & 0o777, made.mtime.toISOString()]).toEqual([mode, "2026-02-03T04:05:06.000Z"]);
+    expect(fs.existsSync(from)).toBe(false);
+  });
+
+  it.each(["원본", "목적지"])("PM-06 MV-L2 T-2423 사본 길에서 %s 이름이 링크로 바뀌면 실패하고 가리키는 파일은 그대로다", async (which) => {
+    const secret = path.join(root, "secret");
+    fs.writeFileSync(secret, "secret", { mode: 0o640 });
+    const before = fs.statSync(secret);
+    const swapped = (name: string): void => {
+      fs.rmSync(name, { force: true });
+      fs.symlinkSync(secret, name);
+    };
+    const link: MoveFileOps["link"] = async () => {
+      if (which === "원본") swapped(from);
+      await failing("EXDEV")();
+    };
+    const createExclusive: MoveFileOps["createExclusive"] = async (target) => {
+      fs.writeFileSync(target, "");
+      if (which === "목적지") swapped(to);
+    };
+    await expect(moveFileWithoutOverwrite(from, to, { link, createExclusive })).rejects.toMatchObject({ code: "ELOOP" });
+    const after = fs.statSync(secret);
+    expect(read(secret)).toBe("secret");
+    expect([after.mode, after.mtimeMs]).toEqual([before.mode, before.mtimeMs]);
+    expect(fs.existsSync(to)).toBe(false);
+  });
 });

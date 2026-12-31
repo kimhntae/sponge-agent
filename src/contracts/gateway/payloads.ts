@@ -84,6 +84,17 @@ export type SkillTurnedOffBlockedPayload = {
   text: string;
 };
 
+/**
+ * `chat.send` answer when the message was pictures alone and the session is not one the owner types in, so nothing is
+ * left to run. With words beside them the run starts without the pictures and `AcceptedAgentPayload.pictures` is 0.
+ * `text` is the sentence to show, in the gateway's display language.
+ */
+export type PicturesOwnerOnlyBlockedPayload = {
+  ok: false;
+  reason: "pictures-owner-only";
+  text: string;
+};
+
 // ── Permission Challenge Protocol ─────────────────────────────────────────
 // Gateway → CLI: reverse req frame that asks the user for confirmation before a tool runs.
 //   req:  { type: "req", method: "confirm", id,
@@ -619,6 +630,11 @@ export type AcceptedAgentPayload = {
   sessionId: string;
   sessionKey: string;
   status: "accepted";
+  /**
+   * How many of the request's pictures the run got (T-2394): all of them, or 0 when the session is not one the owner
+   * types in. Only on the answer to a request with pictures — absent there, the Gateway is older and dropped them.
+   */
+  pictures?: number;
 };
 
 export type FinalAgentPayload =
@@ -687,6 +703,8 @@ export type RunCompletedData = {
   model: string;
   /** Attempt count; 2 or more means earlier attempts failed and the run moved to another candidate */
   attempt: number;
+  /** `true` when `model` ran in place of the one the run was meant for (`RunCompletedPayload`) */
+  substituted?: boolean;
   sessionTotalInput: number;
   sessionTotalOutput: number;
   sessionTotalCacheRead?: number;

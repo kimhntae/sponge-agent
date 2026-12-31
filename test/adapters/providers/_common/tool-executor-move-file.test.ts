@@ -89,6 +89,7 @@ function boundaryOf(setup: Setup) {
     spongeDataDir: data,
     trust: (setup.trust ?? OWNER).trust,
     gatewayPort: null,
+    mcpPort: null,
     guideDir: null,
     bundledSkillsDir: null,
     bypassOn: setup.bypassOn ?? false,

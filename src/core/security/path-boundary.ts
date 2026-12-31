@@ -9,8 +9,11 @@
  * principle — there is no shell to expand anything.
  *
  * ⚠️ **Limitation**: in-process tools do not go through the `sandbox-exec` boundary of §6-1.
- * This verdict is the **first line** of defense for file tools and cannot stop symlink swapping (TOCTOU).
- * Symlinks themselves are resolved by `realpathOrSelf` at declaration time (adapters).
+ * This verdict is the **first line** of defense for file tools. It judges a path and cannot see what happens to it
+ * afterwards: symlinks are resolved by `realpathOrSelf` at declaration time (adapters), and the tool then opens that
+ * judged path in a way that fails when a link has appeared on it (`platform/fs/link-free-path.ts`, T-2423). `send_file`
+ * declares no path — it judges the project folder itself — and its file is opened the same way when it is uploaded
+ * (`platform/fs/outgoing-file.ts`, T-2437).
  *
  * **Condition for the "first line"** (corrected 2026-09-18, updated 2026-09-26): it holds **on every
  * platform and under every configuration**. It did not hold before: boundary creation was tied to

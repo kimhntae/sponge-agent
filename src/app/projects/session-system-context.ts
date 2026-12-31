@@ -22,6 +22,10 @@
  * keeps each turn's own block, where the date was true when it was sent. A scheduled run gets it too (T-2027), except
  * a late one: its message already states both days and tells the model to read "today" as the scheduled one
  * (`app/cron/late-run.ts`), which this line would contradict. The scheduler knows which it is and says so (`RunDate`).
+ *
+ * The model line comes right before the today line (T-2402), in every session, a late scheduled run included: the
+ * attempt's model id as the user sees it. It says nothing about a failover — the runtime tells the user that itself
+ * (T-2403). An attempt that carries only the routing word `default` gets no line: that is not a model's name.
  */
 import { MODEL_COPY } from "../../contracts/model-copy/catalog.js";
 import type { ChannelType } from "../../contracts/channels/chat-type.js";
@@ -36,6 +40,7 @@ import {
   renderConversationLine,
   renderAfterToolsLanguageLine,
   renderLanguageLine,
+  renderModelLine,
   renderTodayLine,
   type BasePromptTemplate,
   type ChannelOwnerCommands,
@@ -49,7 +54,7 @@ export type SessionSystemContextParams = {
   assembled: AssembledContext | undefined;
   /**
    * The base prompt and the display language settled at gateway start (the language line names it). When absent,
-   * the conversation line, the today line and the language line are absent (tests).
+   * the conversation line, the model line, the today line and the language line are absent (tests).
    */
   basePrompt: { template: BasePromptTemplate; locale: Locale } | undefined;
   channelType: ChannelType | undefined;
@@ -65,6 +70,8 @@ export type SessionSystemContextParams = {
   contextEntries: readonly SessionContextEntry[];
   /** The attempt's provider — decides how tools are named and whether the naming rule is added. */
   provider: string;
+  /** The attempt's model id, written on the model line as is. `default` (`UNNAMED_MODEL`) gives no line. */
+  model: string;
   /**
    * The instant "today" is read from and the zone it is read in, or `"in-message"` when the message already states the
    * date: no today line then. The assembly must get the same instant, so the daily log's today and the today line
@@ -72,6 +79,9 @@ export type SessionSystemContextParams = {
    */
   clock: LocalMoment | "in-message";
 };
+
+/** The runtime's routing word for "no model chosen"; it reaches an attempt only when the candidate lookup failed. */
+const UNNAMED_MODEL = "default";
 
 export function composeSessionSystemContext(params: SessionSystemContextParams): AssembledContext | undefined {
   const { assembled, trust, provider } = params;
@@ -88,6 +98,10 @@ export function composeSessionSystemContext(params: SessionSystemContextParams):
     : undefined;
   // Session context changes often; in stable, every value change would invalidate the whole cache.
   const sessionContextBlock = trust.reach === "owner-only" ? renderSessionContext(params.contextEntries) : undefined;
+  const modelLine =
+    params.basePrompt && params.model !== UNNAMED_MODEL
+      ? renderModelLine(params.basePrompt.template, params.model)
+      : undefined;
   const todayLine =
     params.basePrompt && params.clock !== "in-message"
       ? renderTodayLine(params.basePrompt.template, params.clock)
@@ -96,7 +110,7 @@ export function composeSessionSystemContext(params: SessionSystemContextParams):
   const afterToolsLine = params.basePrompt
     ? renderAfterToolsLanguageLine(params.basePrompt.template, params.basePrompt.locale)
     : undefined;
-  const extraVariable = [conversationLine, sessionContextBlock, todayLine, languageLine].filter(Boolean).join("\n\n");
+  const extraVariable = [conversationLine, sessionContextBlock, modelLine, todayLine, languageLine].filter(Boolean).join("\n\n");
   const joined = extraVariable
     ? {
         stable: assembled?.stable ?? "",

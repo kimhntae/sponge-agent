@@ -4,10 +4,12 @@
 
 | 항목 | 버전 |
 |------|------|
+| macOS (Mac 에서 쓸 때) | **≥ 15.2** — 더 낮으면 [파일 도구가 동작하지 않습니다](09-troubleshooting.md#파일-도구가-macos-152-이상이-필요하다고-함) |
 | Node.js | **≥ 22.12.0** |
 | pnpm | 10.23.0 (저장소를 받아 돌릴 때만) |
 
 ```bash
+sw_vers -productVersion   # Mac: 15.2 이상 확인
 node --version   # v22.12.0 이상 확인
 pnpm --version   # 10.x 확인 (저장소를 받아 돌릴 때만)
 ```
@@ -62,7 +64,7 @@ Gateway 자동 시작 + 설정 확인 + CLI 연결을 한 번에:
 sponge chat
 ```
 
-처음 실행하면 쓸 수 있는 공급자 환경변수가 없고 설정도 끝나지 않았을 때 설치 위자드가 자동으로 뜹니다. 환경변수는 공급자 API 키와 `CLAUDE_CODE_PROVIDER=1`이 해당하며, 설정 파일에서 `enabled: false`로 끈 공급자의 키는 세지 않습니다. 위자드만 따로 실행하려면:
+처음 실행하면 쓸 수 있는 공급자 환경변수가 없고 설정도 끝나지 않았을 때 설치 위자드가 자동으로 뜹니다. 환경변수는 공급자 API 키와 `CLAUDE_CODE_PROVIDER=1`이 해당하며, 설정 파일에서 `enabled: false`로 끈 공급자의 키는 세지 않습니다. [`sponge secret`](#비밀-값-보관-sponge-secret)으로 공급자 키를 보관해 두었어도 설정이 끝난 것으로 봅니다(키체인이 잠겨 읽지 못할 때도 같습니다). 위자드만 따로 실행하려면:
 
 ```bash
 sponge setup
@@ -97,10 +99,11 @@ API 키를 넣고 넘어갈 때 Anthropic·OpenAI·Google 키는 그 업체에 �
 | 커맨드 | 설명 |
 |--------|------|
 | `sponge chat` | 설정 확인 → Gateway 자동 기동 → CLI 연결 (기본 사용법) |
-| `sponge setup` | 설치 위자드만 실행 (API 키 · 모델 · 도구 · 내장 스킬 · 채널 · Gateway 실행 방식) |
+| `sponge setup` | 설치 위자드만 실행 (API 키 · 모델 · 도구 · 내장 스킬 · 채널 · Gateway 실행 방식 · 키 보관 자리) |
 | `sponge project new <name> [설명]` | 프로젝트를 바로 생성 — 설명은 하는 일(Identity)로 들어가고, 나머지 설정은 `sponge chat`에서 `/project use <name>`으로 들어가 에이전트와 함께 채웁니다 |
 | `sponge gateway status\|start\|stop\|restart` | Gateway 상태 조회·시작·종료·재시작 ([03-gateway.md](03-gateway.md#관리-명령)) |
 | `sponge gateway install\|uninstall` | Gateway를 OS 서비스로 등록·제거 — 등록하면 상시 모드 ([03-gateway.md](03-gateway.md#상시-실행-os-서비스)) |
+| `sponge secret set\|list\|rm` | API 키·봇 토큰·검색 키를 가려진 입력으로 보관·조회·삭제 ([비밀 값 보관](#비밀-값-보관-sponge-secret)) |
 | `sponge security audit` | 보안 감사 — 아래 참고 |
 | `sponge doctor` | 내 글에 적힌 없는 도구 이름, 설정 파일의 틀린 항목, 읽지 못하는 파일, 실행 중인 Gateway 가 알리는 문제를 점검 — 아래 참고 |
 | `sponge --version` · `sponge -v` | 설치된 버전을 한 줄로 출력하고 끝납니다 — 설치본은 `0.1.0` 같은 버전, 소스 폴더는 커밋이 붙은 값 |
@@ -128,7 +131,9 @@ sponge security audit --json          # 기계 판독용 (고치는 방법은 �
 
 심각은 **지금 다른 사람이 닿을 수 있다**는 뜻입니다: 다른 사용자가 읽거나 쓸 수 있는 설정 파일(`fs.config-world-readable`·`fs.config-world-writable`)과 그 안의 키, 그룹이나 다른 사용자가 쓸 수 있는 hook 파일(`hook.world-writable`), 토큰 없이 이 컴퓨터 밖에 연 Gateway(`gateway.non-loopback-bind`). 토큰이 있는 외부 바인드는 경고입니다.
 
-설정 파일에 적힌 API 키·토큰 모양의 값은 `config.plain-secret` 으로 알립니다. 나만 읽고 쓸 수 있는 설정 파일이면(`sponge setup` 이 저장한 그대로) 경고이고 종료 코드를 바꾸지 않습니다. 파일이 다른 사용자에게 열려 있으면 심각입니다. 키는 그 값이 든 `providers.<공급자>.apiKey` 칸의 공급자 이름으로 부르고, 어느 공급자의 키인지 모르면 `api_key` 로만 알립니다. 설정 파일은 키와 토큰을 두는 자리입니다 — 나만 읽게(권한 600) 유지하고 백업이나 공유에 넣지 마세요. 파일이 열려 있었다면 먼저 `chmod 600` 을 실행하고, 이미 다른 사람이 읽었을 수 있으면 키를 다시 발급받으세요.
+설정 파일에 적힌 API 키·토큰 모양의 값은 `config.plain-secret` 으로 알립니다. 나만 읽고 쓸 수 있는 설정 파일이면(`sponge setup` 이 이 권한으로 저장합니다) 경고이고 종료 코드를 바꾸지 않습니다. 파일이 다른 사용자에게 열려 있으면 심각입니다. 키는 그 값이 든 `providers.<공급자>.apiKey` 칸의 공급자 이름으로 부르고, 어느 공급자의 키인지 모르면 `api_key` 로만 알립니다. 업체·Telegram·검색 키는 `sponge setup` 을 다시 실행하면 [보관 자리](#비밀-값-보관-sponge-secret)로 옮겨지고 설정 파일에서 지워집니다. 설정 파일에 두는 동안은 나만 읽게(권한 600) 유지하고 백업이나 공유에 넣지 마세요. 파일이 열려 있었다면 먼저 `chmod 600` 을 실행하고, 이미 다른 사람이 읽었을 수 있으면 키를 다시 발급받으세요.
+
+[보관한 비밀 값](#비밀-값-보관-sponge-secret)은 보관 목록과 파일만 보고 점검합니다(키체인은 읽지 않습니다). 전용 파일에 값이 있으면 경고 `secrets.plain-file`, 그 파일이 다른 사용자에게 열려 있으면 심각 `secrets.file-permissions`, 보관한 키가 설정 파일에도 남아 있으면 경고 `secrets.config-unused`, 보관하지 않은 키가 설정 파일에 있고 키 모양이 아니어서 `config.plain-secret` 이 잡지 않으면 경고 `secrets.config-plain`, 목록이나 파일을 읽지 못하면 경고 `secrets.unreadable`(점검하지 못한 것)입니다.
 
 데이터 폴더(`~/.sponge`)와 그 아래 `config/`·`projects/`·`shared/` 에 그룹이나 다른 사용자가 접근할 수 있으면 폴더마다 경고 `fs.data-dir-permissions` 를 냅니다(`state/` 와 `state/projects/` 는 `fs.state-dir-permissions`·`fs.sessions-dir-permissions`). sponge 는 이 폴더들을 나만 접근하게(권한 700) 만들고, 전에 넓게 만들어진 폴더는 Gateway 가 시작할 때 좁힙니다. 심볼릭 링크로 둔 폴더는 좁히지 않으니 안내대로 `chmod 700` 을 직접 실행하세요.
 
@@ -180,6 +185,71 @@ node dist/entrypoints/cli/index.js       # CLI REPL (터미널 2)
 
 ---
 
+## 비밀 값 보관 (`sponge secret`)
+
+API 키·Telegram 봇 토큰·검색 키를 설정 파일에 평문으로 두지 않고 따로 보관합니다. macOS 는 로그인 키체인이 기본입니다.
+
+```bash
+sponge secret set provider.anthropic   # 가려진 입력으로 값을 묻습니다
+sponge secret list                     # 이름·자리·상태·지금 쓰이는 값의 출처 (값은 보여 주지 않습니다)
+sponge secret rm provider.anthropic    # 무엇이 멈추는지 보여 주고, 확인을 받은 뒤 지웁니다
+```
+
+| 이름 | 값 |
+|---|---|
+| `provider.<공급자>` | API 키를 쓰는 공급자의 키 — `anthropic`·`openai`·`google`·`openrouter`·`deepseek`·`groq`·`together`·`fireworks`·`minimax`·`kimi-coding` |
+| `telegram.bot-token` | Telegram 봇 토큰 |
+| `search.brave` | Brave 웹 검색 키 |
+
+- **넣는 길은 터미널의 가려진 입력뿐입니다.** 명령줄 인자·파이프·스크립트로는 받지 않고, 값을 꺼내 보여 주거나 내보내는 명령은 없습니다. 값은 공백 없는 영문·숫자·기호 1024자까지이고, 앞뒤 공백과 줄바꿈은 떼고 저장합니다.
+- **받는 이름은 위의 것뿐입니다.** 스킬이 쓰는 값(`NOTION_API_KEY` 등)은 지금처럼 환경 변수로 넘깁니다.
+- **대화에 키를 붙여 넣지 마세요.** 붙여 넣은 글은 모델에게 전달되고 대화 기록에 남습니다. 에이전트는 저장하지 않고 이 명령을 안내하도록 지시받지만, 이미 붙여 넣었다면 그 키를 폐기하고 새로 발급받으세요.
+
+### 어느 값이 쓰이나
+
+**보관한 값 → 설정 파일의 값 → 환경 변수** 순서로 처음 있는 것을 씁니다. 설정에서 `enabled: false` 로 끈 공급자·Telegram 은 보관한 값이 있어도 켜지지 않습니다. 설정 파일의 키는 Gateway 가 저절로 옮기거나 지우지 않습니다 — 옮기는 것은 `sponge setup` 입니다([아래](#sponge-setup-이-키를-옮길-때)). 보관한 뒤에도 설정 파일에 같은 키가 남아 있으면 쓰이지 않는 평문 키라고 시작 로그·`sponge gateway status`·`sponge security audit` 이 알립니다. 보관하지 않은 평문 키가 남아 있으면 시작 로그(`secrets.config_value_plain`)와 `sponge security audit` 이 알립니다.
+
+보관한 값으로 봇 토큰만 넣으면 Telegram 은 연결되지만, 소유자(`ownerId`) 등록은 `sponge setup` 에서 합니다([05-telegram.md](05-telegram.md)).
+
+### `sponge setup` 이 키를 옮길 때
+
+다룰 키가 하나라도 있으면 위자드는 마지막 확인 화면 앞에서 **키를 보관할 자리**(macOS 키체인 또는 전용 파일, 키체인은 macOS 만)를 묻습니다. 저장하면 새로 넣은 키와 설정 파일에 있던 키(꺼 둔 공급자·Telegram 것 포함)를 그 자리에 보관하고 설정 파일에서 지우며, 고른 자리를 `secrets.store` 에 적습니다. 이미 보관한 값도 고른 자리로 옮깁니다. 저장하기 전에 나가면 아무것도 바뀌지 않습니다.
+
+- **보관한 키는 다시 묻지 않습니다.** `설정됨 — 그대로 두려면 Enter` 로 나옵니다. 읽지 못하는 키는 `보관됨 — 지금은 읽지 못함` 으로 나오고 그대로 지나갈 수 있습니다.
+- **공급자를 빼면** 보관한 값은 남기고 `enabled: false` 를 적습니다. 다음에 다시 고르면 그 값이 돌아옵니다. 설정 파일에만 있던 키는 빼면 지워집니다. 검색 키 칸을 비우면 보관한 값도 지웁니다.
+- **옮기지 못한 것은** 이름과 함께 끝에서 알립니다 — 읽지 못한 값, 보관할 수 없는 글자가 든 값, 위자드가 열린 동안 설정 파일에서 바뀐 값은 그 자리에 남습니다.
+- 값을 보관하지 못하면 설정 파일은 바뀌지 않습니다. 먼저 보관된 값은 이미 쓰이며, 화면이 그 이름을 말합니다.
+- 보관 목록(`state/secrets.json`)을 읽지 못하면 위자드를 시작하지 않습니다.
+
+### 실행 중인 Gateway 에 반영되는 때
+
+| 넣은 것 | 반영 |
+|---|---|
+| 쓰던 공급자의 새 키 | 다음 요청부터 |
+| 처음 넣는 공급자의 키 | `sponge gateway restart` 뒤 |
+| Telegram 토큰 | 30초 안에 새 토큰으로 연결 |
+| 검색 키 | 30초 안에 알아채고, 새로 여는 대화부터 |
+
+### 보관 자리
+
+설정 파일 맨 위의 `secrets.store` 로 새로 넣는 값의 자리를 정합니다 — `"keychain"`(macOS 기본) 또는 `"file"`(그 밖의 OS 기본).
+
+```json
+{ "secrets": { "store": "file" } }
+```
+
+- **키체인**: 항목의 서비스 이름은 `sponge-agent:<데이터 폴더 실제 경로>` 입니다. 데이터 폴더마다 따로라서, 폴더를 옮기거나 다른 컴퓨터로 복사하면 값을 다시 넣어야 합니다. 데이터 폴더를 지워도 키체인 항목은 남으니 먼저 `sponge secret rm` 으로 지우세요.
+- **전용 파일**: `~/.sponge/state/secret-values.json` 에 나만 읽게(권한 600) 둡니다. **암호화하지 않습니다** — Gateway 시작 로그와 `sponge security audit` 이 알립니다.
+- 자리를 바꾼 뒤 `sponge secret set` 으로 다시 넣거나 `sponge setup` 에서 새 자리를 고르면 옮겨집니다.
+
+### 값을 읽지 못할 때
+
+키체인이 잠겨 있거나 파일이 깨져 값을 읽지 못해도 Gateway 는 뜹니다. 설정 파일이나 환경 변수에 값이 있으면 그것을 쓰고, 없으면 그 값이 필요한 기능만 멈춥니다. `sponge gateway status`·`sponge chat` 접속 안내·Telegram 소유자 알림이 어느 값인지 알려 줍니다. 잠금을 풀면 다시 시작하지 않아도 이어집니다. 보관 목록(`state/secrets.json`)이 깨진 경우에는 파일을 고친 뒤 Gateway 를 다시 시작하세요. 목록에는 있는데 값이 비어 있다고 나오면 `sponge secret set` 으로 다시 넣습니다.
+
+**예전 버전으로 되돌리면** 그 버전은 보관한 값을 읽지 못합니다(`sponge setup` 이 옮긴 키도 같습니다). 키를 설정 파일이나 환경 변수에 다시 넣어야 합니다.
+
+---
+
 ## 환경 변수
 
 ### API 키 (최소 1개 필수)
@@ -222,20 +292,20 @@ source ~/.zshrc
 
 | 변수 | 기본값 | 설명 |
 |------|--------|------|
-| `TELEGRAM_BOT_TOKEN` | (config `channels.telegram.botToken`) | 설정 파일에 봇 토큰이 없을 때 쓰는 대체값. 설정되면 Gateway 시작과 함께 Telegram 봇 활성화 |
+| `TELEGRAM_BOT_TOKEN` | (config `channels.telegram.botToken`) | 보관한 값과 설정 파일에 봇 토큰이 없을 때 쓰는 대체값. 설정되면 Gateway 시작과 함께 Telegram 봇 활성화 |
 | `PORT` | `3000` | Gateway WebSocket 서버 포트 |
 | `SPONGE_DATA_DIR` | `~/.sponge` | 세션·프로필·설정 데이터 저장 경로 |
 | `SPONGE_HOST` | (config `gateway.host`, 없으면 `127.0.0.1`) | Gateway 바인딩 호스트 |
 | `SPONGE_GATEWAY_TOKEN` | (config `gateway.authToken`) | 원격 연결 인증 토큰. **loopback 연결은 토큰 없이 신뢰**되므로, 외부에서 붙일 때만 필요 |
 | `SPONGE_WORKING_DIR` | (Gateway의 cwd) | Gateway가 쓸 작업 디렉토리. `sponge chat`이 detached gateway를 띄울 때 **자기 cwd를 주입**한다 — 직접 설정할 일은 드물다 |
 | `SPONGE_DEBUG_TRANSCRIPT` | (없음) | `1`이면 transcript 디버그 로깅 활성화 |
-| `BRAVE_API_KEY` | (config `tools.web.search.brave.apiKey`) | Brave 웹 검색 키. 설정 파일에 키가 없을 때 쓰는 대체값 |
+| `BRAVE_API_KEY` | (config `tools.web.search.brave.apiKey`) | Brave 웹 검색 키. 보관한 값과 설정 파일에 키가 없을 때 쓰는 대체값 |
 
-> API 키와 Telegram 봇 토큰은 **설정 파일이 우선**합니다 — `sponge setup`에서 넣은 값(`~/.sponge/config/sponge.config.json`의 `providers`·`channels.telegram` 섹션)이 이기고,
-> 환경변수는 설정 파일에 그 값이 없을 때 쓰입니다. `sponge setup`에서 Telegram을 끄면 `channels.telegram`에 `enabled: false`가 기록되어, 셸에 `TELEGRAM_BOT_TOKEN`이 export돼 있어도 Telegram은 켜지지 않습니다.
+> API 키·Telegram 봇 토큰·검색 키는 **[`sponge secret`](#비밀-값-보관-sponge-secret)으로 보관한 값 → 설정 파일의 값(`~/.sponge/config/sponge.config.json`) → 환경변수** 순서로 씁니다.
+> 환경변수는 앞의 두 곳에 그 값이 없을 때 쓰입니다. `sponge setup`에서 Telegram을 끄면 `channels.telegram`에 `enabled: false`가 기록되어, 셸에 `TELEGRAM_BOT_TOKEN`이 export돼 있어도 Telegram은 켜지지 않습니다.
 > `SPONGE_HOST`·`SPONGE_GATEWAY_TOKEN`은 **환경변수가 설정 파일보다 우선**합니다(`gateway` 섹션이 폴백).
 >
-> **상시 모드(OS 서비스)로 등록한 Gateway는 셸 환경변수를 거의 받지 않습니다** — 서비스 정의에는 `SPONGE_DATA_DIR`·`PORT`·`PATH`만 들어갑니다. 상시 모드에서는 API 키·Telegram 봇 토큰·`gateway.host`·`gateway.authToken`을 설정 파일(`sponge setup`)에 넣으세요. `CLAUDE_CODE_PROVIDER=1` 대신 `providers.claudecode.enabled: true`를 씁니다.
+> **상시 모드(OS 서비스)로 등록한 Gateway는 셸 환경변수를 거의 받지 않습니다** — 서비스 정의에는 `SPONGE_DATA_DIR`·`PORT`·`PATH`만 들어갑니다. 상시 모드에서는 API 키·Telegram 봇 토큰은 `sponge setup` 이나 `sponge secret` 으로 보관하고, `gateway.host`·`gateway.authToken` 은 설정 파일에 넣으세요. `CLAUDE_CODE_PROVIDER=1` 대신 `providers.claudecode.enabled: true`를 씁니다.
 
 ---
 
@@ -253,6 +323,8 @@ source ~/.zshrc
 ├── state/                     ← sponge가 쓰는 상태 — 직접 고칠 일은 거의 없습니다
 │   ├── projects.json          ← 프로젝트 레지스트리 + 채팅방 바인딩
 │   ├── profiles.json          ← 모델 쿨다운/가용성 상태
+│   ├── secrets.json           ← sponge setup·sponge secret 으로 보관한 값의 이름·자리 (값은 없음)
+│   ├── secret-values.json     ← 전용 파일에 보관할 때의 값 (암호화하지 않음)
 │   ├── system-jobs.json       ← 전역 시스템 작업(상태 폴더 정리 등)의 마지막 실행 결과
 │   ├── system-jobs-runs.jsonl ← 전역 시스템 작업의 실행 이력
 │   ├── cache/model-cache.json ← 실시간 모델 목록 캐시
@@ -267,6 +339,7 @@ source ~/.zshrc
 │   │   ├── browser-visits.jsonl ← 브라우저 접속 기록(`/browser history`)
 │   │   ├── browser-steps/     ← 모델에게 보여 준 화면의 단계 로그(날짜 폴더, 7일 뒤 자동 삭제 — 에이전트는 읽지 못합니다)
 │   │   ├── turn-pictures/     ← Telegram 으로 보낸 사진(날짜 폴더 — 7일이 지난 뒤 하루 한 번 하는 정리 때 삭제되고, 에이전트의 파일 도구는 읽지 못합니다)
+│   │   ├── received-files/    ← Telegram 으로 보낸 파일(날짜 폴더 — 위와 같이 삭제되고, 에이전트는 그 파일을 받은 대화에서 `received_file` 로만 엽니다)
 │   │   └── …                  ← 그 밖의 상태 파일 — 예약 실행 기록·놓친 알림·시스템 작업 기록·덮어쓰기 전 사본, 깨져서 옆으로 옮긴 파일(`*.corrupt-*`) 등
 │   └── archive/<name>-<날짜>-<시각>/ ← 지운 프로젝트가 통째로 옮겨지는 곳(`home/`·`state/`·`shared/`) — 되살리는 명령은 없고, 필요하면 여기서 직접 꺼냅니다
 ├── logs/
@@ -301,7 +374,7 @@ source ~/.zshrc
 | 키 | 필수 | 설명 |
 |----|:----:|------|
 | `version` | ✅ | 스키마 버전 — 현재 `1` |
-| `providers` | ✅ | 공급자별 API 키 — `anthropic`/`openai`/`google`/`openrouter`/`deepseek`/`groq`/`together`/`fireworks`/`minimax`/`kimi-coding`은 `{apiKey}`, `claudecode`는 `{enabled: true}`, 로컬 모델 서버(`ollama`·`lmstudio`·`vllm`)는 `{enabled: true}`(아래 "로컬 모델 서버"). `openrouter`·`deepseek`·`groq`·`together`·`fireworks`·`minimax`·`kimi-coding`은 sponge가 정해 둔 추천 모델만 목록에 뜨므로, 그 밖의 모델은 `"models": ["<모델 id>"]`로 더합니다. **최소 하나는 있어야** 설치 완료로 간주됩니다 |
+| `providers` | ✅ | 공급자별 API 키 — `anthropic`/`openai`/`google`/`openrouter`/`deepseek`/`groq`/`together`/`fireworks`/`minimax`/`kimi-coding`은 `{apiKey}`, `claudecode`는 `{enabled: true}`, 로컬 모델 서버(`ollama`·`lmstudio`·`vllm`)는 `{enabled: true}`(아래 "로컬 모델 서버"). `openrouter`·`deepseek`·`groq`·`together`·`fireworks`·`minimax`·`kimi-coding`은 sponge가 정해 둔 추천 모델만 목록에 뜨므로, 그 밖의 모델은 `"models": ["<모델 id>"]`로 더합니다. **최소 하나는 있어야** 설치 완료로 간주됩니다. 키를 [보관한](#비밀-값-보관-sponge-secret) 공급자는 칸이 `{}` 입니다 |
 | `defaultModel` | ✅ | 기본 모델 ID (`/model` 피커와 설치 위자드가 여기에 씁니다) — 기본 모델이 정해지는 순서 → [모델 고르기](#모델-고르기) |
 | `models` | — | `fallbacks[]` → [모델 고르기](#모델-고르기) |
 | `modelAliases` | — | `{"<별칭>": "provider:model"}` — 별칭을 특정 모델에 고정하거나 새로 만듭니다 → [모델 고르기](#모델-고르기) |

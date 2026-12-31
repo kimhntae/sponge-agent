@@ -4,6 +4,9 @@
  */
 import { parseBraveSearchResponse } from "../../../../contracts/tools/web-responses.js";
 import { configuredSearchApiKey } from "../../../../contracts/tools/web-config.js";
+import { searchSecretName } from "../../../../contracts/secrets/secret-name.js";
+import type { StoredSecret } from "../../../../contracts/secrets/secret-store.js";
+import { chooseSecret, type SecretChoice } from "../../../../core/secrets/choose-secret.js";
 import type { WebToolKeys } from "../../../../platform/config/env.js";
 import { combineSignal, readBodyText } from "../shared.js";
 import { realTimeTimer, type AwakeTimer } from "../../../../platform/clock/wake-signal.js";
@@ -43,9 +46,10 @@ const BRAVE_QUERY_PARAMS: ReadonlyMap<SearchExtraArg, ExtraArgSpec> = new Map([
   ["ui_lang", { param: "ui_lang" }],
 ]);
 
-/** The config section's key wins over the env var. */
-function resolveBraveApiKey(cfg: WebSearchConfig, envKeys: WebToolKeys | undefined): string | undefined {
-  return configuredSearchApiKey(cfg, "brave") ?? (envKeys?.brave || undefined);
+const BRAVE_SECRET = searchSecretName("brave");
+
+function chooseBraveKey(cfg: WebSearchConfig, envKeys: WebToolKeys | undefined, stored: StoredSecret): SecretChoice {
+  return chooseSecret({ stored, config: configuredSearchApiKey(cfg, "brave"), env: envKeys?.brave });
 }
 
 function failureFromStatus(status: number, detail: string): SearchOutcome {
@@ -139,11 +143,19 @@ export function createBraveBackend(httpFetch: HttpFetch, timer: AwakeTimer = rea
     extraArgs: BRAVE_QUERY_PARAMS,
     nativeDomainFilter: false,
     isAvailable(cfg: WebSearchConfig, ctx: SearchAvailabilityContext): boolean {
-      return resolveBraveApiKey(cfg, ctx.envKeys) !== undefined;
+      // A stored key counts even when it cannot be read now: it may be back by the time of a search.
+      const stored = ctx.storedKeys?.peek(BRAVE_SECRET);
+      return stored === "found" || stored === "unreadable" || chooseBraveKey(cfg, ctx.envKeys, { kind: "none" }).value !== undefined;
     },
     async run(params: SearchRunParams): Promise<SearchOutcome> {
-      const apiKey = resolveBraveApiKey(params.cfg, params.envKeys);
-      if (!apiKey) return { ok: false, reason: "unavailable", message: "Brave Search API key is not configured." };
+      const stored = (await params.storedKeys?.read(BRAVE_SECRET)) ?? { kind: "none" as const };
+      const { value: apiKey, storeUnreadable } = chooseBraveKey(params.cfg, params.envKeys, stored);
+      if (apiKey === undefined) {
+        const message = storeUnreadable
+          ? "The stored Brave Search API key could not be read; it is still there. The user can check it with `sponge secret list`."
+          : "Brave Search API key is not configured.";
+        return { ok: false, reason: "unavailable", message };
+      }
       return runBraveSearch(httpFetch, timer, { ...params, apiKey });
     },
   };

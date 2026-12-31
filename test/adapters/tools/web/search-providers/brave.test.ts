@@ -3,6 +3,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { createBraveBackend, type HttpFetch } from "../../../../../src/adapters/tools/web/search-providers/brave.js";
+import type { StoredSecret } from "../../../../../src/contracts/secrets/secret-store.js";
 import type { SearchRunParams } from "../../../../../src/adapters/tools/web/search-providers/types.js";
 
 function params(overrides: Partial<SearchRunParams> = {}): SearchRunParams {
@@ -40,6 +41,33 @@ describe("Brave backend", () => {
     const outcome = await createBraveBackend(answering('{"error":"x"}', status)).run(params());
     expect(outcome.ok).toBe(false);
     if (!outcome.ok) expect(outcome.reason).toBe(reason);
+  });
+
+  it("T-2430 B 저장소의 키가 설정·환경보다 먼저고, 못 읽으면 다음 자리, 아무 데도 없으면 그 사실을 말한다", async () => {
+    const sentKey = async (answer: StoredSecret, overrides: Partial<SearchRunParams>) => {
+      const http = answering("{}");
+      const storedKeys = { read: async () => answer, peek: () => answer.kind };
+      const outcome = await createBraveBackend(http).run(params({ storedKeys, ...overrides }));
+      return http.mock.calls[0]?.[1]?.headers["X-Subscription-Token"] ?? (outcome.ok ? "" : outcome.message);
+    };
+    const locked: StoredSecret = { kind: "unreadable", reason: "locked" };
+    const envKeys = { brave: "E" };
+    expect(await sentKey({ kind: "found", value: "S" }, { envKeys })).toBe("S");
+    expect(await sentKey({ kind: "none" }, { envKeys })).toBe("k");
+    expect(await sentKey({ kind: "none" }, { cfg: {}, envKeys })).toBe("E");
+    expect(await sentKey(locked, { envKeys })).toBe("k");
+    expect(await sentKey(locked, { cfg: {}, envKeys })).toBe("E");
+    expect(await sentKey(locked, { cfg: {} })).toContain("could not be read");
+    expect(await sentKey({ kind: "none" }, { cfg: {} })).toContain("not configured");
+  });
+
+  it("T-2430 저장소에 있거나 못 읽는 키도 검색을 켠다", () => {
+    const available = (kind: StoredSecret["kind"]) =>
+      createBraveBackend(answering("{}")).isAvailable({}, {
+        enabledProviders: new Set(),
+        storedKeys: { read: async () => ({ kind: "none" }), peek: () => kind },
+      });
+    expect((["found", "unreadable", "missing", "none"] as const).map(available)).toEqual([true, true, false, false]);
   });
 
   it("요청에 키·쿼리·옵션이 실린다", async () => {

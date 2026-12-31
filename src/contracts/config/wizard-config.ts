@@ -1,3 +1,4 @@
+import { TELEGRAM_TOKEN_SECRET, providerSecretName } from "../secrets/secret-name.js";
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { LocaleSchema } from "./locale.js";
@@ -214,6 +215,12 @@ export function newerConfigFormat(raw: unknown): NewerFormat | undefined {
 }
 
 /**
+ * Whether the secret store holds a value of this name. One it holds but cannot read now counts: the setup is finished,
+ * and opening the wizard over a locked keychain would have the user enter everything again.
+ */
+export type HasStoredSecret = (name: string) => boolean;
+
+/**
  * Telegram turned on without a token: the bot would silently not start, so the wizard has to ask again.
  * Only `enabled: true` asks for a token. An entry without `enabled` is on only with a token
  * (`telegramTokenSwitchedOn`, which the Gateway uses), so a hand-written `botToken` alone is a finished setup the
@@ -221,26 +228,38 @@ export function newerConfigFormat(raw: unknown): NewerFormat | undefined {
  * Whether the token is usable is `telegramTokenSwitchedOn`'s answer too, so a blank one (spaces only) asks again
  * just as the Gateway reads it as no token (T-1670, user decision 2026-11-27). A token of the wrong type asks again.
  */
-function telegramOnWithoutToken(raw: Readonly<Record<string, unknown>>): boolean {
+function telegramOnWithoutToken(raw: Readonly<Record<string, unknown>>, stored: HasStoredSecret): boolean {
   const telegram = readTelegramChannelConfig(raw);
   if (telegram?.["enabled"] !== true) return false;
   const botToken = telegram["botToken"];
+  if (botToken === undefined && stored(TELEGRAM_TOKEN_SECRET)) return false;
   return typeof botToken !== "string" || telegramTokenSwitchedOn({ enabled: true, botToken }) === undefined;
 }
 
 /**
  * A finished setup has the setup marks, no Telegram turned on without a token, and at least one known provider
  * the config switches on, by the same rule the Gateway uses (`providerSwitchedOnByConfig`). An unknown id never
- * counts.
+ * counts. `stored` adds the values kept in the secret store; without it only the file counts.
  */
-export function isCompleteSetup(raw: unknown): boolean {
+export function isCompleteSetup(raw: unknown, stored: HasStoredSecret = () => false): boolean {
   // A newer build finished it; its marks may have moved, and the wizard here would write the file a version down.
   if (newerConfigFormat(raw) !== undefined) return true;
   if (!isRecord(raw) || !isRecord(raw["providers"])) return false;
-  if (!Value.Check(SetupMarksSchema, raw) || telegramOnWithoutToken(raw)) return false;
+  if (!Value.Check(SetupMarksSchema, raw) || telegramOnWithoutToken(raw, stored)) return false;
   const { entries } = parseProviderSections(raw);
-  return PROVIDER_DESCRIPTORS.some((descriptor) =>
-    isProviderId(descriptor.id) ? providerSwitchedOnByConfig(descriptor, entries[descriptor.id]) : false,
+  return (
+    PROVIDER_DESCRIPTORS.some((descriptor) =>
+      isProviderId(descriptor.id) ? providerSwitchedOnByConfig(descriptor, entries[descriptor.id]) : false,
+    ) || storedProviderOn(raw, stored)
+  );
+}
+
+/** Whether a stored key switches a provider on: one the config neither turns off nor has a broken entry for. */
+export function storedProviderOn(raw: Readonly<Record<string, unknown>>, stored: HasStoredSecret): boolean {
+  const { entries, skipped } = parseProviderSections(raw);
+  return PROVIDER_DESCRIPTORS.some(
+    ({ id, keyEnvName }) =>
+      keyEnvName !== null && !skipped.has(id) && entries[id]?.enabled !== false && stored(providerSecretName(id)),
   );
 }
 

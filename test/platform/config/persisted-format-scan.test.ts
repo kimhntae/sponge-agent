@@ -29,7 +29,7 @@ const where = (projectId: string) => ({ state: layout.projectState(projectId), r
 describe("persisted-format-scan — 대상 파일 표 (T-1542)", () => {
   it("T-1542 표는 상태 폴더의 JSON 저장소 전부 — 설정 파일·모델 캐시·줄 단위 파일은 뺀다", () => {
     expect(GLOBAL_PERSISTED_FILES.map((e) => path.relative(layout.stateDir, e.fileOf(layout))).sort()).toEqual(
-      ["profiles.json", "projects.json", "system-jobs.json"].sort(),
+      ["profiles.json", "projects.json", "secret-values.json", "secrets.json", "system-jobs.json"].sort(),
     );
     const state = layout.projectState("p");
     expect(PROJECT_PERSISTED_FILES.map((e) => path.relative(state.dir, e.fileOf(where("p")))).sort()).toEqual(

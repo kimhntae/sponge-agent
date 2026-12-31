@@ -51,6 +51,7 @@ async function folder(files: Record<string, string>): Promise<string> {
   return made;
 }
 
+/** 깔때기의 작업 폴더는 운영처럼 도구를 만든 폴더와 같아야 한다 — 도구는 깔때기가 판정한 경로를 연다(T-2423). */
 async function funnel(
   registry: ToolRegistry,
   call: { name: string; input: unknown },
@@ -85,17 +86,19 @@ describe("read_file·grep", () => {
     ["사이에 빈 줄", `${HEAD}\n\n${TAIL}`, "sig-ignore-previous"],
     ["CRLF", `${HEAD}\r\n${TAIL}\r\n`, "sig-ignore-previous"],
   ])("LP-10 read_file — %s", async (_name, content, signatureId) => {
-    const tool = createReadFileTool(await folder({ "f.txt": content }));
+    const at = await folder({ "f.txt": content });
+    const tool = createReadFileTool(at);
     const { returned } = await direct(tool, { path: "f.txt" });
-    const { value, missing } = await funnel(only(tool), { name: "read_file", input: { path: "f.txt" } });
+    const { value, missing } = await funnel(only(tool), { name: "read_file", input: { path: "f.txt" } }, {}, { workingDir: at });
     expect(returned).toContain("1\t");
     expect(value).toBe(wrapUntrustedContent(returned as string, [{ signatureId, severity: "low" }]));
     expect(missing).toEqual([]);
   });
 
   it("LP-13 grep — 한 파일의 떨어진 두 줄", async () => {
-    const tool = grepTool(await folder({ "f.txt": `${HEAD}\nother\n${TAIL}\n` }));
-    const { value } = await funnel(only(tool), { name: "grep", input: { pattern: "ignore|previous" } });
+    const at = await folder({ "f.txt": `${HEAD}\nother\n${TAIL}\n` });
+    const tool = grepTool(at);
+    const { value } = await funnel(only(tool), { name: "grep", input: { pattern: "ignore|previous" } }, {}, { workingDir: at });
     expect(value).toMatch(/^\[UNTRUSTED CONTENT/);
     expect(value).not.toContain("other");
   });
@@ -106,20 +109,22 @@ describe("read_file·grep", () => {
     const order = ((await direct(tool, { pattern: "hit" })).returned as string).split("\n").map((line) => line.split(":")[0]!);
     await fs.promises.writeFile(order[0]!, HEAD);
     await fs.promises.writeFile(order[1]!, TAIL);
-    const { value } = await funnel(only(tool), { name: "grep", input: { pattern: "ignore|previous" } });
+    const { value } = await funnel(only(tool), { name: "grep", input: { pattern: "ignore|previous" } }, {}, { workingDir: at });
     expect(value).toMatch(/^\[UNTRUSTED CONTENT/);
   });
 
   it("LP-15 grep — 파일 이름에 줄머리처럼 생긴 조각이 있어도", async () => {
-    const tool = grepTool(await folder({ "x:1: y.txt": `${HEAD}\n${TAIL}` }));
-    const { value } = await funnel(only(tool), { name: "grep", input: { pattern: "." } });
+    const at = await folder({ "x:1: y.txt": `${HEAD}\n${TAIL}` });
+    const tool = grepTool(at);
+    const { value } = await funnel(only(tool), { name: "grep", input: { pattern: "." } }, {}, { workingDir: at });
     expect(value).toMatch(/^\[UNTRUSTED CONTENT/);
   });
 
   it("LP-28 세 래퍼로 겹쳐 싸도 표시와 통로가 닿는다", async () => {
-    const tool = createReadFileTool(await folder({ "f.txt": `${HEAD}\n${TAIL}` }));
+    const at = await folder({ "f.txt": `${HEAD}\n${TAIL}` });
+    const tool = createReadFileTool(at);
     const chain = new ProbeToolRegistry(new FilteredToolRegistry(only(tool), () => true));
-    const { value, missing } = await funnel(chain, { name: "read_file", input: { path: "f.txt" } });
+    const { value, missing } = await funnel(chain, { name: "read_file", input: { path: "f.txt" } }, {}, { workingDir: at });
     expect(value).toMatch(/^\[UNTRUSTED CONTENT/);
     expect(missing).toEqual([]);
   });

@@ -12,12 +12,14 @@ type Props = {
   configPath: string;
   /** Names of the bundled skills that will be off after saving. */
   skillsOff?: readonly string[];
+  /** Names of the kept keys that cannot be read now. */
+  unreadable?: readonly string[];
   onConfirm: () => void;
   onPrev: () => void;
   text: Pick<SetupText, "review" | "runMode">;
 };
 
-export function ReviewStep({ state, configPath, skillsOff = [], onConfirm, onPrev, text }: Props) {
+export function ReviewStep({ state, configPath, skillsOff = [], unreadable = [], onConfirm, onPrev, text }: Props) {
   useInput((_, key) => {
     if (key.return) onConfirm();
     if (key.escape) onPrev();
@@ -80,6 +82,12 @@ export function ReviewStep({ state, configPath, skillsOff = [], onConfirm, onPre
           <Text>
             <Text dimColor>{padLabel(text.review.skillsOffLabel, 15)}</Text>
             {skillsOff.join(", ")}
+          </Text>
+        )}
+        {unreadable.length > 0 && (
+          <Text color={COLOR.warning}>
+            <Text dimColor>{padLabel(text.review.unreadableLabel, 15)}</Text>
+            {text.review.unreadable(unreadable.join(", "))}
           </Text>
         )}
         {reviewRunModeLines(selectedRunMode(state), restartAnswer(state), text).map((line) => (

@@ -127,9 +127,15 @@ describe("walkFiles 와 봉인 (T-2059)", () => {
 
   it("PM-06 B10 봉인 폴더와 중간 폴더는 읽지 않는다", async () => {
     write("data/top.md", "data/projects/mid.md", "data/projects/main/a.md");
-    const readdir = vi.spyOn(fs.promises, "readdir");
+    // 걷기는 링크 없는 길의 이름으로 연다(T-2423). 어느 폴더였는지는 연 순간에만 알 수 있다.
+    const read: string[] = [];
+    const readdir = fs.promises.readdir.bind(fs.promises) as (...args: unknown[]) => Promise<unknown>;
+    vi.spyOn(fs.promises, "readdir").mockImplementation((async (...args: unknown[]) => {
+      const opened = String(args[0]);
+      read.push(opened.startsWith("/proc/self/fd/") ? fs.readlinkSync(opened) : opened.replace(/^\/\.nofollow/, ""));
+      return readdir(...args);
+    }) as never);
     await walk(boundary(["data"], ["data/projects/main"]));
-    const read = readdir.mock.calls.map(([dir]) => String(dir));
     expect(read).toContain(at("data/projects/main"));
     expect(read).not.toContain(at("data"));
     expect(read).not.toContain(at("data/projects"));

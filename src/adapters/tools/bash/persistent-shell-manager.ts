@@ -11,9 +11,9 @@ import type { BashOutput } from "./types.js";
 
 export type ShellManagerOptions = {
   workingDir: string;
-  /** Idle shells are disposed after this long with no activity. Default 10 min. */
+  /** A shell is disposed this long after its last command ended. Default 10 min. */
   idleTimeoutMs?: number;
-  /** Max concurrent shells; oldest-idle is evicted (LRU) past this. Default 32. */
+  /** Max concurrent shells; the longest-idle ones are evicted past this. Exceeded while all are busy. Default 32. */
   maxShells?: number;
   logger?: StructuredLogger;
   /**
@@ -52,6 +52,10 @@ const SWEEP_INTERVAL = 60_000;
  * cwd/env between sessions), lifecycle (idle timeout, LRU eviction), and
  * self-heal (a dead shell is recreated on next getOrCreate).
  *
+ * The idle timeout and the shell limit close only shells nobody is using: one with a command running or queued
+ * (`PersistentShell.busy`) is left alone however long the command takes (T-2372). When every shell is busy a new one
+ * goes over the limit, and the next new shell brings the count back down.
+ *
  * Closing a shell takes a moment (`PersistentShell.dispose` ends what it started and sees it gone). A replaced, idle or
  * evicted shell closes on its own while the session goes on, but `disposeAll` waits for those too: a Gateway that exits
  * in between would leave their processes running.
@@ -63,7 +67,11 @@ export class PersistentShellManager {
   private readonly shells = new Map<string, PersistentShell>();
   /** Shells taken out of `shells` whose close has not finished. */
   private readonly closing = new Set<Promise<void>>();
-  private readonly recreatedForBoundary = new Set<string>();
+  /**
+   * Sessions whose live shell was replaced and whose model has not been told yet, with why the latest one was: the
+   * access `boundary` changed, or an env name was `withdrawn`. Both at once count as the boundary.
+   */
+  private readonly replacedShells = new Map<string, "boundary" | "withdrawn">();
   /**
    * Sessions that lost a shell and whose model has not been told yet, with how the latest one was lost: it `ended`
    * (stopped, timed out, exited) or we `closed` it while it was alive (idle or over the shell limit).
@@ -124,26 +132,20 @@ export class PersistentShellManager {
     const existing = this.shells.get(sessionKey);
     const withdrawnBefore = existing && this.withdrawnAtStart.get(existing);
     const newlyWithdrawn = [...(opts.withdrawnEnv ?? [])].some((name) => !withdrawnBefore?.has(name));
-    if (
-      existing &&
-      existing.alive &&
-      existing.kernelFingerprint === kernelFingerprint(opts.kernel) &&
-      !existing.stale &&
-      !newlyWithdrawn
-    ) {
-      return existing;
-    }
     if (existing && existing.alive) {
+      const boundaryChanged = existing.kernelFingerprint !== kernelFingerprint(opts.kernel) || existing.stale;
+      if (!boundaryChanged && !newlyWithdrawn) return existing;
       // The boundary changed (grant added/removed, manifest edited), or the kernel reports the shell stale
       // (`stale`): on bubblewrap a path missing at start now exists and needs its own mount, on Seatbelt a pinned
       // folder was removed or replaced by the host. The kernel boundary applies only at startup, so the shell
-      // must respawn to apply it (Phase B D-B7, measured S3·S7). cwd and env vars are reset.
+      // must respawn to apply it (Phase B D-B7, measured S3·S7). cwd and env vars are reset, and closing the old
+      // shell ends the background processes it started (PM-34).
       this.shells.delete(sessionKey);
       void this.close(existing);
       // A withdrawn env name takes the same path: whether the shell really holds it cannot be seen from outside (its
       // login profile may have set it), so any newly withdrawn name counts.
-      this.logger?.info("bash.shell.recreated", { sessionKey, reason: "boundary_changed" });
-      this.recreatedForBoundary.add(sessionKey);
+      this.logger?.info("bash.shell.recreated", { sessionKey, reason: boundaryChanged ? "boundary_changed" : "env_withdrawn" });
+      this.replacedShells.set(sessionKey, boundaryChanged ? "boundary" : "withdrawn");
     } else if (existing) {
       // Dead shell. This is an `else` because the `dispose()` in the branch above sets `alive` to false at
       // once; as a separate `if`, the same shell would be cleaned up twice and the recreate log
@@ -153,8 +155,8 @@ export class PersistentShellManager {
       void this.close(existing);
       this.logger?.warn("bash.shell.recreated", { sessionKey });
     }
-    if (this.shells.size >= this.maxShells) {
-      this.evictLRU();
+    while (this.shells.size >= this.maxShells && this.evictLRU()) {
+      // One shell per round, until there is room or only busy ones are left.
     }
     const workingDir = opts.workingDir ?? this.workingDir;
     const settings = this.shellSettings();
@@ -188,12 +190,21 @@ export class PersistentShellManager {
   }
 
   /**
-   * Whether the last `getOrCreate` respawned the shell for a boundary change. Reading it clears the flag.
-   * The executor prefixes the output with one line saying the shell restarted, so the model knows that
-   * cwd and env vars were reset.
+   * Whether this session's live shell was replaced for a boundary change since the last call. Reading it clears the
+   * flag. The executor prefixes the output with one line saying the shell restarted, so the model knows that cwd and
+   * env vars were reset and that what it left running in the background is gone.
    */
   consumeBoundaryRestart(sessionKey: string): boolean {
-    return this.recreatedForBoundary.delete(sessionKey);
+    return this.consumeReplaced(sessionKey, "boundary");
+  }
+
+  /** The same for a shell replaced only because a turned-off skill's env names were withdrawn. */
+  consumeWithdrawnRestart(sessionKey: string): boolean {
+    return this.consumeReplaced(sessionKey, "withdrawn");
+  }
+
+  private consumeReplaced(sessionKey: string, why: "boundary" | "withdrawn"): boolean {
+    return this.replacedShells.get(sessionKey) === why && this.replacedShells.delete(sessionKey);
   }
 
   /** What every shell gets on top of its env: the agents' own temp folder and `CODE_CACHES_OFF_ENV` (T-2345). */
@@ -220,7 +231,7 @@ export class PersistentShellManager {
   }
 
   /**
-   * Called where a shell leaves `shells` without the boundary having changed, before it is closed (closing makes it
+   * Called where a shell leaves `shells` without being replaced (`replacedShells`), before it is closed (closing makes it
    * look dead). One that never ran a command had no cwd or variables to lose.
    */
   private rememberLost(sessionKey: string, shell: PersistentShell): void {
@@ -256,7 +267,7 @@ export class PersistentShellManager {
 
   async release(sessionKey: string): Promise<void> {
     // The conversation is over: whoever uses the key next never saw the old shell.
-    this.recreatedForBoundary.delete(sessionKey);
+    this.replacedShells.delete(sessionKey);
     this.lostShells.delete(sessionKey);
     const shell = this.shells.get(sessionKey);
     if (!shell) return;
@@ -287,29 +298,31 @@ export class PersistentShellManager {
     return this.shells.size;
   }
 
-  private evictLRU(): void {
+  /** Closes the shell unused for the longest. False when every shell is busy. */
+  private evictLRU(): boolean {
     let oldestKey: string | null = null;
     let oldest = Number.POSITIVE_INFINITY;
     for (const [key, shell] of this.shells) {
-      if (shell.lastActivityAt < oldest) {
+      if (!shell.busy && shell.lastActivityAt < oldest) {
         oldest = shell.lastActivityAt;
         oldestKey = key;
       }
     }
-    if (oldestKey !== null) {
-      const shell = this.shells.get(oldestKey);
-      this.shells.delete(oldestKey);
-      if (shell) {
-        this.rememberLost(oldestKey, shell);
-        void this.close(shell);
-      }
-      this.logger?.info("bash.shell.evicted", { sessionKey: oldestKey, reason: "lru" });
+    if (oldestKey === null) return false;
+    const shell = this.shells.get(oldestKey);
+    this.shells.delete(oldestKey);
+    if (shell) {
+      this.rememberLost(oldestKey, shell);
+      void this.close(shell);
     }
+    this.logger?.info("bash.shell.evicted", { sessionKey: oldestKey, reason: "lru" });
+    return true;
   }
 
   private sweepIdle(): void {
     const now = this.nowMs();
     for (const [key, shell] of [...this.shells]) {
+      if (shell.busy) continue;
       if (!shell.alive || now - shell.lastActivityAt > this.idleTimeoutMs) {
         this.shells.delete(key);
         this.rememberLost(key, shell);

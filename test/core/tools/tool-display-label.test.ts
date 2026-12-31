@@ -136,3 +136,12 @@ describe("toolDisplayLabel — 정리·마스킹·길이 (W4)", () => {
     }
   });
 });
+
+describe("received_file 라벨 (T-2409)", () => {
+  it("AX4 꺼내기는 목적지를 보이고, 목록과 읽기는 도구 이름만", () => {
+    expect(L("received_file", {}, { workspaceRoot: R })).toBe("received_file");
+    expect(L("received_file", { id: "2026-12-28-0123456789abcdef" }, { workspaceRoot: R })).toBe("received_file");
+    expect(L("received_file", { id: "2026-12-28-0123456789abcdef", copy_to: "work/a.zip" }, { workspaceRoot: R })).toBe("received_file(→ work/a.zip)");
+    expect(L("received_file", { copy_to: "/Users/someone/secret/a.zip" }, { workspaceRoot: R })).toBe("received_file(→ …/a.zip)");
+  });
+});

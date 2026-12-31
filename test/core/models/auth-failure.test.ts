@@ -10,6 +10,17 @@ describe("authFailureOf (T-2119)", () => {
     for (const d of keyed) expect(authFailureOf(`${d.id}:m`)).toEqual({ kind: "key", provider: d.displayName });
   });
 
+  it("N6·N7 보관한 키면 그 이름을 말하고, 다른 업체의 키만 보관돼 있으면 전과 같다 (T-2433)", () => {
+    for (const d of PROVIDER_DESCRIPTORS.filter((known) => known.keyEnvName !== null)) {
+      const secret = `provider.${d.id}`;
+      expect(authFailureOf(`${d.id}:m`, (name) => name === secret)).toEqual({ kind: "storedKey", provider: d.displayName, secret });
+      expect(authFailureOf(`${d.id}:m`, (name) => name !== secret)).toEqual({ kind: "key", provider: d.displayName });
+    }
+    const all = () => true;
+    expect(authFailureOf("cc-haiku", all).kind).toBe("login");
+    for (const d of PROVIDER_DESCRIPTORS.filter(isLocalModelServer)) expect(authFailureOf(`${d.id}:m`, all).kind).toBe("server");
+  });
+
   it("R3 claude CLI 는 login 이다", () => {
     expect(authFailureOf("cc-haiku")).toEqual({ kind: "login", provider: "Claude Code" });
   });

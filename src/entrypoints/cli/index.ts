@@ -11,7 +11,7 @@
  */
 
 import os from "node:os";
-import { loadEnv } from "../../platform/config/env.js";
+import { parseGatewayPort } from "../../platform/config/gateway-port.js";
 import { SinkStructuredLogger } from "../../platform/observability/structured-logger.js";
 import { FileLogSink } from "../../platform/observability/file-log-sink.js";
 import { WsReplClient } from "../../adapters/channels/cli/ws-repl-client.js";
@@ -30,7 +30,6 @@ import { takeFirstChat } from "./first-chat.js";
 import { ownerCommandText } from "../../core/commands/owner-command-text.js";
 import { assembleCliRepl, createWindowKey, type CliRendererHandlers } from "./repl-assembly.js";
 
-const env = await loadEnv();
 const windowKey = createWindowKey();
 // Every window appends to the one cli.log next to gateway.log. The window key tells their lines apart
 // and is the same value the gateway logs as this window's channelKey.
@@ -44,7 +43,7 @@ const logWriteFailureNotice = createLogWriteFailureNotice({
 const logger = new SinkStructuredLogger({
   sink: new FileLogSink({ path: cliLogPath, onFirstWriteError: () => logWriteFailureNotice.onFirstWriteError() }),
 }).child({ windowKey });
-const wsUrl = `ws://localhost:${env.port}`;
+const wsUrl = `ws://localhost:${parseGatewayPort(process.env["PORT"]).port}`;
 const savedModel = await loadDefaultModel(getDefaultConfigPath(), { logger });
 // The display language is settled once here, by the same rule the gateway uses (config, then OS locale).
 // It never throws: a missing or broken config falls back to the OS locale.
@@ -112,11 +111,12 @@ try {
 logWriteFailureNotice.screenReady();
 
 // The "proper" first-project path hands over the new project's first-run message (T-1465).
+const { drafting, draftNotRequested } = ownerCommandText(locale).project;
 sendFirstMessage({
   env: process.env,
   show: repl.showSystem,
   send: (message) => client.sendMessage(message, client.currentSessionKey() ?? ""),
-  drafting: ownerCommandText(locale).project.drafting,
+  text: { drafting, draftNotRequested },
 });
 
 process.on("SIGTERM", () => { void repl.shutdown(); });

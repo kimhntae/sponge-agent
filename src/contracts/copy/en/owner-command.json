@@ -49,6 +49,7 @@
     "createdFrom": "Created project '{{name}}'. This conversation now continues in {{name}}; its history and files are kept apart from {{previous}}. To go back: /project use {{previous}}",
     "createdDetached": "Created project '{{name}}'. This conversation stays where it is — to enter it: /project use {{name}}",
     "drafting": "Drafting the project settings…",
+    "draftNotRequested": "The project settings have not been drafted yet. In the new project, ask: 'Draft the project settings'.",
     "deleted": "Deleted project '{{name}}' — nothing was erased; its files were moved to the archive: {{archivedTo}}\nThe name can be used again.",
     "switchFirstHint": " — switch to another project first (/project use <name>, or /project new <name> if there is none)",
     "createHint": " — to create it, run /project new {{name}}",
@@ -117,7 +118,10 @@
     "listRecordNewer": "  ⚠ This project's skill approval record was written by a newer sponge, so this version does not change it — project skills are all off (the agent does not see them). The record is kept as it is; run the newer version again and everything carries on.",
     "listOffNewerRecord": "  ⚠ {{name}} — off (newer approval record)",
     "listNeedsApproval": "  ⚠ {{name}} — not approved, so it is off (the agent does not see it); approve it: /skills approve {{name}}",
+    "listUnmetProject": "  ⚠ {{name}} — not used, a requirement is missing — {{missing}}",
+    "listUnmetShared": "  ⚠ {{name}} (shared · not used, a requirement is missing) — {{missing}}",
     "builtin": {
+      "showOff": "Not in use right now — it is turned off. Turn it on: /skills on {{name}}",
       "listBuiltinOff": "  ✗ {{name}} (bundled · off)",
       "listBuiltinUnmet": "  ⚠ {{name}} (bundled · not used, a requirement is missing) — {{missing}}",
       "missingBins": "missing programs: {{names}}",
@@ -129,6 +133,10 @@
       "onButUnmet": "It is still not used, because a requirement is missing — {{missing}}",
       "switchShadowedShared": "The shared skill of the same name, '{{name}}', stays in use whether this is on or off.",
       "switchShadowedProject": "The project skill of the same name, '{{name}}', stays in use whether this is on or off.",
+      "listShadowUnmetShared": "  ⚠ {{name}} (bundled · replaced by the shared skill of the same name, which is not used because a requirement is missing) — {{missing}}",
+      "listShadowUnmetProject": "  ⚠ {{name}} (bundled · replaced by the project skill of the same name, which is not used because a requirement is missing) — {{missing}}",
+      "switchShadowUnmetShared": "The shared skill of the same name, '{{name}}', replaces this one but is not used, because a requirement is missing. Turning this on or off does not change that — {{missing}}",
+      "switchShadowUnmetProject": "The project skill of the same name, '{{name}}', replaces this one but is not used, because a requirement is missing. Turning this on or off does not change that — {{missing}}",
       "cautionWebAccess": "⚠ This skill holds the order for using search, page reading and the browser, and when to stop at a blocked site. While it is off, the web tools are used without those rules."
     }
   },
@@ -172,6 +180,7 @@
         "scheduled-not-persistent": "scheduled run — no lasting approval",
         "no-surface": "no approval window",
         "user-denied": "denied by the user",
+        "no-answer": "no answer",
         "approval-unavailable": "approval window unavailable",
         "scheduled-page-limit": "scheduled run page limit"
       },

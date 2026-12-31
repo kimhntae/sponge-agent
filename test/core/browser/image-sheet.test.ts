@@ -19,7 +19,7 @@ import {
   shortLabels,
   type ImagePart,
 } from "../../../src/core/browser/image-sheet.js";
-import { PICTURE_TOKEN_BUDGET, pictureTokens } from "../../../src/core/browser/screen-walk.js";
+import { PICTURE_TOKEN_BUDGET, pictureTokens } from "../../../src/core/tools/picture-tokens.js";
 
 describe("images 인자 읽기", () => {
   it("G1 아는 값은 뜻대로 읽고 준 순서를 지킨다", () => {

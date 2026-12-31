@@ -6,13 +6,14 @@ import type {
   RunSnapshot,
 } from "../../contracts/gateway/payloads.js";
 
-export function buildAcceptedAgentPayload(accepted: AcceptedResult): AcceptedAgentPayload {
+export function buildAcceptedAgentPayload(accepted: AcceptedResult, pictures?: number): AcceptedAgentPayload {
   return {
     runId: accepted.runId,
     acceptedAt: accepted.acceptedAt,
     sessionId: accepted.sessionId,
     sessionKey: accepted.sessionKey,
     status: "accepted",
+    ...(pictures !== undefined ? { pictures } : {}),
   };
 }
 

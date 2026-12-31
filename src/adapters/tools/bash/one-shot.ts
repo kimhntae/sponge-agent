@@ -11,12 +11,17 @@
  * ⚠️ The persistent shell's environment variables and shell functions are not available to this
  * command — the approval window and the result text say so.
  *
- * Until the time limit the result waits for every process that holds the output, background jobs included. At the
- * limit (or an abort) everything the command started is ended (`SandboxedProcess.endAll`), and the output gets
- * `OUTPUT_CLOSE_WAIT_MS` to close. Ending only `bash` left its children holding the output, and the result came when
- * the last of them ended by itself — or never (T-2052). A process that got away (a daemon) is reported in the result
- * only if it still holds the output after that wait, at the time limit; one whose output was redirected elsewhere is
- * not reported.
+ * **The end** (spec PM-08, PM-34): however the command ends, everything it started is ended and seen gone before the
+ * result is given (`SandboxedProcess.endAllAndConfirm`, once per run). What stayed would keep the widened writes, and no
+ * shell is left whose closing would end it (T-2386). When the end was not seen, the result says so.
+ * - By itself: the result first waits for every process that holds the output, so a background job's output is not cut
+ *   off. One whose output was redirected elsewhere holds nothing, and is ended once the output closes.
+ * - At the time limit or an abort: at once, and then the output gets `OUTPUT_CLOSE_WAIT_MS` to close. Ending only `bash`
+ *   left its children holding the output, and the result came when the last of them ended by itself — or never (T-2052).
+ * - At an error reading the output, or of the process itself: at once, and then the run rejects with that error (T-2416).
+ *   What was read is not given as a result, since it may be cut, so there is no wait for the output to close.
+ * A process that got away on purpose (a daemon) is reported only if it still holds the output after that wait; one whose
+ * output was redirected elsewhere is not reported — nothing ties it to the command any more.
  */
 import stripAnsi from "strip-ansi";
 import type { KernelSandbox } from "../../../contracts/security/sandbox.js";
@@ -26,12 +31,15 @@ import { zoneRootsNotGranted } from "../../../core/security/sandbox-defaults.js"
 import { childProcessEnv } from "../../../platform/config/env.js";
 import { realTimeTimer, type AwakeTimer } from "../../../platform/clock/wake-signal.js";
 import type { BashOutput } from "./types.js";
-import { MAX_OUTPUT_BYTES, truncationMarker, utf8CutPoint } from "./shared.js";
+import { MAX_OUTPUT_BYTES, STOP_UNCONFIRMED_MARK, StopUnconfirmedError, truncationMarker, utf8CutPoint } from "./shared.js";
 
+/** After everything was signalled, how long to wait to see it gone — the same second the persistent shell gives. */
+const END_CONFIRM_MS = 1_000;
 /** After everything was ended, how long the output may stay open before the result comes without it closing. */
 const OUTPUT_CLOSE_WAIT_MS = 1_000;
 
 const TIMEOUT_MARK = "\n[timeout — the command exceeded the time limit]";
+const UNCONFIRMED_MARK = `\n${STOP_UNCONFIRMED_MARK}`;
 const LEFT_BEHIND_MARK = "\n[a process started by this command left its process group and may still be running]";
 
 /**
@@ -120,32 +128,44 @@ export function runOneShot(
     // The time limit and the abort cover the start too (bubblewrap wires the network before the command runs).
     let settled = false;
     let timedOut = false;
-    let ending = false;
+    /** The first error of the process or its output. While its end is awaited, a close must not turn it into a result. */
+    let failure: Error | undefined;
+    /** True once the command exited and its output closed: a limit or an error from here on changes nothing. */
+    let outputClosed = false;
+    /** The one end of this command, shared by every way out. True when all of it was seen gone. */
+    let ending: Promise<boolean> | undefined;
     let closeWait: ReturnType<typeof setTimeout> | undefined;
     /** Gives the result without waiting for the output to close. Set once the command runs. */
-    let giveUpOnOutput: (() => void) | undefined;
-    const endAll = (): void => {
-      if (ending) return;
-      ending = true;
-      const waitForClose = (): void => {
-        if (!settled) closeWait = setTimeout(() => giveUpOnOutput?.(), OUTPUT_CLOSE_WAIT_MS);
-      };
-      // `endAll` never rejects by contract; if it did, the result must still come.
-      spawned.process.endAll().then(waitForClose, waitForClose);
+    let giveUpOnOutput: ((confirmed: boolean) => void) | undefined;
+    const endAll = (): Promise<boolean> => {
+      // It never rejects by contract; if it did, the result must still come, and nobody saw the end.
+      ending ??= spawned.process.endAllAndConfirm(END_CONFIRM_MS).then(
+        (confirmed) => confirmed,
+        () => false,
+      );
+      return ending;
+    };
+    /** The time limit or an abort. */
+    const cutShort = (): void => {
+      if (ending !== undefined) return;
+      void endAll().then((confirmed) => {
+        if (!settled && !outputClosed) closeWait = setTimeout(() => giveUpOnOutput?.(confirmed), OUTPUT_CLOSE_WAIT_MS);
+      });
     };
     const finish = (fn: () => void): void => {
       if (settled) return;
       settled = true;
       cancelTimer();
       clearTimeout(closeWait);
-      options.signal.removeEventListener("abort", endAll);
+      options.signal.removeEventListener("abort", cutShort);
       fn();
     };
     const cancelTimer = (options.awakeTimer ?? realTimeTimer).awakeTimeout(options.timeoutMs, () => {
+      if (outputClosed) return;
       timedOut = true;
-      endAll();
+      cutShort();
     });
-    options.signal.addEventListener("abort", endAll, { once: true });
+    options.signal.addEventListener("abort", cutShort, { once: true });
 
     spawned.process.started.then(
       (started) => {
@@ -160,10 +180,16 @@ export function runOneShot(
         const { stdout: outStream, stderr: errStream } = started.output;
         outStream?.on("data", (chunk: Buffer) => stdout.push(chunk));
         errStream?.on("data", (chunk: Buffer) => stderr.push(chunk));
-        const finishWithResult = (code: number | null, killedBy: NodeJS.Signals | null, leftBehind: boolean): void =>
+        /** `confirmed`: everything was seen gone. `outputHeld`: something still holds the output, so it got away. */
+        const finishWithResult = (
+          code: number | null,
+          killedBy: NodeJS.Signals | null,
+          { confirmed, outputHeld }: { confirmed: boolean; outputHeld: boolean },
+        ): void =>
           finish(() => {
-            if (options.signal.aborted) {
-              reject(new DOMException("bash execution aborted", "AbortError"));
+            const reason = options.signal.aborted ? new DOMException("bash execution aborted", "AbortError") : failure;
+            if (reason !== undefined) {
+              reject(confirmed ? reason : new StopUnconfirmedError(reason));
               return;
             }
             resolve({
@@ -171,24 +197,32 @@ export function runOneShot(
               stderr:
                 stripAnsi(stderr.text()) +
                 (timedOut || killedBy === "SIGKILL" ? TIMEOUT_MARK : "") +
-                (leftBehind ? LEFT_BEHIND_MARK : ""),
+                (outputHeld ? LEFT_BEHIND_MARK : confirmed ? "" : UNCONFIRMED_MARK),
               // The command's own code: it may have ended well and left only a background job to the limit.
               exitCode: code ?? 1,
               cwd: options.cwd,
             });
           });
-        // Pipe readers are not part of the child's `close`, so the result also waits for them to drain.
-        for (const stream of [outStream, errStream]) stream?.on("error", (error) => finish(() => reject(error)));
-        child.on("error", (error) => finish(() => reject(error)));
+        const fail = (error: Error): void => {
+          if (outputClosed || failure !== undefined) return;
+          failure = error;
+          void endAll().then((confirmed) => giveUpOnOutput?.(confirmed));
+        };
+        for (const stream of [outStream, errStream]) stream?.on("error", fail);
+        child.on("error", fail);
         let exit: { code: number | null; signal: NodeJS.Signals | null } = { code: null, signal: null };
         child.on("exit", (code, signal) => {
           exit = { code, signal };
         });
         child.on("close", (code, killedBy) => {
-          void Promise.all([whenClosed(outStream), whenClosed(errStream)]).then(() => finishWithResult(code, killedBy, false));
+          // Pipe readers are not part of the child's `close`, so the result also waits for them to drain.
+          void Promise.all([whenClosed(outStream), whenClosed(errStream)]).then(async () => {
+            outputClosed = true;
+            finishWithResult(code, killedBy, { confirmed: await endAll(), outputHeld: false });
+          });
         });
-        giveUpOnOutput = () => {
-          finishWithResult(exit.code, exit.signal, true);
+        giveUpOnOutput = (confirmed) => {
+          finishWithResult(exit.code, exit.signal, { confirmed, outputHeld: true });
           outStream?.destroy();
           errStream?.destroy();
         };

@@ -30,6 +30,9 @@
  * whether it is remembered (T-2258). Once a request with them has passed, a later failure is not theirs. A context overflow is never
  * read as a refusal: executors throw it as its own type, without a status.
  *
+ * The user's PDF (T-2410) is taken out of the turn in the same way when the first request with it is refused, but
+ * nothing is remembered: the refusal is about that file (`turn-pdf.ts`).
+ *
  * The loop also owns what happens at the turn limit (T-1978). Pictures are only in this run and the last turn's tool
  * results have not been read yet, so a run that just stopped there would lose them. The loop therefore calls the model
  * exactly once more with `wrapUp`, a short request to write down what it found and what is left; the executor sends it
@@ -57,6 +60,7 @@ import { recordTokenUsage, callOccupancy, hasReportedUsage } from "./token-utils
 import type { ModelPicture } from "../../../contracts/tools/tool-picture.js";
 import { withoutKeyEcho } from "./key-echo.js";
 import { isToolPictureRefusal, isTurnPictureRefusal, refusalForLog, saysModelTakesNoPictures, type PictureRefusalMemory } from "./picture-refusal.js";
+import { isPdfRefusal, mayBePdfRefusal, turnWithoutPdf } from "./turn-pdf.js";
 import { hasTurnPictures, turnWithoutPictures } from "./turn-pictures.js";
 import { MODEL_COPY } from "../../../contracts/model-copy/catalog.js";
 import { errorMessage } from "../../../contracts/errors.js";
@@ -168,7 +172,7 @@ export async function runToolLoop(params: {
    */
   withdrawToolResults: () => void;
   /**
-   * Puts this text in place of this turn's user content, pictures included (T-2230): the model refused them. The
+   * Puts this text in place of this turn's user content, its pictures or PDF included (T-2230): the model refused them. The
    * executor adds what it always adds to the turn (the project context). Called at most once, before any tool result.
    * Required for the same reason as `withdrawToolResults`.
    */
@@ -186,6 +190,8 @@ export async function runToolLoop(params: {
   // The user's own pictures: on the first request until it passes, and whether the model then took them.
   let turnPicturesInFlight = hasTurnPictures(input);
   let turnPicturesTaken = false;
+  // The user's PDF, on the first request until it passes. A message never brings both.
+  let turnPdfInFlight = input.pdf !== undefined;
 
   const submit = async (executed: ToolLoopExecutedResult[]): Promise<void> => {
     const carriesPictures = executed.some((result) => result.pictures.length > 0);
@@ -210,24 +216,31 @@ export async function runToolLoop(params: {
         throw withoutKeyEcho(error, params.apiKey);
       }
     };
-    // Calls once more after `takeOut` removed the pictures from the conversation. Passing proves they were the cause.
+    // Calls once more after `takeOut` removed what was refused from the conversation. Passing proves it was the cause.
+    const callWithout = async (
+      refusal: unknown,
+      mayBeRefusal: (error: unknown) => boolean,
+      takeOut: () => void | Promise<void>,
+    ): Promise<ToolLoopTurn> => {
+      await takeOut();
+      if (abortSignal.aborted) throw new DOMException("Run aborted", "AbortError");
+      try {
+        return await callOnce();
+      } catch (retryError) {
+        // Refused again without it: it was not the cause, so the first error stands and nothing is remembered.
+        // Any other failure (overflow, network) is the one the caller has to see.
+        throw mayBeRefusal(retryError) ? refusal : retryError;
+      }
+    };
+    const where = { provider: providerName, model, sessionKey: input.sessionKey };
+    // The same for pictures, the user's or a tool's: the rest of the run gets text in their place.
     const retryWithout = async (
       refusal: unknown,
       mayBeRefusal: (error: unknown) => boolean,
       takeOut: () => void | Promise<void>,
     ): Promise<ToolLoopTurn> => {
-      const where = { provider: providerName, model, sessionKey: input.sessionKey };
       params.logger?.info("provider.pictures_retry_as_text", where);
-      await takeOut();
-      if (abortSignal.aborted) throw new DOMException("Run aborted", "AbortError");
-      let retried: ToolLoopTurn;
-      try {
-        retried = await callOnce();
-      } catch (retryError) {
-        // Refused again without pictures: they were not the cause, so the first error stands and nothing is remembered.
-        // Any other failure (overflow, network) is the one the caller has to see.
-        throw mayBeRefusal(retryError) ? refusal : retryError;
-      }
+      const retried = await callWithout(refusal, mayBeRefusal, takeOut);
       picturesAsText = true;
       // Any other wording may be about these pictures only (one bad picture, too many), so it is not kept.
       const remembered = !turnPicturesTaken && saysModelTakesNoPictures(refusal);
@@ -242,8 +255,18 @@ export async function runToolLoop(params: {
         turnPicturesInFlight = false;
         turnPicturesTaken = true;
       }
+      turnPdfInFlight = false;
       return result;
     } catch (error) {
+      if (turnPdfInFlight) {
+        turnPdfInFlight = false;
+        if (!mayBePdfRefusal(error)) throw error;
+        const reason = "refused-this-time";
+        const retried = await callWithout(error, isPdfRefusal, () => params.replaceTurn(turnWithoutPdf(input, reason)));
+        params.logger?.warn("provider.pdf_refused", { ...where, ...refusalForLog(error) });
+        input.onPdfUnseen?.(reason);
+        return retried;
+      }
       if (turnPicturesInFlight) {
         turnPicturesInFlight = false;
         if (!isTurnPictureRefusal(error)) throw error;

@@ -74,6 +74,15 @@ describe("decidePathTier — 행렬 (D-B1)", () => {
     for (const mode of ["write", "delete"] as const) expect(tier(mode, shot)).toEqual({ tier: "hard", rule: "write-sealed" });
   });
 
+  it("P1 PM-06 받은 파일은 봉인 구역이라 승인·bypass 가 있어도 읽기·쓰기가 막힌다 (T-2398)", () => {
+    const file = path.join(dataLayout(D).projectState("daily").receivedFilesDir, "2026-12-28", "report.pdf");
+    const granted = { ...view, readGrants: [approvedPathKey(path.dirname(file))] };
+    for (const v of [view, granted, { ...granted, bypass: { persistenceRoots: [] } }]) {
+      expect(tier("read", file, spec, v)).toEqual({ tier: "hard", rule: "read-denied" });
+      for (const mode of ["write", "delete"] as const) expect(tier(mode, file, spec, v)).toEqual({ tier: "hard", rule: "write-sealed" });
+    }
+  });
+
   it("T-B5 사용자 스킬은 읽기만 free — 쓰기·삭제는 hard write-user-skills", () => {
     expect(tier("read", `${D}/shared/skills/foo/SKILL.md`).tier).toBe("free");
     for (const mode of ["write", "delete"] as const) {

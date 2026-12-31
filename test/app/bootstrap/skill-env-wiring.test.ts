@@ -65,6 +65,7 @@ function harness(realLoader?: SkillLoader) {
       return fakeShell;
     },
     consumeBoundaryRestart: () => false,
+    consumeWithdrawnRestart: () => false,
     consumeEndedRestart: () => false,
     consumeClosedRestart: () => false,
     runOnce: async () => ({ stdout: "ok", stderr: "", exitCode: 0, cwd: base }),
@@ -99,6 +100,7 @@ function harness(realLoader?: SkillLoader) {
       homeDir: base,
       spongeDataDir: path.join(base, ".sponge"),
       gatewayPort: 39217,
+      mcpPort: 39218,
       guideDir: null,
       bundledSkillsDir: null,
       developerCacheFile: null,

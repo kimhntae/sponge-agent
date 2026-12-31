@@ -68,13 +68,14 @@ describe("chat.send", () => {
     });
   });
 
-  it("T-2229 C4 요청에 끼운 pictures 는 런타임에 닿지 않는다", async () => {
+  it("T-2229 C4·T-2394 H12 보관소 참조를 끼운 pictures 는 거절하고 실행기에 닿지 않는다", async () => {
     const agentService = makeAgentService();
     const handlers = buildChatHandlers({ agentService, logger: logger as never });
-    await handlers["chat.send"]!({ sessionKey: "s1", message: "hi", pictures: [{ id: "2026-12-24/x.png", data: "AAAA" }] });
-    const calls = [agentService.startAgentRequest, agentService.runAgent].flatMap((fn) => vi.mocked(fn).mock.calls);
-    expect(calls).toHaveLength(1);
-    expect(JSON.stringify(calls)).not.toContain("pictures");
+    await expect(
+      handlers["chat.send"]!({ sessionKey: "s1", message: "hi", pictures: [{ id: "2026-12-24/x.png", data: "AAAA" }] }),
+    ).rejects.toMatchObject({ gatewayError: { code: "INVALID_REQUEST" } });
+    expect(agentService.runAgent).not.toHaveBeenCalled();
+    expect(agentService.startAgentRequest).not.toHaveBeenCalled();
   });
 
   it("T-033 C14 문자열 배열이 아닌 models 는 실행기에 넘기지 않고 거절한다", async () => {

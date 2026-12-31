@@ -50,6 +50,7 @@ function base() {
     spongeDataDir: DATA,
     trust: "live-owner" as const,
     gatewayPort: null,
+    mcpPort: null,
     guideDir: null,
     bundledSkillsDir: null,
     bypassOn: false,

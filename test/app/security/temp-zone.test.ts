@@ -72,6 +72,7 @@ function boundary(over: Over = {}) {
     spongeDataDir: DATA,
     trust: "live-owner",
     gatewayPort: null,
+    mcpPort: null,
     guideDir: null,
     bundledSkillsDir: null,
     bypassOn: false,

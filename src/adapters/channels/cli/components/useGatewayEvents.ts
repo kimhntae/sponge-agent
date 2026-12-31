@@ -136,12 +136,13 @@ export function useGatewayEvents(params: {
       clearOldConversation(why);
       dispatch({ type: "CONVERSATION_CHANGED", why, entries: [], ...(indicators !== undefined ? { indicators } : {}) });
     };
-    const onSystemMessage = (text: string, severity?: "info" | "warning", toolResultText?: string) =>
+    const onSystemMessage = (text: string, severity?: "info" | "warning", toolResultText?: string, afterAnswer?: true) =>
       dispatch({
         type: "SYSTEM_MESSAGE",
         text,
         ...(severity ? { severity } : {}),
         ...(toolResultText !== undefined ? { toolResultText } : {}),
+        ...(afterAnswer ? { afterAnswer } : {}),
       });
     const onModelsReceived = (models: ModelProfileEntry[], openPicker = true) => dispatch({ type: "MODELS_RECEIVED", models, openPicker });
     const onSkillsReceived = (skills: SkillPickerEntry[]) => dispatch({ type: "SKILL_PICKER_OPEN", skills });

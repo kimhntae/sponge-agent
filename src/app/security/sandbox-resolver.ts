@@ -89,8 +89,13 @@ export type ResolveSandboxParams = {
    */
   readonly gatewayPort: number | null;
   /**
+   * The port sponge's MCP server listens on (T-2361), blocked right after the gateway port. **Required field** —
+   * same reason as `gatewayPort`; `null` only where the assembly has no MCP server (tests).
+   */
+  readonly mcpPort: number | null;
+  /**
    * The browser control ports the gateway reserved at startup (T-046, `platform/browser/port-pool.ts`), blocked
-   * after the gateway port. Optional here because most callers (tests, tools that judge paths only) have no
+   * after the gateway and MCP ports. Optional here because most callers (tests, tools that judge paths only) have no
    * browser; the session executor's sandbox options require it, so the assembly that starts browsers cannot
    * forget it.
    */
@@ -294,8 +299,10 @@ export type ResolvedPathBoundary = PathBoundary & {
  * **Agents' own temp folder** (T-2345, `platform/sandbox/agent-temp-dir.ts`) — only when it lies in a zone root this
  * session opened; it needs no write rule of its own there:
  * - It is what the bash gate expands `$TMPDIR` to (`grants.tmpdirZone`), because it is what the shell has.
- * - The folder itself is removed or moved only with an approval, like a zone root (`denyUnlinkPaths`, spec PM-07), or
- *   later commands would have no temp folder.
+ * - A shell removes or moves the folder itself only with an approval, like a zone root: the bash gate asks and the
+ *   kernel refuses until then (`denyUnlinkPaths`, spec PM-07), or later commands would have no temp folder. The file
+ *   tools do not ask: to them it is one more folder inside the zone. The next use makes it again
+ *   (`AgentTempDir.ensure`).
  *
  * The personal layer lies **inside** the project directory, so for sessions that are not
  * `live-owner`, it is carved out of write allowance. Reads stay open except `memory.md` (spec PM-15): a
@@ -436,7 +443,11 @@ export function resolvePathBoundary(params: ResolveSandboxParams): ResolvedPathB
       ...(guideReadable ? [guideDir] : []),
       ...(bundledSkillsReadable ? [bundledSkillsDir] : []),
     ]),
-    denyOutboundPorts: [...(params.gatewayPort === null ? [] : [params.gatewayPort]), ...(params.browserControlPorts ?? [])],
+    denyOutboundPorts: [
+      ...(params.gatewayPort === null ? [] : [params.gatewayPort]),
+      ...(params.mcpPort === null ? [] : [params.mcpPort]),
+      ...(params.browserControlPorts ?? []),
+    ],
     // Shell network (spec PM-25) — the live owner always; a narrowed session only on a measured backend.
     denyOutboundNetwork: !shellHasNetwork(params.trust, params.shellBackend),
     // Filled below, once the temporary zone roots and the write grants are known.

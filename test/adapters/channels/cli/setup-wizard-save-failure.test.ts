@@ -16,8 +16,6 @@ import { setupText } from "../../../../src/adapters/channels/cli/components/setu
 import type { TelegramClaimBot } from "../../../../src/adapters/channels/cli/telegram-claim.js";
 import type { SetupEnvironment, SetupGatewayOutcome } from "../../../../src/core/setup/run-mode.js";
 import type { Locale } from "../../../../src/contracts/config/locale.js";
-import { readSavedSetup } from "../../../../src/contracts/config/saved-setup.js";
-import { prefillFromConfig } from "../../../../src/core/setup/wizard-prefill.js";
 import { loadWizardConfig, saveWizardConfig } from "../../../../src/platform/config/wizard-config-store.js";
 import {
   describeConfigWriteRefusal,
@@ -25,6 +23,7 @@ import {
   type ConfigWriteRefusal,
 } from "../../../../src/platform/config/config-file.js";
 import { telegramSetupDescriptor } from "../../../../src/adapters/channels/telegram/setup-descriptor.js";
+import { openTestSetup } from "../../../helpers/open-setup.js";
 import { cleanupDir, makeTempDir } from "../../../helpers/temp-dir.js";
 import { IDLE_CLAIM_PAUSE } from "../../../helpers/setup-gateway-port.js";
 import { lastScreen } from "../../../helpers/ink-screen.js";
@@ -102,7 +101,7 @@ async function atReview(
   })),
 ) {
   const configPath = writeConfig(language);
-  const prefill = prefillFromConfig(readSavedSetup(await loadWizardConfig(configPath)), telegramSetupDescriptor);
+  const { prefill, start } = await openTestSetup(configPath);
   const terminal = fakeTerminal();
   const onDone = vi.fn();
   const onAbort = vi.fn();
@@ -114,6 +113,7 @@ async function atReview(
       environment: env,
       gateway: { probe: async () => env, apply, ...IDLE_CLAIM_PAUSE },
       prefill,
+      saveSetup: start.save,
       defaultLanguage: language,
       channelSetup: telegramSetupDescriptor,
       createClaimBot: () => claimBot,
@@ -133,6 +133,7 @@ async function atReview(
     text.skills.title,
     text.channel.title,
     text.runMode.title,
+    text.secretPlace.title,
   ]) {
     await vi.waitFor(() => expect(terminal.frame()).toContain(shown));
     terminal.press(ENTER);

@@ -23,7 +23,7 @@ function skills(reply: (method: string) => Record<string, unknown>) {
     request,
     show: (text) => shown.push(text),
     sessionKey: () => KEY,
-    requestSkillNew: () => {},
+    requestSkillNew: () => true,
     refreshSkillCatalog: () => {},
     resumeSession: async () => ({ ok: false, reason: "not_found" }),
   });
@@ -40,8 +40,14 @@ function owner(reply: (method: string) => Record<string, unknown>) {
     request,
     show: (text) => shown.push(text),
     sessionKey: () => KEY,
-    switchSession: async (key, notice) => { switched.push([key, notice]); },
-    sendMessage: (message, key) => sent.push([message, key]),
+    switchSession: async (key, notice) => {
+      switched.push([key, notice]);
+      return true;
+    },
+    sendMessage: (message, key) => {
+      sent.push([message, key]);
+      return true;
+    },
     setBypass: () => {},
     bypassUnreadable: "UNREADABLE",
   });
@@ -56,6 +62,19 @@ describe("RD-0 /skills show — tier·content 의 깨진 모양", () => {
     ["content null → 빈 본문", { tier: "user", content: null }, `${T.skills.showHeaderReadOnly(true, "x")}\n`],
   ])("%s", async (_name, payload, expected) => {
     const t = skills(() => payload);
+    await t.handlers.skills("show x");
+    expect(t.shown).toEqual([expected]);
+  });
+});
+
+describe("T-2388 /skills show — 쓰이지 않는 내장", () => {
+  const notice = "지금 쓰이지 않습니다 — 꺼져 있습니다. 켜기: /skills on x";
+  const header = T.skills.showHeaderReadOnly(false, "x");
+  it.each<[string, unknown, string]>([
+    ["C1 안내 줄", { enabled: false, missingBins: [], missingEnvs: [] }, `${header}\n${notice}\n│ b`],
+    ["C3 깨진 unused → 종전 화면", { enabled: "no" }, `${header}\n│ b`],
+  ])("%s", async (_name, unused, expected) => {
+    const t = skills(() => ({ tier: "bundled", content: "b", unused }));
     await t.handlers.skills("show x");
     expect(t.shown).toEqual([expected]);
   });
@@ -154,5 +173,15 @@ describe("RD-0 초안 승인 창 — skill.show 의 깨진 모양", () => {
     expect(none?.kind === "skill-draft" ? none.question.lines : undefined).toEqual([""]);
     const [num] = await ask({ tier: "pending", content: 12 });
     expect(num?.kind === "skill-draft" ? num.question.lines : undefined).toEqual(["│ 12"]);
+  });
+});
+
+describe("/skills show — 조건을 못 채운 스킬 (T-2420)", () => {
+  it.each(["active", "user"] as const)("T-2420 C1·C2 머리 바로 뒤에 사유가 오고 원문이 흉내 낸 줄에는 표시가 붙는다 (%s)", async (tier) => {
+    const notice = "아직 조건이 맞지 않아 쓰이지 않습니다 — 없는 실행 파일: gh";
+    const t = skills(() => ({ tier, content: notice, unused: { enabled: true, missingBins: ["gh"], missingEnvs: [] } }));
+    await t.handlers.skills("show s");
+    const header = tier === "user" ? T.skills.showHeaderReadOnly(true, "s") : T.skills.showHeader(false, "s");
+    expect(t.shown).toEqual([`${header}\n${notice}\n│ ${notice}`]);
   });
 });

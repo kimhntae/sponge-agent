@@ -23,6 +23,7 @@ import {
   parseContextInspectResponse,
   parseSessionHistoryResponse,
   parseBuiltinSkills,
+  parseUnmetSkills,
   parseSkillApproveResponse,
   parseSkillRestoreResponse,
   parseSkillSetEnabledResponse,
@@ -85,8 +86,9 @@ export type SessionCommandDeps = {
   /**
    * `/skills new <name> [purpose]`: asks the Gateway for the "draft this skill" turn (`skill.new`). The CLI sends
    * the name and the text after it — the sentence names a tool, and only the Gateway knows the name the session's model calls it by.
+   * Returns whether it was sent; when it was not, the notice saying so is already on screen.
    */
-  requestSkillNew: (name: string, sessionKey: string, purpose?: string) => void;
+  requestSkillNew: (name: string, sessionKey: string, purpose?: string) => boolean;
   /** Opens the skill picker. Absent on renderers that cannot show it (non-TTY). */
   showSkillPicker?: (entries: SkillPickerEntry[]) => void;
   /** Redraws a built-in row of the open picker after `/skills on|off`. Absent without a picker. */
@@ -107,7 +109,8 @@ export type SessionCommandHandlers = {
   usage: () => Promise<void>;
   structure: (args: string) => Promise<void>;
   context: (args: string) => Promise<void>;
-  skills: (args: string) => Promise<void>;
+  /** `onNotSent` runs before this returns its promise when `new` could not be sent, so the input box can keep the typed line. */
+  skills: (args: string, onNotSent?: () => void) => Promise<void>;
   /** `/resume` — lists the conversations closed with `/clear` (picker on a TTY, text otherwise). */
   resume: () => Promise<void>;
   /** A conversation picked in the `/resume` picker: switch to it, then redraw or say why not. */
@@ -354,7 +357,7 @@ export function createSessionCommandHandlers(deps: SessionCommandDeps): SessionC
    * leaves the model using bash even after the tool exists. The draft then skips pending, so the approval gate
    * becomes meaningless, and a direct write to the active path fails under InjectionWritePolicy.
    */
-  async function skills(args: string): Promise<void> {
+  async function skills(args: string, onNotSent?: () => void): Promise<void> {
     const tokens = args.trim().split(/\s+/).filter(Boolean);
     const sub = tokens[0];
     // The "--user" flag applies only to approve; it is stripped from the arguments wherever it appears (`new` reads its text itself).
@@ -382,6 +385,7 @@ export function createSessionCommandHandlers(deps: SessionCommandDeps): SessionC
         const readOnly = readOnlySkills(parseSkillCatalog(payload) ?? []);
         show(formatSkillList(
           active, pending, text.skills, needsReapproval, readOnly, readApprovalRecordNewer(payload), parseBuiltinSkills(payload),
+          parseUnmetSkills(payload),
         ));
         return;
       }
@@ -390,8 +394,11 @@ export function createSessionCommandHandlers(deps: SessionCommandDeps): SessionC
         // A flag where the name goes is a mistake: dropping it and going on would hide that. After the name it is text.
         if (!name || tokens[1] !== name) { show(text.skills.usageNew); return; }
         const purpose = textAfterName(args);
-        if (purpose) deps.requestSkillNew(name, deps.sessionKey(), purpose);
-        else deps.requestSkillNew(name, deps.sessionKey());
+        const sent = purpose
+          ? deps.requestSkillNew(name, deps.sessionKey(), purpose)
+          : deps.requestSkillNew(name, deps.sessionKey());
+        // No `await` may come before this: the input box decides what to keep as soon as the submit returns.
+        if (!sent) { onNotSent?.(); return; }
         show(text.skills.draftRequested(name));
         return;
       }
@@ -411,7 +418,7 @@ export function createSessionCommandHandlers(deps: SessionCommandDeps): SessionC
 
       if (sub === "show") {
         const shown = parseSkillShowResponse(await deps.request("skill.show", { sessionKey: deps.sessionKey(), name }));
-        show(formatSkillShow(name, shown.tier, shown.content, text.skills));
+        show(formatSkillShow(name, shown.tier, shown.content, text.skills, shown.unused));
         return;
       }
       if (sub === "approve") {
@@ -435,6 +442,7 @@ export function createSessionCommandHandlers(deps: SessionCommandDeps): SessionC
             readOnlySkills(parseSkillCatalog(listed) ?? []),
             readApprovalRecordNewer(listed),
             parseBuiltinSkills(listed),
+            parseUnmetSkills(listed),
           )}`;
         } catch (listError) {
           // The approval stands; only the list could not be read, and the line says so.

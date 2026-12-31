@@ -11,13 +11,15 @@ import type { ChannelSetupDescriptor } from "../../contracts/channels/setup.js";
 import type { WizardState } from "./wizard-machine.js";
 
 export function buildWizardConfig(state: WizardState, channelSetup: ChannelSetupDescriptor): WizardConfig {
-    const providersConfig: Record<string, { apiKey: string } | { enabled: true }> = {};
+  const providersConfig: Record<string, { apiKey?: string } | { enabled: true }> = {};
   for (const p of state.selectedProviders) {
     if (!isKeyedProvider(p)) {
       providersConfig[p] = { enabled: true };
     } else {
       const key = state.apiKeys[p];
       if (key) providersConfig[p] = { apiKey: key };
+      // Kept without a value: stored, but not readable now. The provider is still on.
+      else if (state.keptSecrets.apiKeys.has(p)) providersConfig[p] = {};
     }
   }
   return {

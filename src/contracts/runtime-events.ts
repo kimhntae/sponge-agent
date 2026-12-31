@@ -43,10 +43,16 @@ export type LifecyclePayload =
  */
 export type RunStartedPayload = { phase: "started"; input?: string; channel?: string };
 
+/**
+ * `substituted` is `true` when the run was meant for one model (the picked one, or the default) and another one ran
+ * instead, whether that model failed in this run or was skipped for its cooldown (T-2408). `attempt` cannot say it:
+ * a skipped model leaves the other one answering at attempt 1. Absent otherwise, and from a Gateway that predates it.
+ */
 export type RunCompletedPayload = {
   phase: "complete";
   attempt: number;
   model: string;
+  substituted?: boolean;
   sessionTotalInput: number;
   sessionTotalOutput: number;
   /** Session cache totals, kept apart from `sessionTotalInput` (which excludes cache). Absent when the provider reports no cache usage. */
@@ -202,6 +208,7 @@ export const EVENT_SCHEMAS: { [S in RuntimeStream]: TSchema } = {
     phase: Type.Literal("complete"),
     attempt: Type.Integer({ minimum: 1 }),
     model: Type.String({ minLength: 1 }),
+    substituted: Type.Optional(Type.Boolean()),
     sessionTotalInput: Type.Number({ minimum: 0 }),
     sessionTotalOutput: Type.Number({ minimum: 0 }),
     sessionTotalCacheRead: Type.Optional(Type.Number({ minimum: 0 })),

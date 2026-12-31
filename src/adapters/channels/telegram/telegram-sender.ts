@@ -17,12 +17,15 @@
  *
  * `sendFile(dest, file)` is the one place that uploads a file (T-1863): a picture through `sendPhoto`, anything else
  * through `sendDocument`, into the destination's topic like a text. It is not retried — an upload Telegram already
- * took would arrive twice — and it settles as a value, so the model reads why a file did not arrive.
+ * took would arrive twice — and it settles as a value, so the model reads why a file did not arrive. The file is read
+ * by `readOutgoingFile` (`platform/fs/outgoing-file.ts`), never by name: a link put on its way since it was judged fails
+ * the send (T-2437).
  */
 import { InputFile, type Api } from "grammy";
 import type { OutgoingFile } from "../../../contracts/channels/file-send.js";
 import type { TextSegment } from "../../../contracts/channels/text-format.js";
 import type { MessageOpResult } from "../../../contracts/channels/message-ops.js";
+import { readOutgoingFile } from "../../../platform/fs/outgoing-file.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 import type { Message } from "grammy/types";
 import { threadOptionsOf, type TgDestination } from "./destination.js";
@@ -275,7 +278,17 @@ export class TelegramSender {
   }
 
   async sendFile(dest: TgDestination, file: OutgoingFile): Promise<MessageOpResult> {
-    const upload = new InputFile(file.path, file.name);
+    const read = await readOutgoingFile(file);
+    if (!read.ok) {
+      this.logger?.warn("telegram.send.file_failed", {
+        chatId: dest.chatId,
+        kind: file.kind,
+        failure: "unreadable",
+        code: read.code,
+      });
+      return { ok: false, reason: `the file could not be read (${read.code})` };
+    }
+    const upload = new InputFile(read.bytes, file.name);
     const options = { ...threadOptionsOf(dest), ...(file.caption !== undefined ? { caption: file.caption } : {}) };
     try {
       if (file.kind === "photo") await this.api.sendPhoto(dest.chatId, upload, options);

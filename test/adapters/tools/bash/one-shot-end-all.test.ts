@@ -1,9 +1,10 @@
 /**
- * 한 번 실행이 시간 제한·중단에 걸리면 결과가 바로 오고 띄운 것이 남지 않는다 — 실제 프로세스 (T-2052, 합격선 O1~O8).
+ * 한 번 실행이 시간 제한·중단에 걸리면 결과가 바로 오고(T-2052 O1~O8), 어떻게 끝나든 띄운 것이 남지 않는다(T-2386 O9~O12) — 실제 프로세스.
  *
  * 남는 자식은 30초를 산다. 고치기 전에는 결과가 그 수명을 기다렸으므로 10초 상한이면 두 동작이 갈리고,
  * 부하가 높아도 흔들리지 않는다. 얼마나 빨리 오는지는 여기서 보지 않는다(따로 쟀다).
  */
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runOneShot } from "../../../../src/adapters/tools/bash/one-shot.js";
@@ -125,5 +126,28 @@ describe.runIf(process.platform === "darwin")("T-2052 runOneShot — 제한·중
     r.abort();
     await timed(expect(r.result).rejects.toMatchObject({ name: "AbortError" }));
     expect(await isGone(child)).toBe(true);
+  }, 60_000);
+
+  it.each([
+    ["PM-34 O9 출력을 돌린 배경", "sleep 30 >/dev/null 2>&1 & echo $! > pids"],
+    ["PM-34 O10 신호를 무시하는 배경", "(trap '' TERM INT HUP; while :; do sleep 1; done) >/dev/null 2>&1 & echo $! > pids"],
+  ])("%s도 정상 종료의 결과가 온 순간 남아 있지 않다", async (_name, command) => {
+    const out = await timed(run(command).result);
+    const alive = isAlive(await pid());
+    expect(alive).toBe(false);
+    expect(out).toMatchObject({ stderr: "", exitCode: 0 });
+  }, 60_000);
+
+  it("PM-08 O11 결과가 온 뒤에는 그 승인으로 넓힌 쓰기가 더 일어나지 않는다", async () => {
+    const out = await timed(run("(sleep 2; echo x > after) >/dev/null 2>&1 & exit 0").result);
+    expect(out.exitCode).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 4_000));
+    expect(existsSync(path.join(f.projectDir, "after"))).toBe(false);
+  }, 60_000);
+
+  it("O12 스스로 떨어져 나간 데몬이 있어도 정상 종료의 결과는 온다", async () => {
+    const r = run(`perl -MPOSIX -e 'fork and exit; setsid; fork and exit; open F, ">pids"; print F "$$\\n"; close F; open STDOUT, ">/dev/null"; open STDERR, ">/dev/null"; exec "sleep", "30"'; while [ ! -s pids ]; do sleep 0.05; done`);
+    await pid(); // 데몬은 남을 수 있다(PM-34 수용한 한계) — 거두기만 한다
+    expect((await timed(r.result)).exitCode).toBe(0);
   }, 60_000);
 });

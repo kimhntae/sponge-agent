@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { MissingNames } from "../../contracts/skills/builtin-admin.js";
 import type { SkillMetadata } from "../../contracts/skills/types.js";
 
 /**
@@ -36,6 +37,11 @@ export function getMissingBins(meta: SkillMetadata): string[] {
 export function getMissingEnvs(meta: SkillMetadata): string[] {
   const envs = meta.sponge?.requires?.env ?? [];
   return envs.filter((key) => !process.env[key]);
+}
+
+/** Everything the skill needs and does not have. Both lists are empty exactly when `isEligible` answers true. */
+export function getMissingNames(meta: SkillMetadata): MissingNames {
+  return { missingBins: getMissingBins(meta), missingEnvs: getMissingEnvs(meta) };
 }
 
 function hasBin(bin: string): boolean {

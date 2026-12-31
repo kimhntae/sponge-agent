@@ -18,7 +18,8 @@ import type { PathAccess, PathDeclarer } from "../../../contracts/security/path-
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 import { errorCode } from "../../../contracts/errors.js";
 import { fillTemplate } from "../../../core/text/template.js";
-import { toAbsolute, lexicalPath } from "./shared.js";
+import { READ_NO_LINK, WRITE_NO_LINK, linkFreeAccess } from "../../../platform/fs/link-free-path.js";
+import { judgedPath, toAbsolute, lexicalPath } from "./shared.js";
 import { defineTool, implementTool } from "../define-tool.js";
 
 export const EDIT_FILE_TOOL = defineTool(
@@ -71,15 +72,18 @@ function countOccurrences(haystack: string, needle: string): number {
 
 export function createEditFileTool(workingDir: string, logger?: StructuredLogger): Tool {
   return implementTool(EDIT_FILE_TOOL, {
-    async execute(parsed): Promise<unknown> {
+    async execute(parsed, _signal, hooks): Promise<unknown> {
       if (parsed.old_string === parsed.new_string) {
         throw new Error("edit_file: old_string and new_string are identical — nothing to do.");
       }
-      const target = toAbsolute(workingDir, parsed.path);
+      const target = judgedPath(hooks, "write", () => toAbsolute(workingDir, parsed.path));
+      const links = await linkFreeAccess();
 
       let content: string;
       try {
-        content = await fs.promises.readFile(target, "utf-8");
+        content = await links.atPath(target, (opened) =>
+          fs.promises.readFile(opened, { encoding: "utf-8", flag: READ_NO_LINK }),
+        );
       } catch (err) {
         throw new Error(
           `edit_file: cannot read file — ${errorCode(err) ?? "unknown error"}`,
@@ -101,7 +105,9 @@ export function createEditFileTool(workingDir: string, logger?: StructuredLogger
           : content.replace(parsed.old_string, parsed.new_string);
 
       try {
-        await fs.promises.writeFile(target, updated, "utf-8");
+        await links.atPath(target, (opened) =>
+          fs.promises.writeFile(opened, updated, { encoding: "utf-8", flag: WRITE_NO_LINK }),
+        );
       } catch (err) {
         throw new Error(
           `edit_file: cannot write file — ${errorCode(err) ?? "unknown error"}`,

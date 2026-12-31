@@ -91,6 +91,7 @@ function boundaryFor(situation: Situation): SandboxSpec {
     spongeDataDir: dataDir,
     trust: trustFor(situation).trust,
     gatewayPort: null,
+    mcpPort: null,
     guideDir: null,
     bundledSkillsDir: null,
     bypassOn: false,

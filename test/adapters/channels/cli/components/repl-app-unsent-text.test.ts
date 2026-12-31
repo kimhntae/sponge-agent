@@ -3,6 +3,7 @@
  *
  * `online` 이 false 면 전송은 실제 클라이언트처럼 끝난다: `onNotSent` 다음 안내 한 줄, 그리고 false.
  */
+import { shownLine, type Outgoing } from "../../../../../src/adapters/channels/cli/outgoing.js";
 import React from "react";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -18,6 +19,9 @@ const COLUMNS = 80;
 const ROWS = 40;
 const UP = "\u001b[A";
 const KILL_TO_START = "\u0015";
+const DOWN = "\u001b[B";
+/** Shift+Enter — 터미널의 확장 키 표기. */
+const SHIFT_ENTER = "\u001b[13;2u";
 const NOTICE = cliText("ko").connection.messageNotSent;
 /** 붙여넣기 표식. 한 묶음 안에서도 앞 글자와 별개의 입력으로 갈라져, 사이에 렌더 없이 이어 처리된다. */
 const paste = (text: string): string => `\u001b[200~${text}\u001b[201~`;
@@ -38,7 +42,8 @@ function mount() {
   const app = inkRender(
     React.createElement(ReplApp, {
       emitter,
-      onSendMessage: (text: string, _model?: string, onNotSent?: () => void) => {
+      onSendMessage: (message: Outgoing, _model?: string, onNotSent?: () => void) => {
+        const text = shownLine(message);
         tried.push(text);
         if (link.online) {
           sent.push(text);
@@ -159,5 +164,60 @@ describe("ReplApp — 보내지 못한 글은 입력 줄에 남는다 (T-2273)",
     m.link.online = true;
     await m.type(KILL_TO_START, "lost", "\r", UP);
     expect(m.draft()).toEqual(["❯ lost"]);
+  });
+});
+
+describe("ReplApp — ↓ 는 입력 기록을 보고 있을 때만 글을 바꾼다 (T-2404)", () => {
+  let current: ReturnType<typeof mount> | null = null;
+  const start = async () => {
+    current = mount();
+    await sleep(120);
+    current.link.online = true;
+    return current;
+  };
+  afterEach(() => {
+    current?.app.unmount();
+    current = null;
+  });
+
+  it("↑ 없이 ↓ 를 눌러도 쓰던 글이 그대로다", async () => {
+    const m = await start();
+    await m.type("hello", DOWN);
+    expect(m.draft()).toEqual(["❯ hello"]);
+    await m.type(KILL_TO_START, "ok", "\r", "next", DOWN);
+    expect(m.draft()).toEqual(["❯ next"]);
+  });
+
+  it("↓ 로 쓰던 글에 돌아온 뒤 고치고 다시 ↓ 를 눌러도 고친 글이 남는다", async () => {
+    const m = await start();
+    await m.type("ok", "\r", "draft", UP);
+    expect(m.draft()).toEqual(["❯ ok"]);
+    await m.type(DOWN);
+    expect(m.draft()).toEqual(["❯ draft"]);
+    await m.type("x", DOWN);
+    expect(m.draft()).toEqual(["❯ draftx"]);
+  });
+
+  it("기록이 비어 ↑ 가 아무것도 보이지 않았으면 ↓ 도 아무것도 바꾸지 않는다", async () => {
+    const m = await start();
+    await m.type("one", UP, SHIFT_ENTER, DOWN, "!");
+    expect(m.draft()).toEqual(["❯ one", "  !"]);
+  });
+
+  it("불러온 글에 줄을 더한 뒤 ↓ 를 눌러도 그 글이 남는다", async () => {
+    const m = await start();
+    await m.type("ok", "\r", "draft", UP, SHIFT_ENTER, DOWN);
+    expect(m.draft()).toEqual(["❯ ok", ""]);
+  });
+
+  it("기록이 여러 건이면 ↑↓ 로 오가다 마지막에 쓰던 글로 돌아온다", async () => {
+    const m = await start();
+    await m.type("a", "\r", "b", "\r", "draft");
+    const seen: string[][] = [];
+    for (const key of [UP, UP, DOWN, DOWN, DOWN]) {
+      await m.type(key);
+      seen.push(m.draft());
+    }
+    expect(seen).toEqual([["❯ b"], ["❯ a"], ["❯ b"], ["❯ draft"], ["❯ draft"]]);
   });
 });

@@ -75,8 +75,20 @@
  *     current folder, so the critical-path guard misses them. Backed by the kernel.
  *   - **L3** Targets built from variables or command substitution (`T=~/x; rm -rf $T`, `rm -rf $(echo ~/x)`):
  *     only `~`, `$HOME`, `${HOME}` and absolute literals resolve. Backed by the kernel.
- *     A `${…}` with whitespace in it (`rm -rf ${x:-~/x b}`, T-2303) is the same limit: it reads as one word that
- *     names no path, so the bash gate's removal list lets it pass without asking, as it does `$T`.
+ *     The default written inside a `${…}` is the same limit, with whitespace in it or not (`rm ${x:-/a}`,
+ *     `rm -rf ${x:-~/x b}`; also `${x-…}` and `${x:+…}`): it reads as one word that names no path, so the bash gate
+ *     lets it pass without asking, as it does `$T` (T-2303; user decision 2026-12-29, T-2326). Rejected: reading the
+ *     default (it would ask about a path the command does not use when `x` has a value), and reading it only for the
+ *     protections below (one word read differently by each check).
+ *     Some protections have only the string reading (`stringOnly` in the protection ledger), so the kernel does not
+ *     back this shape there. These miss a default that they refuse when it is written directly:
+ *       - `shell-proc-write` on Linux (`> ${x:-/proc/self/…}`). Only the verdict was checked; whether the write takes
+ *         effect in the Linux kernel sandbox was not measured.
+ *       - `third-party-outside` (`cat ${x:-/outside/f}`). On macOS the narrowed read refused it; Linux was not measured.
+ *       - `disk-device-write-opened` (`> ${x:-/dev/disk9}`, `tee ${x:-/dev/disk9}`).
+ *       - `repo-doc-content` (`> ${x:-CLAUDE.md}`).
+ *       - `writable-area-command` (`chmod ${x:-777} a`, `rm ${x:--rf} a`).
+ *       - `download-and-run` (`curl … | ${x:-sh}`) and `format-or-shutdown` (`${x:-mkfs} /a`).
  *   - **L4** Paths `xargs` receives on standard input (`echo ~/x | xargs rm -rf`): only the words written after
  *     `xargs <command>` are read. Backed by the kernel.
  *   - **L5** A word that starts with a glob (`find . *`), which the shell may expand to a dash file name such as

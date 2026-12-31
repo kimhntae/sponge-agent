@@ -9,7 +9,7 @@
  * Summary the CLI receives when a run ends: session tokens plus how the run actually executed.
  * Per-run input/output tokens are not in the `run.completed` payload, so they are not here either.
  *
- * `model` and `attempt` are delivered only for completed runs (absent when aborted or failed).
+ * `model` and `substituted` are delivered only for completed runs (absent when aborted or failed).
  */
 export type RunEndSummary = {
   /** Session-cumulative input tokens */
@@ -23,8 +23,8 @@ export type RunEndSummary = {
   contextOccupiedTokens?: number;
   /** Model this run actually used */
   model?: string;
-  /** Attempt count. 2 or more means earlier attempts failed and fell back to another candidate */
-  attempt?: number;
+  /** `true` when `model` ran in place of the one the run was meant for; absent otherwise */
+  substituted?: boolean;
 };
 
 export interface CliRenderer {
@@ -57,9 +57,10 @@ export interface CliRenderer {
   onRunEnd(runId: string, status: "completed" | "failed" | "aborted", summary?: RunEndSummary, error?: string): void;
   /**
    * Displays system messages such as slash command output (safe in both TUI and non-TUI). `severity` and the
-   * tool-result text are display hints; a renderer without color or folding ignores them.
+   * tool-result text are display hints; a renderer without color or folding ignores them. `afterAnswer` asks for the
+   * line below the answer still being shown; a renderer that writes text as it arrives is already past it.
    */
-  showSystemMessage?(text: string, severity?: "info" | "warning", toolResultText?: string): void;
+  showSystemMessage?(text: string, severity?: "info" | "warning", toolResultText?: string, afterAnswer?: true): void;
   /** Live output of a running `!command` (`null` when it ended); a renderer without a live area ignores it. */
   showShellProgress?(text: string | null): void;
   /** A thinking block delta arrived */

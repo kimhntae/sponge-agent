@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -60,6 +60,7 @@ function makeGate(
     pendingSessions?: readonly string[];
     primaryCandidate?: { provider: string; model: string };
     accessor?: ProfilesAccessor;
+    nowMs?: () => number;
   } = {},
 ) {
   const api = {
@@ -97,6 +98,7 @@ function makeGate(
     profilesAccessor,
     configPath,
     resume,
+    ...(opts.nowMs ? { nowMs: opts.nowMs } : {}),
   });
   const texts = () => api.sendMessage.mock.calls.map(([, text]) => String(text));
   return { gate, api, held, resume, logger, texts };
@@ -365,5 +367,161 @@ describe("모델 질문은 옛 Claude 모델을 빼고 번호를 매긴다 (T-21
     await expect(gate.answerText(origin.convKey, "7")).resolves.toBe("consumed");
     expect(await loadDefaultModel(configPath)).toBe("anthropic/gone");
     expect(resume).not.toHaveBeenCalled();
+  });
+});
+
+describe("DefaultModelGate.show — `/model` 질문 (T-2400)", () => {
+  const A = "anthropic/claude-a";
+  const B = "anthropic/claude-b";
+  /** An accessor whose saved model is in the list. */
+  const accessorOf = (over: Partial<ProfilesAccessor> = {}): ProfilesAccessor => ({
+    getProfiles: async () => ({ profiles: profiles.map((p) => ({ ...p })), defaultModelMismatch: { matched: true } }),
+    getCachedProfiles: () => undefined,
+    getContextWindow: () => undefined,
+    pickerProfiles: (list) => [...list],
+    refreshForPicker: vi.fn().mockResolvedValue(undefined),
+    refreshIfStale: async () => undefined,
+    ...over,
+  });
+  const open = async (opts: Parameters<typeof makeGate>[0] = {}) => {
+    await saveDefaultModel(configPath, B);
+    const made = makeGate({ accessor: accessorOf(), ...opts });
+    await made.gate.show(origin);
+    return made;
+  };
+
+  it("S1·S12 지금 모델과 모델마다 버튼, 붙잡은 메시지는 없다", async () => {
+    const { gate, held, texts, api } = await open();
+    expect(texts()).toEqual([T.choose(B, `1. ${A}\n2. ${B}`)]);
+    expect(buttonOf(api, 2).position).toBe(2);
+    expect(gate.isPending(origin.convKey)).toBe(true);
+    expect(held.heldReason(origin.convKey)).toBeUndefined();
+  });
+
+  it("S2 다른 이유로 붙잡은 메시지는 건드리지 않는다", async () => {
+    await saveDefaultModel(configPath, B);
+    const { gate, held } = makeGate({ accessor: accessorOf() });
+    held.hold(origin.convKey, "topic-project", turn);
+    await gate.show(origin);
+    await gate.answerText(origin.convKey, "1");
+    expect(held.release(origin.convKey, "topic-project")).toEqual(turn);
+  });
+
+  it.each(["button", "number"])("S4·S5 %s 로 고르면 저장만 하고 아무것도 실행하지 않는다", async (how) => {
+    await saveDefaultModel(configPath, A);
+    const { gate, api, resume, texts, logger } = makeGate({ accessor: accessorOf() });
+    await gate.show(origin);
+    if (how === "button") await expect(press(gate, api, 2)).resolves.toBe("picked");
+    else await expect(gate.answerText(origin.convKey, "2")).resolves.toBe("picked");
+    expect(await loadDefaultModel(configPath)).toBe(B);
+    expect(resume).not.toHaveBeenCalled();
+    expect(texts().at(-1)).toBe(T.changed(B));
+    expect(api.editMessageReplyMarkup).toHaveBeenCalledWith(origin.chatId, 900);
+    expect(gate.isPending(origin.convKey)).toBe(false);
+    await expect(press(gate, api, 1)).resolves.toBe("expired");
+    expect(logger.snapshot().filter((e) => e.event === "config.default_model.saved")).toHaveLength(1);
+  });
+
+  it("S6 번호가 아닌 글은 말없이 닫는다", async () => {
+    const { gate, api, texts } = await open();
+    await expect(gate.answerText(origin.convKey, "안녕")).resolves.toBe("closed");
+    expect(texts()).toHaveLength(1);
+    expect(api.editMessageReplyMarkup).toHaveBeenCalledOnce();
+    expect(await loadDefaultModel(configPath)).toBe(B);
+  });
+
+  it("S7·S8 목록 밖 번호와 취소의 문구는 앞 메시지를 말하지 않는다", async () => {
+    const bad = await open();
+    await expect(bad.gate.answerText(origin.convKey, "99")).resolves.toBe("consumed");
+    expect(bad.texts().at(-1)).toBe(T.chooseNotRecognized);
+    expect(bad.gate.isPending(origin.convKey)).toBe(false);
+    const cancelled = await open();
+    await expect(cancelled.gate.cancel(origin.convKey)).resolves.toBe(true);
+    expect(cancelled.texts().at(-1)).toBe(T.chooseCancelled);
+    expect(await loadDefaultModel(configPath)).toBe(B);
+  });
+
+  it("S9 2분 뒤 만료된다", async () => {
+    let now = 0;
+    await saveDefaultModel(configPath, B);
+    const { gate, api } = makeGate({ accessor: accessorOf(), nowMs: () => now });
+    await gate.show(origin);
+    now = 119_000;
+    expect(gate.isPending(origin.convKey)).toBe(true);
+    now = 121_000;
+    expect(gate.isPending(origin.convKey)).toBe(false);
+    await expect(press(gate, api, 1)).resolves.toBe("expired");
+  });
+
+  it("S10 다시 열면 앞 목록의 버튼은 만료되고 지워진다", async () => {
+    const { gate, api } = await open();
+    const first = buttonOf(api, 1);
+    await gate.show(origin);
+    await expect(gate.pick(first.token, first.position, origin.chatId)).resolves.toBe("expired");
+    expect(api.editMessageReplyMarkup).toHaveBeenCalledOnce();
+  });
+
+  it("S11 열 때 목록을 새로 받고 새 모델이 버튼에 있다", async () => {
+    let list = profiles;
+    const refreshForPicker = vi.fn(async () => {
+      list = [...profiles, { profileId: "anthropic/claude-new", provider: "anthropic", model: "claude-new", isDefault: false }];
+    });
+    const { texts } = await open({
+      accessor: accessorOf({ refreshForPicker, getProfiles: async () => ({ profiles: list, defaultModelMismatch: { matched: true } }) }),
+    });
+    expect(refreshForPicker).toHaveBeenCalledOnce();
+    expect(texts()[0]).toContain("3. anthropic/claude-new");
+  });
+
+  it("S13 저장한 모델이 사라졌으면 그렇게 말하고 실제로 답하는 모델을 보인다", async () => {
+    const { gate, texts } = makeGate({
+      accessor: accessorOf({
+        getProfiles: async () => ({
+          profiles,
+          defaultModelMismatch: { matched: false, savedProfileId: "anthropic/gone", fallbackProfileId: A },
+        }),
+      }),
+    });
+    await gate.show(origin);
+    expect(texts()[0]).toBe(`${T.savedGone("anthropic/gone")}\n${T.choose(A, `1. ${A}\n2. ${B}`)}`);
+  });
+
+  it("S14 피커가 숨기는 모델이 저장값이면 지금 모델로 그 이름을 말한다", async () => {
+    const hidden = CLAUDE_13.find((id) => !SHOWN_6.includes(id))!;
+    await saveDefaultModel(configPath, hidden);
+    const { gate, texts } = makeGate({
+      accessor: accessorOf({
+        getProfiles: async () => ({ profiles: claude13(), defaultModelMismatch: { matched: true } }),
+        pickerProfiles: (list) => list.filter((p) => SHOWN_6.includes(p.profileId)),
+      }),
+    });
+    await gate.show(origin);
+    const shown = idsOf(claude13().filter((p) => SHOWN_6.includes(p.profileId)));
+    expect(texts()[0]).toBe(T.choose(hidden, shown.map((id, i) => `${i + 1}. ${id}`).join("\n")));
+  });
+
+  it("S15 모델이 없으면 한 줄만 보내고 질문을 열지 않는다", async () => {
+    const { gate, texts } = await open({
+      accessor: accessorOf({ getProfiles: async () => ({ profiles: [], defaultModelMismatch: { matched: true } }) }),
+    });
+    expect(texts()).toEqual([T.unavailable]);
+    expect(gate.isPending(origin.convKey)).toBe(false);
+  });
+
+  it("S16 고르는 순간 설정이 깨져 있으면 손상 알림, 파일은 그대로", async () => {
+    const { gate, texts, logger } = await open();
+    await writeFile(configPath, "{ broken", "utf-8");
+    await expect(gate.answerText(origin.convKey, "1")).resolves.toBe("consumed");
+    expect(texts().at(-1)).toMatch(/^⚠️ /);
+    expect(texts().at(-1)).toContain(configPath);
+    await expect(readFile(configPath, "utf-8")).resolves.toBe("{ broken");
+    expect(logger.snapshot().filter((e) => e.event === "config.default_model.save_failed")).toHaveLength(1);
+  });
+
+  it("소유자 1:1 이 아니면 거절하고 목록을 열지 않는다", async () => {
+    const { gate, texts } = makeGate({ accessor: accessorOf() });
+    await gate.show({ ...origin, isDirect: false });
+    expect(texts()).toEqual([T.chooseOwnerOnly]);
+    expect(gate.isPending(origin.convKey)).toBe(false);
   });
 });

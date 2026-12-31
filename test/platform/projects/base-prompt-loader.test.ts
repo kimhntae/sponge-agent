@@ -8,6 +8,7 @@ import {
   BASE_PROMPT_MAX_CHARS,
   renderBasePrompt,
   renderConversationLine,
+  renderModelLine,
   renderTodayLine,
 } from "../../../src/core/projects/base-prompt.js";
 import {
@@ -634,6 +635,17 @@ describe("오늘 날짜 줄 — 실제 문장 (T-2019)", () => {
     for (const name of ["{{date}}", "{{weekday}}"]) expect(today.split(name).length - 1, name).toBe(1);
     const line = renderTodayLine(real(), { atMs: Date.parse("2026-12-14T03:00:00Z"), timeZone: "Asia/Seoul" });
     expect(line).toBe("Today is 2026-12-14 (Monday), the user's local date.");
+  });
+});
+
+describe("모델 이름 줄 — 실제 문장 (T-2402)", () => {
+  it("AM-02 이름을 글자 그대로 채운 한 줄이고, 물으면 그 ID 로 답하라는 말이 있다", () => {
+    const { model } = real();
+    expect(model).not.toContain("\n");
+    expect(model.split("{{model}}").length - 1).toBe(1);
+    expect(renderModelLine(real(), "claude-haiku-4-5")).toBe(
+      "You are running as the model claude-haiku-4-5. When asked which model you are, answer with exactly that ID.",
+    );
   });
 });
 

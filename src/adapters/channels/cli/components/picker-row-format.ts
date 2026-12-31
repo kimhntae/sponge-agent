@@ -38,6 +38,25 @@ export function builtinDescription(
 /** What a bundled skill lacks. A skill that lacks either is not used even when on. */
 export type MissingRequirements = { readonly bins: readonly string[]; readonly envs: readonly string[] };
 
+/**
+ * What a bundled skill's row says about the skill of the same name that replaces it: used instead, or not used either
+ * because it lacks something (`unmet`). `undefined` when nothing replaces it.
+ */
+export function shadowedNote(
+  shadowedBy: "user" | "project" | undefined,
+  unmet: boolean,
+  copy: {
+    readonly shadowedShared: string;
+    readonly shadowedProject: string;
+    readonly shadowedSharedUnmet: string;
+    readonly shadowedProjectUnmet: string;
+  },
+): string | undefined {
+  if (shadowedBy === undefined) return undefined;
+  if (shadowedBy === "user") return unmet ? copy.shadowedSharedUnmet : copy.shadowedShared;
+  return unmet ? copy.shadowedProjectUnmet : copy.shadowedProject;
+}
+
 /** The line under the list for a skill that lacks something: every missing program, then every variable. */
 export function missingDetail(
   name: string,

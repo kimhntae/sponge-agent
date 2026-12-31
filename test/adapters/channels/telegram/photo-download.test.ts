@@ -2,7 +2,8 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { PhotoSize } from "grammy/types";
 import { createTelegramBot, telegramFileRoot } from "../../../../src/adapters/channels/telegram/create-bot.js";
-import { MAX_PHOTO_BYTES, PHOTO_TIMEOUT_MS, TelegramPhotoDownloader } from "../../../../src/adapters/channels/telegram/photo-download.js";
+import { PHOTO_TIMEOUT_MS, TelegramPhotoDownloader } from "../../../../src/adapters/channels/telegram/photo-download.js";
+import { MAX_TURN_PICTURE_BYTES } from "../../../../src/contracts/sessions/turn-picture.js";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import { FAKE_TOKEN, startFakeTelegramApi, TELEGRAM_ERRORS, type FakePhotoFile } from "../../../helpers/fake-telegram-api.js";
 import { jpeg, png } from "../../../helpers/photo-bytes.js";
@@ -56,7 +57,7 @@ describe("Telegram 사진 받기 (T-2229)", () => {
     for (const announce of [null, 1_000_000]) {
       const t = await setup();
       const small = jpeg("small");
-      const got = await t.download([{ bytes: jpeg("tiny"), announce: null }, { bytes: small, announce: null }, { bytes: jpeg("big", MAX_PHOTO_BYTES * 2), announce }]);
+      const got = await t.download([{ bytes: jpeg("tiny"), announce: null }, { bytes: small, announce: null }, { bytes: jpeg("big", MAX_TURN_PICTURE_BYTES * 2), announce }]);
       expect(bytesOf(got)?.equals(small)).toBe(true);
       expect(t.api.fileRequests).toEqual(["file3", "file2"]);
     }
@@ -64,10 +65,10 @@ describe("Telegram 사진 받기 (T-2229)", () => {
 
   it("P3 정확히 5,242,880바이트는 받고 한 바이트 더 크면 다음 판으로 간다", async () => {
     const t = await setup();
-    expect(MAX_PHOTO_BYTES).toBe(5_242_880);
-    expect(bytesOf(await t.download([{ bytes: jpeg("x", MAX_PHOTO_BYTES), announce: null }]))?.length).toBe(MAX_PHOTO_BYTES);
+    expect(MAX_TURN_PICTURE_BYTES).toBe(5_242_880);
+    expect(bytesOf(await t.download([{ bytes: jpeg("x", MAX_TURN_PICTURE_BYTES), announce: null }]))?.length).toBe(MAX_TURN_PICTURE_BYTES);
     const small = jpeg("small");
-    expect(bytesOf(await t.download([{ bytes: small, announce: null }, { bytes: jpeg("x", MAX_PHOTO_BYTES + 1), announce: null }]))?.equals(small)).toBe(true);
+    expect(bytesOf(await t.download([{ bytes: small, announce: null }, { bytes: jpeg("x", MAX_TURN_PICTURE_BYTES + 1), announce: null }]))?.equals(small)).toBe(true);
   });
 
   it("P4 모든 판이 넘으면 실패이고 받지 않는다", async () => {
@@ -102,7 +103,7 @@ describe("Telegram 사진 받기 (T-2229)", () => {
 
   it("P6b 큰 판에서 작은 판으로 넘어가도 상한을 새로 재지 않는다", async () => {
     const t = await setup();
-    await t.download([{ bytes: jpeg("small"), announce: null }, { bytes: jpeg("x", MAX_PHOTO_BYTES + 1), announce: null }]);
+    await t.download([{ bytes: jpeg("small"), announce: null }, { bytes: jpeg("x", MAX_TURN_PICTURE_BYTES + 1), announce: null }]);
     expect(t.api.fileRequests).toHaveLength(2);
     expect(t.bounds).toEqual([PHOTO_TIMEOUT_MS]);
   });

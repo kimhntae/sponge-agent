@@ -86,7 +86,7 @@ function writeConfig(world: World, content: string): string {
 }
 
 describe("T-2317 sponge <명령> --help 는 실행하지 않고 usage 를 낸다", () => {
-  it.each(["chat", "setup", "security", "security audit", "doctor"].flatMap((c) => [`${c} --help`, `${c} -h`]).concat("security audit --fix --help"))(
+  it.each(["chat", "setup", "security", "security audit", "doctor"].flatMap((c) => [`${c} --help`, `${c} -h`]).concat("security audit --how-to-fix --help"))(
     "%s → 전체 도움말",
     async (line) => {
       const world = await makeWorld();

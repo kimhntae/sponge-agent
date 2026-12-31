@@ -94,11 +94,11 @@ describe("VisitLogStore", () => {
     expect(events("browser.visit_record_failed")).toHaveLength(1);
   });
 
-  it("S-06 깨진 줄·다음 판(v:3) 줄은 건너뛰고 나머지를 새것부터 — 다음 판 줄은 깨진 줄이 아니라 더 새 줄로 따로 센다 (T-1737)", () => {
+  it("S-06 깨진 줄·다음 판(v:4) 줄은 건너뛰고 나머지를 새것부터 — 다음 판 줄은 깨진 줄이 아니라 더 새 줄로 따로 센다 (T-1737)", () => {
     const store = makeStore();
     store.record("alpha", { ...ENTRY, address: "a.com/1" });
     fs.appendFileSync(fileOf("alpha"), '{"torn\n');
-    fs.appendFileSync(fileOf("alpha"), `${JSON.stringify({ v: 3, at: "x" })}\n`);
+    fs.appendFileSync(fileOf("alpha"), `${JSON.stringify({ v: 4, at: "x" })}\n`);
     store.record("alpha", { ...ENTRY, address: "a.com/2" });
     expect(store.recent("alpha", 30).map((l) => l.address)).toEqual(["a.com/2", "a.com/1"]);
     expect(events("browser_visits.bad_lines")).toEqual([expect.objectContaining({ skipped: 1 })]);
@@ -135,7 +135,7 @@ describe("VisitLogStore", () => {
   describe("줄 판 (T-1737)", () => {
     const at = "2026-11-26T00:00:00.000Z";
     const writeLines = (file: string, lines: string[]) => fs.writeFileSync(file, `${lines.join("\n")}\n`);
-    const newer = JSON.stringify({ v: 3, at, address: "future/1", kind: "new" });
+    const newer = JSON.stringify({ v: 4, at, address: "future/1", kind: "new" });
 
     it("T-1737 B1 v 없는 줄은 1판으로 읽는다", () => {
       writeLines(fileOf("alpha"), [JSON.stringify({ at, ...ENTRY, address: "m/1" })]);
@@ -143,7 +143,7 @@ describe("VisitLogStore", () => {
       expect(events("browser_visits.bad_lines")).toHaveLength(0);
     });
 
-    it("T-1737 B2 다음 판(v:3) 줄은 bad_lines 에 섞이지 않고 newer_lines(count 1)", () => {
+    it("T-1737 B2 다음 판(v:4) 줄은 bad_lines 에 섞이지 않고 newer_lines(count 1)", () => {
       writeLines(fileOf("alpha"), [JSON.stringify({ v: 1, at, ...ENTRY, address: "m/1" }), newer]);
       expect(makeStore().recent("alpha", 30).map((l) => l.address)).toEqual(["m/1"]);
       expect(events("browser_visits.bad_lines")).toHaveLength(0);
@@ -160,10 +160,45 @@ describe("VisitLogStore", () => {
       expect(events("browser_visits.newer_lines")).toEqual([expect.objectContaining({ count: 2 })]);
     });
 
-    it("T-1737 B4 새로 쓰는 줄은 지금 판(v:2 — T-1859)", () => {
+    it("T-1737 B4 새로 쓰는 줄은 지금 판(v:3 — T-1942)", () => {
       makeStore().record("alpha", ENTRY);
       const written = JSON.parse(fs.readFileSync(fileOf("alpha"), "utf-8").trim()) as Record<string, unknown>;
-      expect(written["v"]).toBe(2);
+      expect(written["v"]).toBe(3);
+    });
+
+    it("T-1942 N2 답 없음 줄은 3판으로 적히고 그대로 읽힌다", () => {
+      makeStore().record("alpha", { ...ENTRY, outcome: "blocked", reason: "no-answer" });
+      expect(JSON.parse(fs.readFileSync(fileOf("alpha"), "utf-8"))).toMatchObject({ v: 3, reason: "no-answer" });
+      expect(makeStore().recent("alpha", 1).map((l) => l.reason)).toEqual(["no-answer"]);
+      expect(events("browser.visit_record_failed")).toHaveLength(0);
+      expect(events("browser_visits.bad_lines")).toHaveLength(0);
+    });
+
+    it("T-1942 N3 1·2·3판이 섞인 본체와 백업을 모두 읽는다 — 옛 user-denied 는 그대로, 파일도 그대로", () => {
+      const press = { kind: "button", label: "다음", by: "session" };
+      const main = [
+        { at, ...ENTRY, address: "m/0" },
+        { v: 1, at, ...ENTRY, address: "m/1", outcome: "blocked", reason: "other-site" },
+        { v: 2, at, ...ENTRY, address: "m/2", outcome: "blocked", reason: "user-denied" },
+        { v: 2, at, ...ENTRY, window: "logged-in", address: "m/3", outcome: "pressed", press },
+        { v: 3, at, ...ENTRY, address: "m/4", outcome: "blocked", reason: "no-answer" },
+      ];
+      writeLines(fileOf("alpha"), main.map((line) => JSON.stringify(line)));
+      writeLines(`${fileOf("alpha")}.1`, [JSON.stringify({ v: 2, at, ...ENTRY, address: "b/1" })]);
+      const contents = () => [fileOf("alpha"), `${fileOf("alpha")}.1`].map((file) => fs.readFileSync(file, "utf-8"));
+      const before = contents();
+      const lines = makeStore().recent("alpha", 30);
+      expect(lines.map((l) => [l.address, l.outcome, l.reason])).toEqual([
+        ["m/4", "blocked", "no-answer"],
+        ["m/3", "pressed", undefined],
+        ["m/2", "blocked", "user-denied"],
+        ["m/1", "blocked", "other-site"],
+        ["m/0", "opened", undefined],
+        ["b/1", "opened", undefined],
+      ]);
+      expect(lines[1]?.press).toEqual(press);
+      expect(logger.snapshot().filter((e) => e.level === "warn")).toEqual([]);
+      expect(contents()).toEqual(before);
     });
 
     it("PM-29 1판 줄과 2판 누르기 줄이 섞인 파일을 모두 읽는다 — 1판은 읽을 때만 올린다 (T-1859 C35)", () => {

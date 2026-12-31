@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { FIRST_MESSAGE_ENV, sendFirstMessage, withFirstMessage } from "../../../src/entrypoints/cli/first-message.js";
+import { FIRST_MESSAGE_ENV, requestDraft, sendFirstMessage, withFirstMessage } from "../../../src/entrypoints/cli/first-message.js";
 
 describe("T-1465 withFirstMessage — sponge chat 이 CLI 자식에게 넘기는 환경", () => {
   it("FK1 만든 프로젝트가 있으면 그 이름으로 렌더한 첫 실행 메시지가 env 에 실리고 나머지는 그대로다", () => {
@@ -39,18 +39,26 @@ describe("T-1465 withFirstMessage — sponge chat 이 CLI 자식에게 넘기는
 });
 
 describe("T-1465 sendFirstMessage — CLI 가 화면이 뜬 뒤 한 번 보낸다", () => {
-  it("FM1 값이 있으면 안내 한 줄 뒤 한 번 보낸다", () => {
+  it("FM1 값이 있으면 한 번 보내고, 나갔으면 '작성 중' 한 줄을 보인다", () => {
     const calls: string[] = [];
     const env: Record<string, string | undefined> = { [FIRST_MESSAGE_ENV]: "hello" };
-    const sent = sendFirstMessage({ env, drafting: "drafting…", show: (n) => calls.push(`show:${n}`), send: (m) => calls.push(`send:${m}`) });
+    const sent = sendFirstMessage({
+      env,
+      text: { drafting: "drafting…", draftNotRequested: "not requested" },
+      show: (n) => calls.push(`show:${n}`),
+      send: (m) => {
+        calls.push(`send:${m}`);
+        return true;
+      },
+    });
     expect(sent).toBe(true);
-    expect(calls).toEqual(["show:drafting…", "send:hello"]);
+    expect(calls).toEqual(["send:hello", "show:drafting…"]);
   });
 
   it("FM2 읽는 즉시 env 에서 지워 두 번째 읽기·자식 상속에서 보이지 않는다", () => {
     const env: Record<string, string | undefined> = { [FIRST_MESSAGE_ENV]: "hello" };
-    const send = vi.fn();
-    const deps = { env, drafting: "d", show: vi.fn(), send };
+    const send = vi.fn(() => true);
+    const deps = { env, text: { drafting: "d", draftNotRequested: "n" }, show: vi.fn(), send };
     sendFirstMessage(deps);
     expect(env[FIRST_MESSAGE_ENV]).toBeUndefined();
     expect(sendFirstMessage(deps)).toBe(false);
@@ -59,9 +67,29 @@ describe("T-1465 sendFirstMessage — CLI 가 화면이 뜬 뒤 한 번 보낸�
 
   it.each([[undefined], [""], ["  "]])("FM3 값이 %j 이면 보내지도 안내하지도 않는다", (value) => {
     const show = vi.fn();
-    const send = vi.fn();
-    expect(sendFirstMessage({ env: { [FIRST_MESSAGE_ENV]: value }, drafting: "d", show, send })).toBe(false);
+    const send = vi.fn(() => true);
+    expect(sendFirstMessage({ env: { [FIRST_MESSAGE_ENV]: value }, text: { drafting: "d", draftNotRequested: "n" }, show, send })).toBe(false);
     expect(show).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("T2424-F2 보내지 못했으면 '작성 중' 대신 부탁하라는 한 줄이고, env 는 지워져 다시 시도하지 않는다", () => {
+    const env: Record<string, string | undefined> = { [FIRST_MESSAGE_ENV]: "hello" };
+    const show = vi.fn();
+    const send = vi.fn(() => false);
+    const deps = { env, text: { drafting: "d", draftNotRequested: "n" }, show, send };
+    expect(sendFirstMessage(deps)).toBe(false);
+    expect(FIRST_MESSAGE_ENV in env).toBe(false);
+    expect(sendFirstMessage(deps)).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(show.mock.calls).toEqual([["n"]]);
+  });
+});
+
+describe("T-2424 requestDraft — 초안 요청의 결과대로 한 줄", () => {
+  it.each([[true, "d"], [false, "n"]])("T2424-F1 보냈나=%j → 그 값을 돌려주고 '%s' 한 줄만 보인다", (sent, line) => {
+    const show = vi.fn();
+    expect(requestDraft({ send: () => sent, show, text: { drafting: "d", draftNotRequested: "n" } })).toBe(sent);
+    expect(show.mock.calls).toEqual([[line]]);
   });
 });

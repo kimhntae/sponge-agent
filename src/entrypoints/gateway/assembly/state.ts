@@ -14,6 +14,7 @@
  * `import.meta.url` are relative to this file's location (`assembly/`) — update them if the folder moves. The
  * direct read of `process.env["SPONGE_DEBUG_TRANSCRIPT"]` was moved over as-is from before the split.
  */
+import { FileReceivedFileStore } from "../../../platform/received-files/received-file-store.js";
 import { FileTurnPictureStore } from "../../../platform/pictures/turn-picture-store.js";
 import { fileURLToPath } from "node:url";
 import { SpongeAgentRuntime } from "../../../app/agent/runtime.js";
@@ -92,7 +93,7 @@ const RECORDED_LINE_STEP = 5;
 export async function assembleState(
   deps: Pick<Foundation, "dataLayoutPaths" | "logger" | "spongeConfig" | "injectionScan" | "hookRegistry" | "credentialMonitor" | "locale" | "globalToolRules"> &
     // Optional so focused wiring tests can omit it; the gateway always passes it (T-1236).
-    Partial<Pick<Foundation, "wakeSignal">> &
+    Partial<Pick<Foundation, "wakeSignal" | "storedSecrets">> &
     Pick<ModelCatalog, "profilesAccessor"> & {
     /**
      * The folder sponge is installed in (`GatewayHost.installRoot`). If absent,
@@ -106,7 +107,7 @@ export async function assembleState(
    */
   statusNotices?: Pick<StatusNotices, "writeFailures" | "reportUserStoreDamage">,
 ) {
-  const { dataLayoutPaths, logger, spongeConfig, injectionScan, hookRegistry, credentialMonitor, locale, profilesAccessor, wakeSignal, globalToolRules } = deps;
+  const { dataLayoutPaths, logger, spongeConfig, injectionScan, hookRegistry, credentialMonitor, locale, profilesAccessor, wakeSignal, globalToolRules, storedSecrets } = deps;
   const writeFailures = statusNotices?.writeFailures;
 
   // An unreadable project list stops every project's system jobs, so the owner is told (T-1520). Made before the
@@ -295,10 +296,15 @@ export async function assembleState(
   });
   // The pictures the owner sends with a message (T-2229): the channel saves them, the runtime reads them back.
   const turnPictures = new FileTurnPictureStore({ layout: dataLayoutPaths });
+  // The files the owner sends with a message (T-2398): the channel saves them, the runtime reads a PDF back.
+  const receivedFiles = new FileReceivedFileStore({ layout: dataLayoutPaths });
   const runtime = new SpongeAgentRuntime({
     turnPictures,
+    receivedFiles,
     sessionStore,
     profileStore,
+    // Only one that was read: otherwise the refused key came from the config file or an env var.
+    ...(storedSecrets ? { isSecretStored: (name: string) => storedSecrets.peek(name) === "found" } : {}),
     transcriptWriter,
     logger: logger.child({ component: "runtime" }),
     locale,
@@ -368,6 +374,8 @@ export async function assembleState(
     skillsRootFor: (sessionKey) =>
       projectStore.projectSkillsDir(projectIdOfSessionKey(sessionKey)),
     eligibleSkills: (overrides) => skillLoader.loadEligibleSkills(overrides),
+    unmetSkills: (overrides) => skillLoader.unmetSkills(overrides),
+    unusedBuiltin: (sessionKey, name) => builtinSkillService.unused(sessionKey, name),
     userSkillsRoot: dataLayoutPaths.userSkillsDir,
     locale,
     logger: skillDraftLogger,
@@ -400,6 +408,7 @@ export async function assembleState(
   return {
     sessionStore,
     turnPictures,
+    receivedFiles,
     projectStore,
     projectIsLive,
     personalLayerWriter,

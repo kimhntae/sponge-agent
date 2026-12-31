@@ -48,7 +48,7 @@ import {
   type ImagePart,
   type ImagePick,
 } from "../../../core/browser/image-sheet.js";
-import { fitsBudget, pictureTokens } from "../../../core/browser/screen-walk.js";
+import { fitsBudget, pictureTokens } from "../../../core/tools/picture-tokens.js";
 import { CdpError, unexpectedAnswer } from "../../../platform/browser/cdp.js";
 import type { BlankTab, BrowserTab } from "../../../platform/browser/fleet.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";

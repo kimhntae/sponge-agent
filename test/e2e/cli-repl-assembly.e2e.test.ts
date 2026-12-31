@@ -319,6 +319,36 @@ describe("CLI 창 조립 — 전환 뒤 화면 (옛 TC-CHAT-32·36·46 의 배�
     expect(window.client.currentSessionKey()).toBe(keyOf("p36"));
   });
 
+  it("T2424-E1 새 대화로 옮기는 session.init 이 거부되면 초안 요청이 나가지 않고 '작성 중' 도 뜨지 않는다", async () => {
+    const { app } = await scripted.launch();
+    const window = await openWindow(app);
+    const from = window.calls.length;
+    const before = window.lines().length;
+    vi.spyOn(window.client, "sessionInit").mockRejectedValueOnce(new Error("refused"));
+    const send = vi.spyOn(window.client, "sendMessage");
+
+    window.handlers.onProjectCommand?.("new p37");
+    await vi.waitFor(() => expect(window.lines().slice(before)).toContain(TEXT.draftNotRequested));
+    expect(window.lines().slice(before)).toEqual([cliText("ko").projectSwitchFailed, TEXT.draftNotRequested]);
+    expect(send).not.toHaveBeenCalled();
+    expect(window.client.currentSessionKey()).toBe(keyOf("alpha"));
+    expect(window.calls.slice(from).filter((call) => call.method === "onRunStart")).toEqual([]);
+  });
+
+  it("T2424-E2 새 대화로 옮겼지만 초안 요청을 보내지 못하면 '작성 중' 대신 부탁하라는 한 줄이 뜬다", async () => {
+    const { app } = await scripted.launch();
+    const window = await openWindow(app);
+    const before = window.lines().length;
+    const send = vi.spyOn(window.client, "sendMessage").mockReturnValue(false);
+
+    window.handlers.onProjectCommand?.("new p38");
+    await vi.waitFor(() => expect(window.lines().slice(before)).toContain(TEXT.draftNotRequested));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(window.lines().slice(before)).not.toContain(TEXT.drafting);
+    expect(window.lines().slice(before).filter((line) => line === TEXT.draftNotRequested)).toHaveLength(1);
+    expect(window.client.currentSessionKey()).toBe(keyOf("p38"));
+  });
+
   it("CHAT-46 다른 창이 같은 대화를 /clear 하면 이 창은 비우고(bypass 끔) '다른 창에서 새 대화' 안내를 낸다", async () => {
     const { app } = await scripted.launch();
     const one = await openWindow(app);
@@ -619,5 +649,29 @@ describe("CLI 창 조립 — /skills 피커의 내장 스킬 (T-2234)", () => {
     window.handlers.onSkillCommand?.("off web-access");
     await vi.waitFor(() => expect(window.lines().join("\n")).toContain(caution));
     expect(window.lines().join("\n").split(caution)).toHaveLength(2);
+  });
+});
+
+describe("CLI 창 조립 — 대체 모델 알림의 자리 (T-2428)", () => {
+  it("T-2428 E1 failover 는 표시 없이, 대체 알림은 답이 다 온 뒤 표시를 달고 run 끝 전에 온다", async () => {
+    const { app } = await scripted.launch();
+    const window = await openWindow(app);
+    scripted.failNext();
+    scripted.replyWith("답 본문");
+    const from = window.calls.length;
+    window.handlers.onInput("안녕");
+    await vi.waitFor(() => expect(indexOf(window, from, (call) => call.method === "onRunEnd")).toBeGreaterThan(from), { timeout: 20_000 });
+
+    const said = (part: string) => (call: Call): boolean => call.method === "showSystemMessage" && String(call.args[0]).includes(part);
+    const failover = indexOf(window, from, said("다음 후보로"));
+    const answer = indexOf(window, from, (call) => call.method === "onChunk" && String(call.args[1]).includes("답 본문"));
+    const substituted = indexOf(window, from, said("모델이 답하고 있습니다"));
+    const end = indexOf(window, from, (call) => call.method === "onRunEnd");
+    expect(failover).toBeGreaterThan(-1);
+    expect(window.calls[failover]!.args).toHaveLength(3);
+    expect(answer).toBeGreaterThan(failover);
+    expect(substituted).toBeGreaterThan(answer);
+    expect(window.calls[substituted]!.args[3]).toBe(true);
+    expect(end).toBeGreaterThan(substituted);
   });
 });

@@ -93,6 +93,7 @@ describeKernel(
           spongeDataDir: data,
           trust: "live-owner",
           gatewayPort: null,
+          mcpPort: null,
           guideDir: path.join(install, "docs", "ko"),
           bundledSkillsDir: path.join(install, "skills"),
           bypassOn,

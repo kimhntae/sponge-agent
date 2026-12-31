@@ -15,6 +15,7 @@ import { SETUP_CHARACTER_MIN_COLUMNS, WizardLogo } from "../../../../../../src/a
 import { WizardApp } from "../../../../../../src/adapters/channels/cli/setup-wizard.js";
 import { telegramSetupDescriptor } from "../../../../../../src/adapters/channels/telegram/setup-descriptor.js";
 import type { SetupEnvironment } from "../../../../../../src/core/setup/run-mode.js";
+import { saveNotExpected } from "../../../../../helpers/open-setup.js";
 import { IDLE_CLAIM_PAUSE } from "../../../../../helpers/setup-gateway-port.js";
 import { prefillFromRaw } from "../../../../../helpers/wizard-prefill.js";
 import { lastScreen } from "../../../../../helpers/ink-screen.js";
@@ -113,6 +114,7 @@ function start(columns: number, colorDepth: number | undefined) {
       environment: env,
       gateway: { probe: async () => env, apply: vi.fn(), ...IDLE_CLAIM_PAUSE },
       prefill: prefillFromRaw({}, telegramSetupDescriptor),
+      saveSetup: saveNotExpected,
       channelSetup: telegramSetupDescriptor,
       createClaimBot: () => {
         throw new Error("claim step not expected");

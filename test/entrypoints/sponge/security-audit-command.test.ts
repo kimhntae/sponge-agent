@@ -255,8 +255,8 @@ describe("T-1644·T-1645 security audit 보고서는 설정 언어를 따른다"
   it("T-1644·T-1645 C7 critical 이 있으면 ko·en 의 종료 코드·줄 접두가 같고 en 출력은 글자까지 같다", async () => {
     await defects();
     const mode = (await fs.stat(config)).mode;
-    const ko = await run(["--fix"], "ko");
-    const en = await run(["--fix"], "en");
+    const ko = await run(["--how-to-fix"], "ko");
+    const en = await run(["--how-to-fix"], "en");
     expect(en.out).toBe(EN_PRETTY);
     expect(ko.exitCode).toBe(1);
     expect(en.exitCode).toBe(1);
@@ -292,7 +292,7 @@ describe("T-1644·T-1645 security audit 보고서는 설정 언어를 따른다"
    * printed. This block's env bind (`0.0.0.0`, no token) is still critical, so the command exits 1.
    */
   async function expectConfigUnchecked(): Promise<void> {
-    const pretty = await run(["--fix"], "en");
+    const pretty = await run(["--how-to-fix"], "en");
     const json = await run(["--json"], "en");
     expect(checkLines(pretty.out, "config.unreadable")).toHaveLength(1);
     expect(checkLines(pretty.out, "config.plain-secret")).toHaveLength(0);
@@ -362,7 +362,7 @@ describe("T-1644·T-1645 security audit 보고서는 설정 언어를 따른다"
 
     it.each(["ko", "en"] as const)("BT-6 %s — 봇 토큰만 있으면 경고이고 종료 코드는 0 이다", async (locale) => {
       await save(TELEGRAM);
-      const pretty = await run(["--fix"], locale);
+      const pretty = await run(["--how-to-fix"], locale);
       const json = await run(["--json"], locale);
       const report = JSON.parse(json.out) as Report;
       expect(report.findings.filter((f) => f.checkId === "config.plain-secret").map((f) => f.severity)).toEqual([
@@ -466,29 +466,38 @@ describe("T-1644·T-1645 security audit 보고서는 설정 언어를 따른다"
       await fs.writeFile(config, configText, { mode: 0o600 });
     }
 
-    const NOTICE = {
-      ko: "--fix 는 아무것도 고치지 않습니다 — 고치는 방법만 보여 줍니다. 새 이름은 --how-to-fix 입니다.\n",
-      en: "--fix does not fix anything — it only shows how to fix. Its new name is --how-to-fix.\n",
-    } as const;
-
-    it.each(["ko", "en"] as const)("C1·C2 %s — 새 이름과 옛 이름의 stdout 이 같고, 옛 이름만 stderr 로 알린다", async (locale) => {
+    it.each(["ko", "en"] as const)("C1 %s — --how-to-fix 는 고치는 방법을 함께 내고 stderr 는 비어 있다", async (locale) => {
       await defects();
       const now = await run2(["--how-to-fix"], locale);
-      const old = await run2(["--fix"], locale);
-      const both = await run2(["--fix", "--how-to-fix"], locale);
-      expect(old.out).toBe(now.out);
       if (locale === "en") expect(now.out).toBe(EN_PRETTY);
-      expect([now.err, old.err, both.err]).toEqual(["", NOTICE[locale], NOTICE[locale]]);
+      expect(now.err).toBe("");
     });
 
-    it("C3 --json 의 stdout 은 어느 플래그와 함께여도 같은 JSON 이다", async () => {
+    it.each(["ko", "en"] as const)("T-2336 %s — 옛 이름 --fix 는 모르는 플래그와 똑같이 무시된다", async (locale) => {
+      await defects();
+      const plain = await run2([], locale);
+      const old = await run2(["--fix"], locale);
+      const unknown = await run2(["--no-such-flag"], locale);
+      const now = await run2(["--how-to-fix"], locale);
+      const both = await run2(["--fix", "--how-to-fix"], locale);
+      const json = await run2(["--json"], locale);
+      const jsonOld = await run2(["--json", "--fix"], locale);
+      expect(old).toEqual(plain);
+      expect(unknown).toEqual(plain);
+      expect(both).toEqual(now);
+      expect(jsonOld).toEqual(json);
+      for (const { err } of [plain, old, unknown, now, both, json, jsonOld]) expect(err).toBe("");
+      expect(plain.out).not.toContain("→");
+      expect(now.out).toContain("→");
+    });
+
+    it("C3 --json 의 stdout 은 --how-to-fix 와 함께여도 같은 JSON 이다", async () => {
       await defects();
       const plain = await run2(["--json"], "en");
-      const old = await run2(["--json", "--fix"], "en");
       const now = await run2(["--json", "--how-to-fix"], "en");
-      expect([old.out, now.out]).toEqual([plain.out, plain.out]);
+      expect(now.out).toBe(plain.out);
       expect(JSON.parse(plain.out)).toEqual(EN_JSON_REPORT);
-      expect([plain.err, old.err, now.err]).toEqual(["", NOTICE.en, ""]);
+      expect([plain.err, now.err]).toEqual(["", ""]);
     });
 
     it("C4 플래그는 종료 코드를 바꾸지 않고, 없으면 고치는 방법 줄이 없다", async () => {

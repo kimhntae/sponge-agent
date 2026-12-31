@@ -49,6 +49,7 @@ function boundary(
     trust: opts.trust ?? "live-owner",
     ...(opts.tempZoneRoots ? { tempZoneRoots: opts.tempZoneRoots } : {}),
     gatewayPort: null,
+    mcpPort: null,
     guideDir: null,
     bundledSkillsDir: null,
     bypassOn: opts.bypassOn ?? false,
@@ -143,6 +144,16 @@ describe("PM-06 봉인 구역 — 새 배치", () => {
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, "{}\n", "utf-8");
       expect(fileVerdict(read(target)), target).toBe("deny");
+    }
+  });
+
+  it("PM-06 두 비밀 파일은 읽기·쓰기가 승인 요청 없이 거부된다 (T-2430)", async () => {
+    for (const target of [layout.secretListFile, layout.secretValuesFile]) {
+      fs.writeFileSync(target, "{}\n", "utf-8");
+      expect([fileVerdict(read(target)), fileVerdict(write(target))], target).toEqual(["deny", "deny"]);
+      for (const command of [`cat ${target}`, `echo x > ${target}`]) {
+        expect(await bashVerdict(command), command).toEqual({ verdict: "deny", asked: 0 });
+      }
     }
   });
 
@@ -370,6 +381,7 @@ describe("PM-06 삭제된 프로젝트의 보관 폴더", () => {
           spongeDataDir: DATA,
           trust: "live-owner",
           gatewayPort: null,
+          mcpPort: null,
           guideDir: null,
           bundledSkillsDir: null,
           bypassOn: opts.bypassOn ?? false,

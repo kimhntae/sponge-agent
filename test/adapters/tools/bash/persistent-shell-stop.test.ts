@@ -1,6 +1,6 @@
 /**
  * 이어지는 셸의 멈춤·시간 초과·닫기는 끝 확인을 기다린 뒤 답한다 — 순서만 본다 (명세 PM-34, T-2287, 합격선 S1~S12). 셸이
- * 스스로 끝난 때도 같은 길이다 (T-2364, S13~S19).
+ * 스스로 끝난 때도 같은 길이다 (T-2364, S13~S19). 셸의 출력을 읽지 못하게 된 때도 같다 (T-2417, S20~S28).
  * 끝 확인은 손으로 푼다(`gatedSpawner`). 띄운 것이 실제로 끝나는지는 `shell-stop-kernel.test.ts` 가 본다.
  */
 import { randomUUID } from "node:crypto";
@@ -13,6 +13,7 @@ import type { AwakeTimer } from "../../../../src/platform/clock/wake-signal.js";
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import { fakeKernel, fakeShellSandbox } from "../../../helpers/fake-kernel.js";
 import { gatedSpawner } from "../../../helpers/gated-spawner.js";
+import { withoutUncaught } from "../../../helpers/pipeless-child.js";
 import { eventually } from "../../../helpers/process-liveness.js";
 import { cleanupDir, makeTempDir } from "../../../helpers/temp-dir.js";
 
@@ -286,6 +287,161 @@ describe("이어지는 셸 — 끝 확인을 기다린다 (PM-34)", () => {
     await r.done;
     await expect(next).rejects.toThrow("PersistentShell is not alive");
     expect(existsSync(path.join(root, "next"))).toBe(false);
+  });
+
+  const streams = ["stdout", "stderr"] as const;
+  type Stream = (typeof streams)[number];
+  const readFailed = (stream: Stream): string => `shell ${stream} read failed: read EBADF`;
+  const outputErrors = () => logger.snapshot().filter((e) => e.event === "bash.shell.output_error");
+  /** Gateway 쪽 읽기를 깨뜨리고 넣은 오류를 돌려준다. 실제 읽기 실패와 결과가 같다. */
+  async function breakStream(stream: Stream): Promise<Error> {
+    const error = new Error("read EBADF");
+    (await gate.child())[stream]!.destroy(error);
+    return error;
+  }
+  const ending = async (): Promise<void> => {
+    expect(await eventually(() => gate.ends.length > 0, 10_000)).toBe(true);
+  };
+
+  it.each(streams)("PM-34 S20 %s 읽기 오류 — 끝을 확인한 뒤 그 이유로 거부된다", async (stream) => {
+    await withoutUncaught(async () => {
+      const r = await running();
+      const error = await breakStream(stream);
+      await ending();
+      expect(shell.alive).toBe(false);
+      await tick();
+      expect(r.outcome.settled).toBe(0);
+      expect(shellDirs()).toHaveLength(1);
+      gate.ends[0]!.release(true);
+      await r.done;
+      expect(r.outcome).toMatchObject({ settled: 1, error: { message: readFailed(stream) } });
+      expect((r.outcome.error as Error).cause).toBe(error);
+      expect(r.outcome.error).not.toBeInstanceOf(StopUnconfirmedError);
+      expect(await eventually(() => shellDirs().length === 0, 5_000)).toBe(true);
+      expect(gate.ends.map((e) => e.limitMs)).toEqual([1_000]);
+      expect(leftRunning()).toEqual([]);
+      expect(outputErrors()).toHaveLength(1);
+      expect(outputErrors()[0]).toMatchObject({ level: "warn", stream, message: "read EBADF" });
+    });
+  });
+
+  it.each(streams)("PM-34 S21 %s 읽기 오류 — 끝을 보지 못하면 그 이유를 품은 StopUnconfirmedError 다", async (stream) => {
+    await withoutUncaught(async () => {
+      const r = await running();
+      const { pid } = await gate.child();
+      await breakStream(stream);
+      await ending();
+      gate.ends[0]!.release(false);
+      await r.done;
+      expect(r.outcome.error).toBeInstanceOf(StopUnconfirmedError);
+      expect((r.outcome.error as StopUnconfirmedError).stopped.message).toBe(readFailed(stream));
+      expect(leftRunning()).toHaveLength(1);
+      expect(leftRunning()[0]).toMatchObject({ level: "warn", pid });
+    });
+  });
+
+  it.each([...names, "닫기"] as const)("S22 %s 이(가) 먼저면 뒤의 읽기 오류는 이유를 바꾸지 않는다", async (name) => {
+    await withoutUncaught(async () => {
+      const r = await running();
+      if (name === "닫기") void shell.dispose();
+      else reasons[name].by(r);
+      await breakStream("stdout");
+      await breakStream("stderr");
+      await tick();
+      gate.ends[0]!.release(true);
+      await r.done;
+      const matches = name === "닫기" ? { message: "PersistentShell disposed" } : reasons[name].matches;
+      expect(r.outcome).toMatchObject({ settled: 1, error: matches });
+      expect(gate.ends).toHaveLength(1);
+    });
+  });
+
+  it("S23 읽기 오류가 먼저면 뒤의 중단·시간 초과·닫기·셸의 끝은 이유를 바꾸지 않는다", async () => {
+    await withoutUncaught(async () => {
+      const r = await running();
+      await breakStream("stdout");
+      await ending();
+      r.abort();
+      r.fire();
+      const closed = shell.dispose();
+      const child = await gate.child();
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill("SIGKILL");
+      await exited;
+      gate.ends[0]!.release(true);
+      await Promise.all([r.done, closed]);
+      expect(r.outcome).toMatchObject({ settled: 1, error: { message: readFailed("stdout") } });
+      expect(gate.ends).toHaveLength(1);
+    });
+  });
+
+  it.each([
+    ["stdout", "stderr"],
+    ["stderr", "stdout"],
+  ] as const)("S24 두 스트림이 함께 깨져도 끝내기는 한 번이고 이유는 먼저 깨진 쪽이다 (%s 먼저)", async (first, second) => {
+    await withoutUncaught(async () => {
+      const r = await running();
+      const child = await gate.child();
+      child[first]!.destroy(new Error("read EBADF"));
+      child[second]!.destroy(new Error("read EBADF"));
+      await ending();
+      await tick();
+      gate.ends[0]!.release(true);
+      await r.done;
+      expect(r.outcome).toMatchObject({ settled: 1, error: { message: readFailed(first) } });
+      expect(gate.ends).toHaveLength(1);
+    });
+  });
+
+  it("S25 스스로 끝난 셸의 스트림이 뒤에 깨져도 이유는 셸의 끝이다", async () => {
+    await withoutUncaught(async () => {
+      const r = await exitedByItself();
+      // 이미 닫힌 스트림은 `destroy` 가 오류를 내지 않는다.
+      (await gate.child()).stdout!.emit("error", new Error("read EBADF"));
+      gate.ends[0]!.release(true);
+      await r.done;
+      expect(r.outcome).toMatchObject({ settled: 1, error: { message: expect.stringMatching(/^shell exited \(/) as string } });
+      expect(gate.ends).toHaveLength(1);
+    });
+  });
+
+  it.each(streams)("PM-34 S26 쉬는 중에 %s 이(가) 깨지면 셸이 닫힌다", async (stream) => {
+    await withoutUncaught(async () => {
+      await shell.execute("true", COMMAND_MS, never);
+      await breakStream(stream);
+      await ending();
+      expect(shell.alive).toBe(false);
+      await tick();
+      expect(shellDirs()).toHaveLength(1);
+      gate.ends[0]!.release(true);
+      expect(await eventually(() => shellDirs().length === 0, 5_000)).toBe(true);
+      await expect(shell.execute("true", COMMAND_MS, never)).rejects.toThrow("PersistentShell is not alive");
+      expect(gate.ends).toHaveLength(1);
+      expect(outputErrors()).toHaveLength(1);
+      expect(outputErrors()[0]).toMatchObject({ level: "warn", stream, message: "read EBADF" });
+    });
+  });
+
+  it("S27 읽기 오류 뒤에 줄 서 있던 명령은 실행되지 않는다", async () => {
+    await withoutUncaught(async () => {
+      const r = await running();
+      const next = shell.execute(`touch '${root}/next'`, COMMAND_MS, never);
+      next.catch(() => undefined);
+      await breakStream("stdout");
+      await ending();
+      gate.ends[0]!.release(true);
+      await r.done;
+      await expect(next).rejects.toThrow("PersistentShell is not alive");
+      expect(existsSync(path.join(root, "next"))).toBe(false);
+    });
+  });
+
+  it("S28 깨지지 않은 셸이 끝나면 output_error 가 없다", async () => {
+    const r = await exitedByItself();
+    gate.ends[0]!.release(true);
+    await r.done;
+    await shell.dispose();
+    expect(outputErrors()).toEqual([]);
   });
 
   it("S10 뜨지 못한 셸과 한 번도 쓰지 않은 셸은 바로 닫힌다", async () => {

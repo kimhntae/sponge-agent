@@ -12,13 +12,16 @@
  * loader's silent exclusion (`continue` plus a warn log), approval is an explicit user request, so the
  * outcome must be shown.
  */
+import path from "node:path";
 import type { Locale } from "../../contracts/config/locale.js";
 import { skillDraftText } from "./skill-draft-text.js";
 import { evaluateSkillContent } from "../../core/skills/content-gate.js";
 import { isValidSkillName, SKILL_DRAFT_TTL_MS } from "../../core/skills/skill-paths.js";
 import { bareToolName, renderToolNames } from "../../core/tools/tool-name-placeholder.js";
 import type { SkillEntry } from "../../contracts/skills/types.js";
+import type { BuiltinSkillAdmin } from "../../contracts/skills/builtin-admin.js";
 import { parseFrontmatter } from "../../platform/skills/frontmatter.js";
+import type { UnmetSkillEntry } from "../../platform/skills/loader.js";
 import type { SkillDraftStore } from "../../platform/skills/draft-store.js";
 import { readSkillApprovalState } from "../../platform/skills/approval-state.js";
 import type { StructuredLogger } from "../../platform/observability/structured-logger.js";
@@ -30,6 +33,8 @@ import type {
   SkillListing,
   SkillServiceResult,
   SkillShown,
+  UnmetSkill,
+  UnusedBuiltinState,
 } from "../../contracts/skills/draft-admin.js";
 import { errorMessage } from "../../contracts/errors.js";
 import {
@@ -56,6 +61,15 @@ export {
   SKILL_DISCARDED_RUN_ID_PREFIX,
 };
 
+/** A project skill is listed, shown and approved by its folder; a shared one by its own name. */
+const listedName = ({ name, source, dirPath }: SkillEntry): string => (source === "project" ? path.basename(dirPath) : name);
+
+const unusedState = ({ missingBins, missingEnvs }: UnmetSkillEntry): UnusedBuiltinState => ({
+  enabled: true,
+  missingBins,
+  missingEnvs,
+});
+
 function entryOf(name: string, tier: SkillListEntry["tier"], content: string | undefined): SkillListEntry {
   const parsed = content === undefined ? undefined : parseFrontmatter(content);
   return parsed?.ok ? { name, tier, description: parsed.value.description } : { name, tier };
@@ -73,6 +87,10 @@ export class SkillDraftService implements SkillDraftAdmin {
        * gating, and injection scan instead of a second verdict.
        */
       readonly eligibleSkills: (overrides: { projectSkillsDir: string }) => Promise<readonly SkillEntry[]>;
+      /** The shared and project skills the same loader leaves out for a missing requirement (`SkillLoader.unmetSkills`). */
+      readonly unmetSkills: (overrides: { projectSkillsDir: string }) => Promise<readonly UnmetSkillEntry[]>;
+      /** The skill behind a name the list shows as not in use (`BuiltinSkillAdmin.unused`), so `show` can read it. */
+      readonly unusedBuiltin: BuiltinSkillAdmin["unused"];
       /** Target directory for user-tier promotion (`/skills approve --user`). Independent of sessions. */
       readonly userSkillsRoot?: string;
       /** The display language of the promotion-failure reasons. */
@@ -204,6 +222,19 @@ export class SkillDraftService implements SkillDraftAdmin {
     };
   }
 
+  /** What `catalog` leaves out for a missing requirement, so that the lists can say why. */
+  async unmet(sessionKey: string): Promise<SkillServiceResult<readonly UnmetSkill[]>> {
+    const root = this.rootOf(sessionKey);
+    if (!root) return fail({ kind: "not_found" });
+    const skills = await this.options.unmetSkills({ projectSkillsDir: root });
+    return {
+      ok: true,
+      value: skills.flatMap(({ entry, missingBins, missingEnvs }) =>
+        entry.source === "bundled" ? [] : [{ name: listedName(entry), source: entry.source, missingBins, missingEnvs }],
+      ),
+    };
+  }
+
   /** Trash entry list (for selecting a target for `/skills restore`). */
   listTrash(sessionKey: string): SkillServiceResult<readonly string[]> {
     const root = this.rootOf(sessionKey);
@@ -245,10 +276,13 @@ export class SkillDraftService implements SkillDraftAdmin {
    * is the natural next step, but reading only drafts always failed.
    *
    * Last, the shared and bundled skills the catalog lists (T-288): a name `/skills` shows must be readable.
-   * They come from the catalog's own eligibility verdict (`eligibleSkills`), so a skill the model cannot use
-   * is not shown, and a project skill of the same name already won above. Read-only: the caller adds no
-   * approve hint. Returns not_found only when none of the four exists, so that the caller's
-   * error message ("no draft or skill found") stays accurate.
+   * They come from the catalog's own eligibility verdict (`eligibleSkills`), and a project skill of the same name already won above. Read-only: the caller adds no
+   * approve hint.
+   *
+   * The list also shows bundled skills that are off or lack a requirement, or whose shared replacement lacks one,
+   * which the catalog leaves out. Those are read next (`unusedBuiltin`), then a shared skill that lacks a requirement
+   * (`unmetSkills`). `unused` says why the skill is not in use, for an active project skill that lacks a requirement
+   * too. Returns not_found only when none of these exists, so that the caller's error message ("no draft or skill found") stays accurate.
    */
   async show(sessionKey: string, name: string): Promise<SkillServiceResult<SkillShown>> {
     if (!isValidSkillName(name)) return fail({ kind: "invalid_name" });
@@ -257,16 +291,37 @@ export class SkillDraftService implements SkillDraftAdmin {
     const draft = this.options.draftStore.readDraft(root, name);
     if (draft !== undefined) return { ok: true, value: { content: draft, tier: "pending" } };
     const active = this.options.draftStore.readActive(root, name);
-    if (active !== undefined) return { ok: true, value: { content: active, tier: "active" } };
+    const unmet = await this.options.unmetSkills({ projectSkillsDir: root });
+    const lacking = (source: UnmetSkill["source"]) =>
+      unmet.find(({ entry }) => entry.source === source && listedName(entry) === name);
+    if (active !== undefined) {
+      const inactive = lacking("project");
+      return {
+        ok: true,
+        value: { content: active, tier: "active", ...(inactive === undefined ? {} : { unused: unusedState(inactive) }) },
+      };
+    }
     const skills = await this.options.eligibleSkills({ projectSkillsDir: root });
     const entry = skills.find((s) => s.name === name && s.source !== "project");
-    if (entry === undefined) return fail({ kind: "not_found" });
-    const content = this.options.draftStore.readSkillFileAt(entry.dirPath);
+    if (entry !== undefined) return this.readOnlyShown(entry.dirPath, entry.source === "user" ? "user" : "bundled");
+    const unused = await this.options.unusedBuiltin(sessionKey, name);
+    if (unused !== undefined) return this.readOnlyShown(unused.dirPath, unused.tier, unused.state);
+    const shared = lacking("user");
+    if (shared === undefined) return fail({ kind: "not_found" });
+    return this.readOnlyShown(shared.entry.dirPath, "user", unusedState(shared));
+  }
+
+  /** A person reads this: the skill's tool placeholders show as the plain tool names (the model's text is filled per provider elsewhere). */
+  private readOnlyShown(
+    dirPath: string,
+    tier: "user" | "bundled",
+    unused?: UnusedBuiltinState,
+  ): SkillServiceResult<SkillShown> {
+    const content = this.options.draftStore.readSkillFileAt(dirPath);
     if (content === undefined) return fail({ kind: "not_found" });
-    // A person reads this: the skill's tool placeholders show as the plain tool names (the model's text is filled per provider elsewhere).
     return {
       ok: true,
-      value: { content: renderToolNames(content, bareToolName), tier: entry.source === "user" ? "user" : "bundled" },
+      value: { content: renderToolNames(content, bareToolName), tier, ...(unused === undefined ? {} : { unused }) },
     };
   }
 

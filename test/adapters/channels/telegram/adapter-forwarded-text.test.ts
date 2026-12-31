@@ -303,7 +303,7 @@ it("C1 전달 여부를 답하지 않으면 컴파일되지 않는다", () => {
     held: Without<HeldTurn>;
     unbound: Without<UnboundTopicMessage>;
     /** 받은 메시지로 시작하는 run. 메시지 없이 시작하는 첫 실행은 전달 여부를 갖지 않는다. */
-    run: { chatId: number; topicId: number; sessionKey: string; message: string; ownerVerified: boolean; isDirect: boolean; incomingMessageId: number; photos: undefined };
+    run: { chatId: number; topicId: number; sessionKey: string; message: string; ownerVerified: boolean; isDirect: boolean; incomingMessageId: number; attached: undefined };
   };
   // @ts-expect-error `forwarded` 가 없다
   const held: HeldTurn = missing.held;
@@ -311,7 +311,7 @@ it("C1 전달 여부를 답하지 않으면 컴파일되지 않는다", () => {
   const unbound: UnboundTopicMessage = missing.unbound;
   // @ts-expect-error `forwarded` 가 없다
   const run: Parameters<StartTelegramRun>[0] = missing.run;
-  const { incomingMessageId: _incoming, photos: _photos, ...withoutMessage } = { ...missing.run };
+  const { incomingMessageId: _incoming, attached: _attached, ...withoutMessage } = { ...missing.run };
   const kickoff: Parameters<StartTelegramRun>[0] = withoutMessage;
   expect(kickoff.forwarded).toBeUndefined();
   expect([held, unbound, run]).toEqual([undefined, undefined, undefined]);

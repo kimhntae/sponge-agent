@@ -1,5 +1,5 @@
 /**
- * 세션 셸에서 Gateway 포트와 브라우저 조종 포트로 가는 loopback 연결이 커널에서 막힌다 — 실제 조립이 **기동 때 정한 포트**를
+ * 세션 셸에서 Gateway 포트·MCP 서버 포트·브라우저 조종 포트로 가는 loopback 연결이 커널에서 막힌다 — 실제 조립이 **기동 때 정한 포트**를
  * 셸 샌드박스에 넣는지 본다(통합 TC-SBX-22 의 기대값 줄). 프로필 글 자체는 `sandbox-profile.test.ts` 가 본다.
  *
  * 기동 도우미가 매번 빈 포트로 띄우므로 기본이 아닌 포트다. 같은 포트에 밖에서는 연결되는 것을 함께 봐서, 듣는 것이 없어 실패한
@@ -65,6 +65,16 @@ function probeIpv6Loopback(): Promise<boolean> {
 }
 const hasIpv6 = await probeIpv6Loopback();
 
+/** 이 Gateway 의 MCP 서버가 실제로 듣는 포트 — 기동 로그에서 읽는다. */
+function mcpPortOf(app: Booted): number {
+  const started = logsOf(app, "mcp.server.started");
+  expect(started).toHaveLength(1);
+  const port = started[0]!["port"] as number;
+  expect(port).toBeGreaterThan(0);
+  expect(port).not.toBe(app.port);
+  return port;
+}
+
 /** 테스트가 그 주소·포트를 듣는다 — 테스트가 끝나면 닫는다. */
 async function listenOutside(host: string, port: number): Promise<void> {
   const server = net.createServer((socket) => socket.end());
@@ -90,6 +100,23 @@ describe.skipIf(!onMac)("세션 셸의 loopback 포트 차단 (PM-14·PM-27)", (
     expect(await canConnect(app.port), "밖 대조군").toBe(true);
     expect(logsOf(app, "bash.shell.created")[0]).toMatchObject({ sandboxed: true, backend: "macos-seatbelt" });
     expect(approvalRequests(app, client)).toEqual([]);
+  });
+
+  it("SBX-22 MCP 서버 포트도 셸에서 127.0.0.1·::1 모두 EPERM, 밖에서는 연결된다 (T-2361)", async () => {
+    const { app, client } = await launchOwner();
+    const port = mcpPortOf(app);
+    expect(await canConnect(port), "밖 대조군").toBe(true);
+    expect(await connectInside(client, "127.0.0.1", port)).toBe("ERR EPERM");
+    expect(await connectInside(client, "::1", port)).toBe("ERR EPERM");
+    expect(approvalRequests(app, client)).toEqual([]);
+  });
+
+  it("PM-14 SBX-22 bypass 를 켠 세션에서도 MCP 서버 포트는 EPERM 이다 (T-2361)", async () => {
+    const { app, client } = await launchOwner();
+    const port = mcpPortOf(app);
+    expect((await client.request("bypass.set", { sessionKey: OWNER_KEY, on: true }))["ok"]).toBe(true);
+    expect(await canConnect(port), "밖 대조군").toBe(true);
+    expect(await connectInside(client, "127.0.0.1", port)).toBe("ERR EPERM");
   });
 
   it.skipIf(!hasChrome)("PM-27 SBX-22 브라우저 조종 포트 넷도 셸에서 EPERM, 밖에서는 연결된다", async () => {
@@ -134,6 +161,16 @@ describe.skipIf(!onLinux)("세션 셸의 loopback 포트 차단 — 리눅스 (P
       expect(await connectOutside(host, app.port), `밖 ${host}`).toBe(true);
       expect(await connectInside(client, host, app.port), `안 ${host}`).toMatch(/^ERR E[A-Z]+$/);
       expect(logsOf(app, "bash.shell.created")[0]).toMatchObject({ sandboxed: true, backend: "linux-bwrap" });
+      expect(approvalRequests(app, client)).toEqual([]);
+    });
+
+    it.skipIf(skipped)(`PM-14 SBX-22 리눅스: 셸에서 MCP 서버 포트는 ${host} 로 연결되지 않고 밖에서는 연결된다 (T-2361)${note}`, async () => {
+      const { app, client } = await launchOwner();
+      const port = mcpPortOf(app);
+      // MCP 서버도 `127.0.0.1` 만 듣는다.
+      if (host === "::1") await listenOutside(host, port);
+      expect(await connectOutside(host, port), `밖 ${host}`).toBe(true);
+      expect(await connectInside(client, host, port), `안 ${host}`).toMatch(/^ERR E[A-Z]+$/);
       expect(approvalRequests(app, client)).toEqual([]);
     });
 

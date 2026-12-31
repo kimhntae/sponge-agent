@@ -127,6 +127,7 @@ describe("지난 턴의 사진 다시 보기 (T-2231)", () => {
     expect(opened.pictures).toEqual([base64]);
     expect(opened.text).toContain("the user sent it earlier in this conversation");
     expect(opened.text).not.toContain("outside page");
+    expect(opened.text).not.toContain("someone else may have made it");
 
     const dataDir = process.env["SPONGE_DATA_DIR"]!;
     const files = filesUnder(dataDir);

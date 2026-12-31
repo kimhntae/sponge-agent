@@ -187,23 +187,17 @@ describe("T-2329 sponge security audit 의 종료 코드", () => {
     });
   }, TEST_TIMEOUT_MS);
 
-  it("E7 --how-to-fix 와 옛 --fix 는 같은 보고서를 내고 아무 파일도 고치지 않는다", async () => {
+  it("E7 --how-to-fix 는 고치는 방법만 보여 주고 아무 파일도 고치지 않는다", async () => {
     const box = await sandboxes.make();
     await setupWithKey(box);
     makeStateDir(box);
     fs.chmodSync(configFile(box), 0o644);
     const before = snapshot(box.dataDir);
     const now = await audit(box, "--how-to-fix");
-    const old = await audit(box, "--fix");
-    const json = await audit(box, "--json", "--fix");
-    const untimed = (text: string): string => text.replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, "<T>");
-    expect(untimed(old.stdout)).toBe(untimed(now.stdout));
+    const json = await audit(box, "--json", "--how-to-fix");
     expect(now.stdout).toContain("   → Run: chmod 600 ");
     expect(now.stderr).toBe("");
-    for (const { stderr } of [old, json]) {
-      expect(stderr).toContain("--how-to-fix");
-      expect(stderr.trimEnd().split("\n")).toHaveLength(1);
-    }
+    expect(json.stderr).toBe("");
     expect(JSON.parse(json.stdout)).toHaveProperty("findings");
     expect(JSON.stringify(snapshot(box.dataDir)) === JSON.stringify(before)).toBe(true);
   }, TEST_TIMEOUT_MS);

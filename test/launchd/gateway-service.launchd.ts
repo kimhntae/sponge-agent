@@ -2,8 +2,9 @@
  * `sponge gateway` 의 상시 모드를 **실제 launchd** 로 본다 — 정의가 받아들여지는지, 죽으면 되살아나고 끄면 되살아나지 않는지,
  * 되살리는 간격, 재설치·제거. 가짜 실행기를 쓰는 unit 은 이 사실을 볼 수 없다.
  *
- * 사람이 돌리던 통합 TC 9개의 기대값을 그대로 옮겼고 시험 이름이 그 ID 다(T-1781). 저마다 새 데이터 폴더에서 시작해 서비스를 지우고
- * 끝나므로 하나가 실패해도 나머지는 자기 결과를 낸다. 기다리는 시간의 대부분은 launchd 의 `ThrottleInterval`(60초)이다.
+ * 사람이 돌리던 통합 TC 9개의 기대값을 그대로 옮겼고 시험 이름이 그 ID 다(T-1781). ID 가 없는 시험은 옮긴 TC 없이
+ * 여기서 생긴 것이다. 저마다 새 데이터 폴더에서 시작해 서비스를 지우고 끝나므로 하나가 실패해도 나머지는 자기 결과를 낸다.
+ * 기다리는 시간의 대부분은 launchd 의 `ThrottleInterval`(60초)이다.
  * 여기서 보지 않는 것: 실제 로그아웃·로그인(`bootout` → `bootstrap` 으로 흉내 낸다), 화면이 필요한 `sponge chat`·setup.
  */
 import fs from "node:fs";
@@ -101,6 +102,25 @@ describe("실제 launchd 위의 sponge gateway", () => {
       return (await listeners(PORT)).includes(gateway) ? gateway : undefined;
     });
     expect(revived).not.toBe(old);
+  });
+
+  // 남은 Gateway 를 치우는 것은 launchd 의 기본 동작이다. 정의에 `AbandonProcessGroup` 이 들어가거나 주 프로세스가 Gateway 를 다른
+  // 프로세스 그룹으로 띄우면, 옛 Gateway 가 포트를 쥔 채 남고 새 Gateway 는 뜨지 못한다.
+  it("주 프로세스만 강제 종료(SIGKILL)돼도 옛 Gateway 가 끝나고 새 Gateway 가 포트를 쥔다", async () => {
+    const oldGateway = await install();
+    // 기동 60초 안이면 launchd 가 남은 간격만큼 재기동을 늦춘다.
+    await sleep(62_000);
+    const old = (await serviceProcesses())!;
+    expect(old.gateway).toBe(oldGateway);
+    process.kill(old.main, "SIGKILL");
+    // Gateway 의 종료 절차는 5초가 한도다.
+    await until("옛 Gateway 가 끝난다", 10_000, () => (isAlive(old.gateway) ? undefined : true));
+    const revived = await until("두 프로세스가 새로 떠서 포트를 쥔다", 20_000, async () => {
+      const now = await serviceProcesses();
+      if (now === undefined || now.main === old.main || now.gateway === old.gateway) return undefined;
+      return (await listeners(PORT)).includes(now.gateway) ? now : undefined;
+    });
+    expect(await listeners(PORT)).toEqual([revived.gateway]);
   });
 
   it("TC-DAEMON-04 uninstall 이 완전히 제거하고 다시 불러도 안전하다", async () => {

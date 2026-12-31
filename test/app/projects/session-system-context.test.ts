@@ -16,6 +16,7 @@ const base = {
   guideOffered: false,
   contextEntries: [],
   provider: "anthropic",
+  model: "model-a",
   clock: { atMs: Date.parse("2026-12-14T03:00:00Z"), timeZone: "Asia/Seoul" },
 };
 
@@ -51,6 +52,7 @@ describe("소유자 대화 줄 — 그 채널의 명령 목록이 실린다 (T-1
     conversationThirdParty: "Third {{channel}}",
     conversationNoTables: "NoTables {{channel}}",
     today: "Today {{date}} {{weekday}}",
+    model: "Model {{model}}",
   };
   const parsed = parseBasePrompt(
     Object.entries(sections).map(([name, body]) => `<!-- section: ${name} -->\n${body}\n`).join("\n"),
@@ -162,6 +164,53 @@ describe("소유자 대화 줄 — 그 채널의 명령 목록이 실린다 (T-1
     const afterLines = (after?.variable ?? "").split("\n");
     expect(afterLines).toHaveLength(beforeLines.length);
     expect(afterLines.filter((line, i) => line !== beforeLines[i])).toEqual(["Today 2026-12-14 Monday"]);
+  });
+
+  const linesOf = (text: string | undefined): string[] => (text ?? "").split("\n").filter((line) => line.trim() !== "");
+
+  it.each(languageCases)(
+    "AM-04·AM-05 $kind · $locale — 모델 줄은 한 번, 오늘 줄 바로 앞이다. 날짜가 메시지에 있어도 남는다 (T-2402)",
+    ({ sessionTrust, locale, name }) => {
+      const params = {
+        ...withLine,
+        basePrompt: { template: parsed.value, locale },
+        channelType: "cli" as const,
+        trust: sessionTrust,
+        contextEntries: [{ key: "focus", value: "CTX_ENTRY_MARKER" }],
+      };
+      const composed = composeSessionSystemContext(params);
+      const lines = linesOf(composed?.variable);
+      expect(lines.slice(-3)).toEqual(["Model model-a", "Today 2026-12-14 Monday", `L ${name}`]);
+      expect(lines.filter((line) => line.startsWith("Model "))).toHaveLength(1);
+      expect(lines.findIndex((line) => /^(Conversation:|Scheduled|Third )/.test(line))).toBeGreaterThanOrEqual(0);
+      if (sessionTrust.reach === "owner-only") {
+        const context = lines.findIndex((line) => line.includes("CTX_ENTRY_MARKER"));
+        expect(context).toBeGreaterThanOrEqual(0);
+        expect(context).toBeLessThan(lines.indexOf("Model model-a"));
+      }
+      expect(composed?.stable ?? "").not.toContain("Model ");
+      const late = linesOf(composeSessionSystemContext({ ...params, clock: "in-message" })?.variable);
+      expect(late.slice(-2)).toEqual(["Model model-a", `L ${name}`]);
+      expect(late.filter((line) => line.startsWith("Today "))).toEqual([]);
+    },
+  );
+
+  it("AM-06 모델이 바뀌어도 stable 은 글자까지 같고, variable 은 모델 줄 하나만 다르다 (T-2402)", () => {
+    const before = composeSessionSystemContext(withLine);
+    const after = composeSessionSystemContext({ ...withLine, model: "model-b" });
+    expect(after?.stable).toBe(before?.stable);
+    const beforeLines = (before?.variable ?? "").split("\n");
+    const afterLines = (after?.variable ?? "").split("\n");
+    expect(afterLines).toHaveLength(beforeLines.length);
+    expect(afterLines.filter((line, i) => line !== beforeLines[i])).toEqual(["Model model-b"]);
+  });
+
+  it("AM-07 모델 이름이 아니라 라우팅 값 default 면 모델 줄만 빠진다 (T-2402)", () => {
+    const named = composeSessionSystemContext(withLine);
+    const unnamed = composeSessionSystemContext({ ...withLine, model: "default" });
+    expect(unnamed?.variable).not.toContain("Model ");
+    expect(unnamed?.variable).toBe(named?.variable?.replace("Model model-a\n\n", ""));
+    expect(unnamed?.stable).toBe(named?.stable);
   });
 
   it("T16 기본 지시문이 없으면 언어 줄도 없다 — 조립을 그대로 넘긴다 (T-1905)", () => {

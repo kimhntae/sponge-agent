@@ -4,6 +4,9 @@
     "projectDeleted": "'{{name}}' 프로젝트는 삭제됐어요 — 메시지를 실행하지 않았습니다. /project use <이름> 으로 다른 프로젝트를 고른 뒤 다시 보내 주세요.",
     "missedFileTerminal": "📎 {{path}} — 터미널은 파일을 받지 못해 보내지 않았습니다."
   },
+  "pictures": {
+    "ownerOnly": "사진은 소유자가 직접 입력하는 대화에서만 봅니다 — 함께 온 글이 없어 실행하지 않았습니다."
+  },
   "skill": {
     "turnedOff": "'{{name}}' 스킬은 꺼져 있어요 — 메시지를 실행하지 않았습니다. /skills on {{name}} 으로 켠 뒤 다시 보내 주세요."
   },

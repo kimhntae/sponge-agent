@@ -32,6 +32,8 @@
  *
  * - The today line (`renderTodayLine`) sits right before the language line, in conversations only. It changes every
  *   day, so in the body each new day would miss the whole cache.
+ * - The model line (`renderModelLine`) sits right before the today line, in every session. A failover gives each
+ *   attempt its own model, so it too belongs to the variable part (T-2402).
  *
  * ## Sessions whose output reaches a third party
  *
@@ -115,6 +117,8 @@ export interface BasePromptTemplate {
   };
   /** The local date and weekday: one line, in conversations only (`renderTodayLine`). */
   readonly today: string;
+  /** The model this attempt calls: one line, in every session (`renderModelLine`). */
+  readonly model: string;
 }
 
 export type BasePromptParseResult =
@@ -131,7 +135,8 @@ type Placeholder =
   | "channel"
   | "ownerCommands"
   | "date"
-  | "weekday";
+  | "weekday"
+  | "model";
 
 interface SectionSpec {
   /** Placeholders this section may use; others have no value at assembly and remain in the output. */
@@ -159,6 +164,7 @@ const SECTIONS = {
   conversationThirdParty: { placeholders: ["channel"], singleLine: true },
   conversationNoTables: { placeholders: ["channel"], singleLine: true },
   today: { placeholders: ["date", "weekday"], singleLine: true },
+  model: { placeholders: ["model"], singleLine: true },
 } as const satisfies Record<string, SectionSpec>;
 
 type SectionKey = keyof typeof SECTIONS;
@@ -245,6 +251,7 @@ export function parseBasePrompt(text: string): BasePromptParseResult {
         noTables: body("conversationNoTables"),
       },
       today: body("today"),
+      model: body("model"),
     },
   };
 }
@@ -361,6 +368,15 @@ export interface LocalMoment {
 export function renderTodayLine(template: BasePromptTemplate, at: LocalMoment): string {
   const { year, month, day, weekday } = localClockParts(at.atMs, at.timeZone);
   return fill(template.today, { date: `${year}-${month}-${day}`, weekday });
+}
+
+/**
+ * The model line: the id of the model this attempt calls, exactly as the `/model` list and the status line show it
+ * (T-2402). Without it a model asked what it is made a name up: haiku answered "Claude 3.5 Sonnet". The id is not
+ * turned into a readable name: that needs a table to keep up with new models, and the user would see two names.
+ */
+export function renderModelLine(template: BasePromptTemplate, model: string): string {
+  return fill(template.model, { model });
 }
 
 /** Name of the local route on the conversation line. */

@@ -272,7 +272,8 @@ Chat send for the CLI REPL only. The streaming response arrives as `agent` event
 | Field | Required | Description |
 |-------|:--------:|-------------|
 | `sessionKey` | ✅ | The session key |
-| `message` | ✅ | The user message (an empty or whitespace-only string is rejected) |
+| `message` | ✅ | The user message (an empty or whitespace-only string is rejected — it may be empty when there are `pictures`) |
+| `pictures` | — | An array of pictures to attach. Each is `{ "mimeType": "image/png" \| "image/jpeg", "data": "<base64>" }` |
 | `models` | — | An array of model profileIds to use for this request only (overrides the default model) |
 | `timeoutMs` | — | Timeout (milliseconds) |
 
@@ -282,6 +283,14 @@ Chat send for the CLI REPL only. The streaming response arrives as `agent` event
 ```
 
 The response streams as `type: "event", event: "agent"` frames. The request's own response has the same two phases as `agent` (accepted, then final).
+
+**Pictures.** Up to 10 at a time, 5 MB each (decoded), PNG and JPEG only. `data` is base64 without a `data:` prefix or line breaks, and the content must be of the kind `mimeType` says. If any one breaks a rule, the whole request is rejected with `INVALID_REQUEST`. When pictures are accepted, the conversation shows a mark such as `[2 pictures]` (in the gateway display language) before the message. The `agent` method takes no pictures.
+
+The first (accepted) response to a request with pictures carries `pictures`, the number handed to the run. Pictures are accepted only in a session the owner types in; in any other session they are left out, only the text runs, and the answer says `pictures: 0`. If you sent pictures and `pictures` is missing, an older Gateway that does not know them dropped them. If no text is left once the pictures are out, the server does not run and answers as follows (`text` is the sentence to show as-is):
+
+```json
+{ "ok": false, "reason": "pictures-owner-only", "text": "…" }
+```
 
 On the **first message** of a session, if the saved `defaultModel` is no longer in the model list, the server does not run and answers as follows. The server does not re-run automatically, so the client must let the user pick a model from `profiles` (`model.set`) and then send the message again:
 
@@ -317,7 +326,7 @@ The payload of each `agent` event has `runId`, `sessionId`, `sessionKey`, `at` (
 | `tool.done` | Tool call finished | `toolUseId`, `result`, `isError` |
 | `compaction` | Context compaction | `trigger`, `summary` (when present) |
 | `notice` | A notice from the system | `kind`, `message`, `severity` (`info`, `warning` — `warning` when absent), optional `toolResultText` (the lines where a tool result states the same fact — a client that also shows tool results can drop the duplicate), optional `skillDraft: { name }` (with `kind: "skill.draft"`, the name of the skill draft just saved) |
-| `run.completed` | Finished normally | `attempt`, `model`, `sessionTotalInput`, `sessionTotalOutput`, `sessionTotalCacheRead`, `sessionTotalCacheWrite` (when present), `contextOccupiedTokens` (when present) |
+| `run.completed` | Finished normally | `attempt`, `model`, `substituted` (`true`, only when a model other than the intended one answered), `sessionTotalInput`, `sessionTotalOutput`, `sessionTotalCacheRead`, `sessionTotalCacheWrite` (when present), `contextOccupiedTokens` (when present) |
 | `run.failed` | Finished with an error | `message`, `errorKind` (optional — the kind of model call failure the run ended on; the values are the `FailoverReason` column in [09-troubleshooting.md](09-troubleshooting.md). Expect values you do not know), `toolsUsed` (optional — whether the run called any tool; `true` when that is not certain) |
 | `run.aborted` | Aborted | `reason` (when present) |
 
@@ -885,7 +894,7 @@ When it is not allowed, the answer is `FORBIDDEN` or `INVALID_REQUEST`.
 
 ### `config.get`
 
-Returns the entire current content of `sponge.config.json`. It comes out **with API keys and bot tokens exactly as they are**, so call it only from an authenticated (or loopback) connection.
+Returns the entire current content of `sponge.config.json`. **Any API key or bot token still in the file comes out exactly as it is**, so call it only from an authenticated (or loopback) connection. Values stored with `sponge setup` or `sponge secret` are not in the config file, so they are not here either.
 If the file does not exist or cannot be read, it returns an empty object `{}`.
 
 ```json
@@ -956,6 +965,7 @@ Except for `list` and `trash`, `name` (or `entry` for `restore`) is also require
 //                         { "name": "deploy-check", "tier": "pending", "description": "..." }],
 //             "needsReapproval": [], "approvalRecordNewer": false,
 //             "catalog": [{ "name": "github", "description": "...", "source": "project" }, { "name": "web-access", "description": "...", "source": "bundled" }],
+//             "unmet": [{ "name": "release-notes", "source": "user", "missingBins": ["gh"], "missingEnvs": [] }],
 //             "builtin": [{ "name": "weather", "description": "...", "enabled": true, "missingBins": [], "missingEnvs": [] }] }
 // catalog is every skill the session's model sees — project, shared (shared/skills), and bundled, one per name
 // (the project tier wins) and only those that pass gating. source is the tier it was read from (project, user = shared/skills, bundled).
@@ -965,9 +975,13 @@ Except for `list` and `trash`, `name` (or `entry` for `restore`) is also require
 // Approving (skill.approve) removes them.
 // approvalRecordNewer is true when a newer sponge wrote the approval record: then every active skill is off and in
 // needsReapproval, and approve, delete and restore are refused — the lists say why instead of offering /skills approve.
+// unmet lists the project and shared skills left out of catalog because a required program or environment variable is missing
+// (source: project or user). Bundled ones are in builtin. name is the folder name for a project skill and the skill name for a shared
+// one; missingBins and missingEnvs hold only the names of what is missing (never values).
 // builtin is every bundled skill, whatever its state. enabled is false when the owner turned it off, missingBins and
 // missingEnvs name the missing programs and environment variables (never their values), and shadowedBy ("project", "user")
 // is the tier whose skill of the same name is used instead.
+// When that skill lacks a requirement too, so neither is used, also: "shadowUnmet": { "missingBins": [], "missingEnvs": ["WEATHER_KEY"] }
 // entries is for the CLI skill picker. Entries whose frontmatter cannot be read are kept without a description —
 // because the user must be able to view even a broken draft with show. The active/pending arrays are kept for the text list.
 // Every list call lazily sweeps expired (TTL 7 days) .pending drafts — no separate cleanup command is needed.
@@ -976,6 +990,7 @@ Except for `list` and `trash`, `name` (or `entry` for `restore`) is also require
   "params": { "sessionKey": "...", "name": "deploy-check" } }
 // response: { "name": "deploy-check", "content": "---\nname: deploy-check\n...", "tier": "pending" }
 // tier: pending (draft) | active | user (shared) | bundled. The last two are read-only text of skills the list shows.
+// For a bundled skill that is not in use (off, or lacking a requirement), or a project or shared skill that lacks a requirement (enabled is then true), also: "unused": { "enabled": false, "missingBins": [], "missingEnvs": [] }
 
 { "type": "req", "id": "23", "method": "skill.approve",
   "params": { "sessionKey": "...", "name": "deploy-check", "toUser": false } }

@@ -125,7 +125,7 @@ rm -rf ~/.sponge/
 ```
 
 재실행 시 새 세션으로 시작됩니다. **주의:** 세션뿐 아니라 설정(`config/sponge.config.json` — API 키 포함)·프로젝트 폴더·사용자
-프로필·스킬·로그까지 모두 지워집니다. 대화 기록만 지우려면 `~/.sponge/state/projects/<프로젝트>/` 아래의 `sessions.json`·`conversations.json`·`sessions/`만 지우세요.
+프로필·스킬·로그까지 모두 지워집니다. `sponge secret` 으로 키체인에 보관한 값은 남으니, 함께 지우려면 먼저 `sponge secret rm` 을 쓰세요. 대화 기록만 지우려면 `~/.sponge/state/projects/<프로젝트>/` 아래의 `sessions.json`·`conversations.json`·`sessions/`만 지우세요.
 
 ### CLI REPL에서 새로 시작하기 — `/clear`
 
@@ -189,6 +189,7 @@ Telegram에는 `/clear`·`/compact`가 없고 `/resume` 만 버튼 목록으로 
 | `skeleton-restore/` (세션별 복원 지점) | 그 세션이 더 이상 살아 있지 않은 것 (기간과 무관) |
 | `browser-steps/` (브라우저 화면 단계 로그) | 7일 지난 것 |
 | `turn-pictures/` (Telegram 으로 보낸 사진) | 7일이 지난 것 — 다음 정리 때 날짜 폴더째 지우므로 며칠 더 남을 수 있습니다 |
+| `received-files/` (Telegram 으로 보낸 파일) | 7일이 지난 것 — 위와 같이 날짜 폴더째 지웁니다 |
 
 ---
 

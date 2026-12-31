@@ -95,7 +95,9 @@ const SHELL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * the result is given. Signalling the shell alone did not stop anything: bash waits for the running command and then
  * goes on to the next step. There is no grace period, and the shell never survives a stop, so the next command gets a
  * new one. A shell that ends by itself (`exit`, a kill from inside) starts the same close the moment its exit is seen
- * (T-2364), so what it left in the background does not run on until someone looks at the dead shell.
+ * (T-2364), so what it left in the background does not run on until someone looks at the dead shell. A shell whose
+ * stdout or stderr can no longer be read takes the same close (T-2417): it would die later of a `SIGPIPE` that says
+ * nothing about the cause. A command that would have finished is refused too when only stderr broke — accepted.
  */
 export class PersistentShell {
   /** Null when the kernel refused the boundary — then nothing was started (never an unwrapped shell). */
@@ -126,6 +128,8 @@ export class PersistentShell {
   private stopPending: ((reason: Error) => void) | null = null;
   private _alive = true;
   private _hasRun = false;
+  /** Callers' commands without a result yet: the running one and those queued behind it. */
+  private unfinished = 0;
   /** The one end of this shell, shared by everyone who asks for it. */
   private ending: Promise<boolean> | null = null;
   private disposing: Promise<void> | null = null;
@@ -242,15 +246,28 @@ export class PersistentShell {
     child.stderr.on("data", (chunk: Buffer) => {
       this.shellStderr = (this.shellStderr + chunk.toString()).slice(-2048);
     });
+    for (const stream of ["stdout", "stderr"] as const) {
+      child[stream].on("error", (err) => {
+        this.logger?.warn("bash.shell.output_error", { stream, message: err.message });
+        this.closeBecause(new Error(`shell ${stream} read failed: ${err.message}`, { cause: err }));
+      });
+    }
     child.on("exit", (code, signal) => {
       this._alive = false;
       this.logger?.info("bash.shell.exit", { code });
-      // A command waiting for its marker would otherwise wait for its timeout. Like a stop, its result comes once the
-      // jobs the shell left behind were seen gone. After a stop of ours nothing waits here and the close is shared.
       const detail = this.shellStderr.trim();
-      this.stopPending?.(new Error(`shell exited (${signal ?? String(code)})${detail ? `: ${detail}` : ""}`));
-      void this.dispose();
+      this.closeBecause(new Error(`shell exited (${signal ?? String(code)})${detail ? `: ${detail}` : ""}`));
     });
+  }
+
+  /**
+   * Closes a shell that ended or broke without being asked to. A command waiting for its marker would otherwise wait
+   * for its timeout. Like a stop, its result comes once the jobs the shell left behind were seen gone. After a stop of
+   * ours nothing waits here and the close is shared.
+   */
+  private closeBecause(reason: Error): void {
+    this.stopPending?.(reason);
+    void this.dispose();
   }
 
   /**
@@ -299,6 +316,14 @@ export class PersistentShell {
     return this._hasRun;
   }
 
+  /**
+   * Alive with a caller's command running or queued: the manager must not close it as unused (T-2372). The startup
+   * steps alone do not count, and neither does what a finished command left in the background.
+   */
+  get busy(): boolean {
+    return this.alive && this.unfinished > 0;
+  }
+
   /** The kernel boundary no longer matches the host (`SandboxedProcess.isStale`) — the manager rebuilds the shell. */
   get stale(): boolean {
     return this.staleCheck();
@@ -331,10 +356,16 @@ export class PersistentShell {
    * Run a command and wait for completion. Serialized through the internal queue.
    */
   async execute(command: string, timeoutMs: number, signal: AbortSignal): Promise<BashOutput> {
-    const run = this.queue.then(() => {
-      if (this.alive && !signal.aborted) this._hasRun = true;
-      return this.runOne(command, timeoutMs, signal);
-    });
+    this.unfinished += 1;
+    const run = this.queue
+      .then(() => {
+        if (this.alive && !signal.aborted) this._hasRun = true;
+        return this.runOne(command, timeoutMs, signal);
+      })
+      // Part of what the caller awaits, so the shell is no longer busy by the time the result is seen.
+      .finally(() => {
+        this.unfinished -= 1;
+      });
     // Keep the queue chained regardless of this command's outcome.
     this.queue = run.then(
       () => undefined,

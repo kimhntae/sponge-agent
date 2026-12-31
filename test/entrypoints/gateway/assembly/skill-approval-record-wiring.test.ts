@@ -11,8 +11,8 @@ import { assembleState } from "../../../../src/entrypoints/gateway/assembly/stat
 import { getDefaultConfigPath } from "../../../../src/platform/config/default-paths.js";
 import { normalizeStoreSessionKey } from "../../../../src/core/routing/session-key.js";
 import { renderSkillFile } from "../../../../src/core/skills/skill-paths.js";
-import { SkillDraftStore } from "../../../../src/platform/skills/draft-store.js";
 import { cleanupDirAsync, makeTempDirAsync } from "../../../helpers/temp-dir.js";
+import { seedDraft } from "../../../helpers/skill-draft-seed.js";
 
 describe("assembleState — 스킬 승인을 대화 기록에 잇는다 (T-268)", () => {
   const saved = { data: process.env["SPONGE_DATA_DIR"], cwd: process.env["SPONGE_WORKING_DIR"] };
@@ -50,7 +50,7 @@ describe("assembleState — 스킬 승인을 대화 기록에 잇는다 (T-268)"
     expect(state.projectStore.createProject({ name: "alpha", tone: "concise and natural." }).ok).toBe(true);
     const root = state.projectStore.projectSkillsDir("alpha");
     if (!root) throw new Error("no skills dir");
-    new SkillDraftStore({ approvalsFileFor: (dir) => state.projectStore.skillApprovalsFileOf(dir) }).writeDraft(
+    seedDraft(
       root,
       "deploy",
       renderSkillFile({ name: "deploy", description: "d", body: "1. 한다" }),

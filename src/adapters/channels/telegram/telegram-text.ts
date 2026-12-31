@@ -168,6 +168,8 @@ function build(locale: Locale) {
       undeliveredHeader: c.run.undeliveredHeader,
       /** A turned-off bundled skill called by name. Telegram has no switch of its own, so it points at the CLI. */
       skillTurnedOff: (name: string): string => fillTemplate(c.run.skillTurnedOff, { name }),
+      /** A command only the CLI has, typed here. */
+      cliOnly: c.run.cliOnly,
     },
 
     toolBoard: {
@@ -183,12 +185,23 @@ function build(locale: Locale) {
       nothingRunning: c.stop.nothingRunning,
     },
 
+    unsupportedKind: c.unsupportedKind,
+
+    /** A file the user sends (T-2398). `ownerOnly`, `unused`, `commandNotRun` and `notKept` are also in `photo`: read by what came with a message. */
+    file: {
+      ownerOnly: c.file.ownerOnly,
+      unused: c.file.unused,
+      commandNotRun: c.file.commandNotRun,
+      notKept: c.file.notKept,
+      tooLarge: (name: string, limit: number): string => fillTemplate(c.file.tooLarge, { name, limit }),
+      missed: (name: string): string => fillTemplate(c.file.missed, { name }),
+    },
+
     /** Pictures the user sends (T-2229). */
     photo: {
-      /** What the run's message says in place of the pictures, before the caption. */
-      mark: (count: number): string => fillPlural(locale, c.photo.mark, count, { count }),
       ownerOnly: c.photo.ownerOnly,
       unused: c.photo.unused,
+      commandNotRun: c.photo.commandNotRun,
       notKept: c.photo.notKept,
       missed: (count: number): string => fillPlural(locale, c.photo.missed, count, { count }),
       overLimit: (count: number, limit: number): string => fillPlural(locale, c.photo.overLimit, count, { count, limit }),
@@ -296,6 +309,14 @@ function build(locale: Locale) {
       saved: (profileId: string): string => fillTemplate(c.model.saved, { profileId }),
       cancelled: c.model.cancelled,
       closedByMessage: c.model.closedByMessage,
+      /** The `/model` question: no message is held behind it, so its words say nothing about one. */
+      choose: (current: string, list: string): string => fillTemplate(c.model.choose, { current, list }),
+      savedGone: (savedProfileId: string): string => fillTemplate(c.model.savedGone, { savedProfileId }),
+      changed: (profileId: string): string => fillTemplate(c.model.changed, { profileId }),
+      chooseNotRecognized: c.model.chooseNotRecognized,
+      chooseCancelled: c.model.chooseCancelled,
+      unavailable: c.model.unavailable,
+      chooseOwnerOnly: c.model.chooseOwnerOnly,
       expiredPopup: c.model.expiredPopup,
       /** A non-owner pressed a model button: only the owner answers the question. */
       ownerOnlyPopup: c.model.ownerOnlyPopup,

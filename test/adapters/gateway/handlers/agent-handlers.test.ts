@@ -4,6 +4,7 @@ import { MANUAL_RESPONSE } from "../../../../src/adapters/gateway/handler-types.
 import { InMemoryStructuredLogger } from "../../../../src/platform/observability/structured-logger.js";
 import { flush } from "../../../helpers/async.js";
 import { makeAgentService } from "../../../helpers/mock-agent-service.js";
+import { jpeg } from "../../../helpers/photo-bytes.js";
 import type { RunSnapshotShape } from "../../../../src/contracts/runtime.js";
 
 const logger = new InMemoryStructuredLogger();
@@ -34,6 +35,25 @@ describe("agent-handlers — agent", () => {
       gatewayError: { code: "INVALID_REQUEST" },
       message: expect.stringContaining("agent requires message"),
     });
+  });
+
+  it.each([
+    ["보관소 참조", [{ id: "2026-12-24/01-02-03-004-0123abcd.jpg" }]],
+    ["바이트", [{ mimeType: "image/jpeg", data: jpeg("a").toString("base64") }]],
+  ])("T-2394 A1 요청에 끼운 pictures(%s)는 run 에 닿지 않는다", async (_label, pictures) => {
+    const runs: unknown[] = [];
+    const accepted = { runId: "r", acceptedAt: "2026-04-04T00:00:00.000Z", sessionId: "s", sessionKey: "project:main:test" };
+    const agentService = makeAgentService({
+      runAgent: (params) => (runs.push(params), accepted),
+      startAgentRequest: (params) => (runs.push(params), { accepted, finalSnapshotPromise: new Promise(() => undefined) }),
+    });
+    const handlers = buildAgentHandlers({ locale: "en", agentService, logger });
+    const params = { message: "hi", sessionKey: "project:main:test", pictures };
+    await handlers["agent"]!(params);
+    const connection = { connId: "c", gateway: { registerRun: () => undefined }, push: () => undefined, attachSession: () => undefined, attachWindow: () => undefined };
+    await handlers["agent"]!(params, { connection, requestId: "r1" });
+    expect(runs).toHaveLength(2);
+    for (const run of runs) expect(run).not.toHaveProperty("pictures");
   });
 
   it("connection 없으면 runAgent 호출 후 accepted payload 반환", async () => {

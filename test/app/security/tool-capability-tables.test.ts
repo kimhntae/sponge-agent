@@ -69,21 +69,23 @@ describe("T1516 파생 표 기준선 (main 6453d0124 의 손 목록)", () => {
   const T1863_ADDED = ["send_file"];
   /** 기준선 뒤 새 도구 — `picture_view`(T-2231): 소유자 기록이라 소유자 직접 대화에만, 경로를 선언하지 않는다(design §3 D1). */
   const T2231_ADDED = ["picture_view"];
+  /** 기준선 뒤 새 도구 — `received_file`(T-2409): 소유자 기록이고, 바깥 글을 들이고, 꺼낼 곳을 쓰기로 선언한다(design §3 D6). */
+  const T2409_ADDED = ["received_file"];
 
   it("T1516 G1 제3자 변경 목록 = 기준선 + D7 다섯", () => {
-    expect(names(tables.THIRD_PARTY_CHANGE_DENY_RULES)).toEqual(sorted([...BASE.thirdPartyChange, ...D7_ADDED]));
+    expect(names(tables.THIRD_PARTY_CHANGE_DENY_RULES)).toEqual(sorted([...BASE.thirdPartyChange, ...D7_ADDED, ...T2409_ADDED]));
   });
 
   it("T1516 G2 예약·소유자 기록·프로젝트·브라우저 표 = 기준선", () => {
     expect(names(tables.SCHEDULING_DENY_RULES)).toEqual(sorted(BASE.scheduling));
-    expect(names(tables.OWNER_RECORDS_DENY_RULES)).toEqual(sorted([...BASE.ownerRecords, ...T2231_ADDED]));
+    expect(names(tables.OWNER_RECORDS_DENY_RULES)).toEqual(sorted([...BASE.ownerRecords, ...T2231_ADDED, ...T2409_ADDED]));
     expect(names(tables.PROJECT_ADMIN_DENY_RULES)).toEqual(sorted(BASE.projectAdmin));
     expect(names(tables.BROWSER_DENY_RULES)).toEqual(sorted(BROWSER));
   });
 
   it("T1516 G3 예약 실행 축 = 기준선", () => {
     expect(names(tables.DEFERRED_OWNER_DENY_RULES)).toEqual(
-      sorted([...BASE.deferredOwn, ...BASE.scheduling, ...BASE.ownerRecords, ...BASE.projectAdmin, ...T2231_ADDED]),
+      sorted([...BASE.deferredOwn, ...BASE.scheduling, ...BASE.ownerRecords, ...BASE.projectAdmin, ...T2231_ADDED, ...T2409_ADDED]),
     );
     expect(names(tables.TRUST_CLAMP_RULES["deferred-owner"])).toEqual(names(tables.DEFERRED_OWNER_DENY_RULES));
   });
@@ -91,18 +93,18 @@ describe("T1516 파생 표 기준선 (main 6453d0124 의 손 목록)", () => {
   it("T1516 G4 제3자 축 합집합 = 기준선 + T-1863 send_file", () => {
     expect(names(tables.TRUST_CLAMP_RULES["third-party"])).toEqual(
       sorted([
-        ...new Set([...BASE.thirdPartyChange, ...BASE.scheduling, ...BASE.ownerRecords, ...BASE.projectAdmin, ...BROWSER, ...T1863_ADDED, ...T2231_ADDED]),
+        ...new Set([...BASE.thirdPartyChange, ...BASE.scheduling, ...BASE.ownerRecords, ...BASE.projectAdmin, ...BROWSER, ...T1863_ADDED, ...T2231_ADDED, ...T2409_ADDED]),
       ]),
     );
     expect(names(tables.TRUST_CLAMP_RULES["live-owner"])).toEqual([]);
   });
 
   it("T1516 G5 외부 글 반입 목록 = 기준선 + T-1874 화면 찍기 · T-1880 누르기", () => {
-    expect(sorted(EXTERNAL_TEXT_READ_TOOLS)).toEqual(sorted([...BASE.externalText, ...EXTERNAL_TEXT_ADDED]));
+    expect(sorted(EXTERNAL_TEXT_READ_TOOLS)).toEqual(sorted([...BASE.externalText, ...EXTERNAL_TEXT_ADDED, ...T2409_ADDED]));
   });
 
   it("T1516 G6 경로 선언·면제 목록 = 기준선 (면제에 T-1863 send_file)", () => {
-    expect(sorted(paths.PATH_DECLARING_TOOL_NAMES)).toEqual(sorted(BASE.pathDeclaring));
+    expect(sorted(paths.PATH_DECLARING_TOOL_NAMES)).toEqual(sorted([...BASE.pathDeclaring, ...T2409_ADDED]));
     expect(sorted(paths.PATH_EXEMPT_TOOL_NAMES)).toEqual(sorted([...BASE.pathExempt, ...T1863_ADDED, ...T2231_ADDED]));
   });
 });
@@ -204,5 +206,13 @@ describe("picture_view 신뢰 축 (T-2231)", () => {
     expect(isDeniedByTrustClamp("live-owner", "picture_view")).toBe(false);
     expect(isDeniedByTrustClamp("deferred-owner", "picture_view")).toBe(true);
     expect(isDeniedByTrustClamp("third-party", "picture_view")).toBe(true);
+  });
+});
+
+describe("received_file 신뢰 축 (T-2409)", () => {
+  it("AX1 PM-25 · PM-16 소유자 직접 대화만 — 예약 실행과 제3자는 거부", () => {
+    expect(isDeniedByTrustClamp("live-owner", "received_file")).toBe(false);
+    expect(isDeniedByTrustClamp("deferred-owner", "received_file")).toBe(true);
+    expect(isDeniedByTrustClamp("third-party", "received_file")).toBe(true);
   });
 });

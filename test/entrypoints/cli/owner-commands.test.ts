@@ -13,7 +13,8 @@ const T = ownerCommandText("ko");
 
 function setup(
   reply: (method: string, params: Record<string, unknown>) => Record<string, unknown> | Error,
-  options: { switchDone?: () => Promise<void> } = {},
+  /** `moved`: 창이 새 대화로 옮겼나 · `sent`: 메시지가 나갔나 (T-2424). 둘 다 기본은 성공이다. */
+  options: { switchDone?: () => Promise<boolean>; moved?: boolean; sent?: boolean } = {},
 ) {
   const shown: string[] = [];
   const switched: string[] = [];
@@ -37,11 +38,12 @@ function setup(
       switched.push(key);
       notices.push(notice);
       events.push(`switch:${key}`);
-      return options.switchDone ? options.switchDone() : Promise.resolve();
+      return options.switchDone ? options.switchDone() : Promise.resolve(options.moved ?? true);
     },
     sendMessage: (message, key) => {
       sent.push([message, key]);
       events.push(`send:${key}`);
+      return options.sent ?? true;
     },
     setBypass: (on) => bypass.push(on),
     bypassUnreadable: "UNREADABLE",
@@ -205,8 +207,8 @@ describe("/project", () => {
   });
 
   it("T890-N3 전환이 끝나기 전에는 '작성 중'·킥오프를 보내지 않는다 — 끝난 뒤 그 순서로 한 번씩", async () => {
-    let finish: (() => void) | undefined;
-    const done = new Promise<void>((resolve) => (finish = resolve));
+    let finish: ((moved: boolean) => void) | undefined;
+    const done = new Promise<boolean>((resolve) => (finish = resolve));
     const { handlers, shown, sent } = setup(() => ({ sessionKey: "project:crawl:cli:main", text: "CREATED", kickoff: "KICKOFF" }), {
       switchDone: () => done,
     });
@@ -214,10 +216,63 @@ describe("/project", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(sent).toEqual([]);
     expect(shown).toEqual([]);
-    finish?.();
+    finish?.(true);
     await running;
     expect(shown).toEqual([T.project.drafting]);
     expect(sent).toEqual([["KICKOFF", "project:crawl:cli:main"]]);
+  });
+
+  const CREATED = { sessionKey: "project:crawl:cli:main", text: "CREATED", kickoff: "KICKOFF" };
+
+  it("T2424-K1 보낸 바로 뒤에 '작성 중' 을 보인다 — 답이 그 앞에 끼지 못한다", async () => {
+    const events: string[] = [];
+    const handlers = createOwnerCommandHandlers({
+      locale: "ko",
+      request: async () => CREATED,
+      show: (text) => events.push(`show:${text}`),
+      sessionKey: () => "project:alpha:cli:main",
+      switchSession: () => Promise.resolve(true),
+      sendMessage: () => {
+        events.push("send");
+        queueMicrotask(() => events.push("answer"));
+        return true;
+      },
+      setBypass: () => undefined,
+      bypassUnreadable: "UNREADABLE",
+    });
+    await handlers.project("new crawl");
+    await Promise.resolve();
+    expect(events).toEqual(["send", `show:${T.project.drafting}`, "answer"]);
+  });
+
+  it("T2424-K2 옮겼지만 보내지 못했으면 '작성 중' 대신 새 프로젝트에서 부탁하라는 한 줄 — 다시 보내지 않는다", async () => {
+    const { handlers, shown, sent } = setup(() => CREATED, { sent: false });
+    await handlers.project("new crawl");
+    expect(sent).toHaveLength(1);
+    expect(shown).toEqual([T.project.draftNotRequested]);
+  });
+
+  it("T2424-K3 창이 옮기지 못했으면 초안 요청을 보내지 않고 같은 한 줄을 보인다", async () => {
+    const { handlers, shown, sent } = setup(() => CREATED, { moved: false });
+    await handlers.project("new crawl");
+    expect(sent).toEqual([]);
+    expect(shown).toEqual([T.project.draftNotRequested]);
+  });
+
+  it.each([[undefined], [""]])("T2424-K4 옮기지 못했고 kickoff 가 %j 이면 부탁할 초안이 없으니 아무 줄도 더하지 않는다", async (kickoff) => {
+    const { handlers, shown, sent } = setup(() => ({ ...CREATED, kickoff }), { moved: false });
+    await handlers.project("new crawl");
+    expect(sent).toEqual([]);
+    expect(shown).toEqual([]);
+  });
+
+  it("T2424-K5 /project use 는 옮기지 못해도 초안 이야기를 하지 않는다", async () => {
+    const { handlers, shown, sent, switched } = setup(() => CREATED, { moved: false });
+    await handlers.project("use crawl");
+    await Promise.resolve();
+    expect(switched).toEqual(["project:crawl:cli:main"]);
+    expect(sent).toEqual([]);
+    expect(shown).toEqual([]);
   });
 
   it("T890-N5 project.new 가 거부되면 전환·킥오프 없이 거부 안내만", async () => {
@@ -295,8 +350,9 @@ describe("/project 고르기·표·삭제 확인 (T-334 §5 K1~K9)", () => {
       sessionKey: () => "project:alpha:cli:main",
       switchSession: async (key) => {
         switched.push(key);
+        return true;
       },
-      sendMessage: () => undefined,
+      sendMessage: () => true,
       setBypass: () => undefined,
       bypassUnreadable: "UNREADABLE",
       ...(options.picker === false ? {} : { showProjectPrompt: (prompt: ProjectPrompt) => prompts.push(prompt) }),
@@ -537,8 +593,8 @@ describe("/project delete 확인창의 보관 경로 (T-349 §5 C9·C10)", () =>
       request,
       show: () => undefined,
       sessionKey: () => "project:alpha:cli:main",
-      switchSession: () => Promise.resolve(),
-      sendMessage: () => undefined,
+      switchSession: () => Promise.resolve(true),
+      sendMessage: () => true,
       setBypass: () => undefined,
       bypassUnreadable: "UNREADABLE",
       showProjectPrompt: (prompt: ProjectPrompt) => prompts.push(prompt),

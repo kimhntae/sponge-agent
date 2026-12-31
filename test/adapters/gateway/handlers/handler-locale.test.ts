@@ -76,6 +76,7 @@ function skillHandlers(locale: Locale, error: Record<string, unknown>) {
     draftService: {
       list: () => fail,
       catalog: async () => fail,
+      unmet: async () => fail,
       listTrash: () => fail,
       restore: () => fail,
       show: () => fail,

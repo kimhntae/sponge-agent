@@ -2,11 +2,12 @@
  * T-2244 — Telegram `/skills on|off` 의 **배선** (design §5 E1·E2): 실제 Gateway 조립·실제 내장 스킬·실제 설정 파일·루프백 가짜 Bot API.
  */
 import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { telegramText } from "../../src/adapters/channels/telegram/telegram-text.js";
 import type { BuiltinSkillItem } from "../../src/contracts/skills/builtin-admin.js";
 import { ownerCommandText } from "../../src/core/commands/owner-command-text.js";
-import { getDefaultConfigPath } from "../../src/platform/config/default-paths.js";
+import { getDefaultConfigPath, getDefaultUserSkillsDir } from "../../src/platform/config/default-paths.js";
 import { failureOf } from "../helpers/gateway-boot.js";
 import { systemOf } from "../helpers/scripted-gateway.js";
 import { DM, inGroup, OWNER, telegramKey, useTelegramFakeGateway, type TelegramGateway } from "../helpers/telegram-fake-gateway.js";
@@ -35,6 +36,10 @@ describe("Telegram `/skills on|off` (T-2244)", () => {
     expect(await weatherEnabled(t)).toBe(false);
     await t.say(DM, "/skills");
     expect(t.sent(DM).at(-1)!.split("\n")).toContain(T.builtin.listBuiltinOff("weather"));
+    await t.say(DM, "/skills show weather");
+    // T-2388: the list shows the name, so it can be read — sponge's reason above the marked source.
+    expect(t.sent(DM).join("\n")).toContain("\n지금 쓰이지 않습니다 — 꺼져 있습니다. 켜기: /skills on weather\n│ ");
+    expect(t.sent(DM).join("\n")).toContain("│ name: weather");
     await t.say(DM, "/weather 서울");
     expect(t.sent(DM).at(-1)).toBe(OFF_NOTICE);
     expect(gw.requests().length).toBe(before);
@@ -73,5 +78,21 @@ describe("Telegram `/skills on|off` (T-2244)", () => {
     await nothingChanges("/skills on weather", false);
     expect(t.everythingTo(GROUP).filter((text) => text === T.ownerDmOnly).length).toBeGreaterThanOrEqual(2);
     expect(t.count("agent.run.accepted")).toBe(0);
+  });
+
+  it("T-2420 E2 조건을 못 채운 공용 스킬은 /skills 와 /skills show 가 사유를 말한다", async () => {
+    const t = await gw.launchTelegram({
+      prepare: () => {
+        const dir = path.join(getDefaultUserSkillsDir(), "s-gated");
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, "SKILL.md"), '---\nname: s-gated\ndescription: d\nmetadata: {"sponge": {"requires": {"bins": ["t2420-no-such-bin"]}}}\n---\n공용 본문\n');
+      },
+    });
+    await t.say(DM, "/project use alpha");
+    await t.say(DM, "/skills");
+    expect(t.sent(DM).at(-1)!.split("\n")).toContain("  ⚠ s-gated (공용 · 조건이 맞지 않아 쓰이지 않음) — 없는 실행 파일: t2420-no-such-bin");
+    await t.say(DM, "/skills show s-gated");
+    expect(t.sent(DM).at(-1)).toContain("\n아직 조건이 맞지 않아 쓰이지 않습니다 — 없는 실행 파일: t2420-no-such-bin\n│ ");
+    expect(t.sent(DM).at(-1)).toContain("│ 공용 본문");
   });
 });

@@ -12,6 +12,7 @@ import {
   DEFAULT_RESULT_LIMIT,
   MAX_SCANNED_ENTRIES,
   personalLayerExclusion,
+  judgedPath,
   toAbsolute,
   walkFiles,
   lexicalPath,
@@ -60,10 +61,12 @@ export const declareGlobPaths =
 export function createGlobTool(options: WalkToolOptions): Tool {
   const { workingDir, logger, getTrust, getBoundary } = options;
   return implementTool(GLOB_TOOL, {
-    async execute(parsed): Promise<unknown> {
+    async execute(parsed, _signal, hooks): Promise<unknown> {
       const split = splitAnchoredGlob(parsed.pattern, parsed.path);
       if (split.kind === "unsplittable") throw anchoredPatternError("pattern");
-      const root = toAbsolute(workingDir, split.kind === "split" ? split.folder : (parsed.path ?? "."));
+      const root = judgedPath(hooks, "read", () =>
+        toAbsolute(workingDir, split.kind === "split" ? split.folder : (parsed.path ?? ".")),
+      );
       const limit = parsed.limit ?? DEFAULT_RESULT_LIMIT;
 
       // Compile once before the walk — a pattern over the limit is rejected before any file is read.

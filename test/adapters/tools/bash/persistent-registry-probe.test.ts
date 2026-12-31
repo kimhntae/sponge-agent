@@ -41,6 +41,7 @@ describe("PersistentBashToolRegistry — executeProbe (CB-14~CB-18)", () => {
         };
       },
       consumeBoundaryRestart: () => false,
+      consumeWithdrawnRestart: () => false,
       consumeEndedRestart: () => false,
       consumeClosedRestart: () => false,
       runOnce: async (_k: KernelSandbox, command: string) => {
@@ -155,6 +156,7 @@ describe("PersistentBashToolRegistry — 점검의 상대 쓰기 대상 (CB-19~C
         },
       }),
       consumeBoundaryRestart: () => false,
+      consumeWithdrawnRestart: () => false,
       consumeEndedRestart: () => false,
       consumeClosedRestart: () => false,
       runOnce: async () => ({ stdout: "once", stderr: "", exitCode: 0, cwd: workingDir }),

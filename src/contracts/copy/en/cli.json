@@ -119,6 +119,7 @@
     "pendingMark": "✎ draft",
     "approvalMark": "⚠ needs approval",
     "newerRecordMark": "⚠ off (newer approval record)",
+    "projectUnmetMark": "⚠ needs setup",
     "builtinHeading": "── Built-in skills ──",
     "toggleHint": "Space: turn a built-in skill on or off",
     "legend": "[x] on · [ ] off · [-] needs setup",
@@ -137,7 +138,9 @@
       "weekly-review-planning": "Review the past week and plan the next"
     },
     "shadowedShared": "the shared skill of the same name is used instead",
-    "shadowedProject": "the project skill of the same name is used instead"
+    "shadowedProject": "the project skill of the same name is used instead",
+    "shadowedSharedUnmet": "replaced by the shared skill of the same name, which needs setup and is not used",
+    "shadowedProjectUnmet": "replaced by the project skill of the same name, which needs setup and is not used"
   },
   "sessionPicker": {
     "title": "Select a conversation (↑↓ move, Enter switch to it, Esc cancel)",
@@ -148,6 +151,7 @@
     "more": "… {{above}} above · {{below}} below"
   },
   "input": {
+    "removePicture": "Backspace at the start of the line removes one",
     "more": "… {{above}} above · {{below}} below"
   },
   "status": {
@@ -158,6 +162,12 @@
     "systemJobRunning": "⟳ system job running"
   },
   "repl": {
+    "pictureRejected": {
+      "format": "📎 {{name}} — not attached: only PNG and JPEG can be attached.",
+      "size": "📎 {{name}} — not attached: a picture can be at most {{max}}MB.",
+      "count": "📎 {{name}} — not attached: at most {{max}} pictures at a time.",
+      "unreadable": "📎 {{name}} — not attached: the file could not be read."
+    },
     "attemptRestart": "Answering again with the next model",
     "toolResultMissing": "(the run ended before a result arrived)",
     "toolResultAttemptEnded": "(the attempt ended before a result arrived)",
@@ -233,6 +243,8 @@
     "passthrough": "An unregistered /command is passed to the model as is."
   },
   "connection": {
+    "picturesNotDelivered": "The pictures did not arrive — the Gateway is an older version. Restart sponge and send them again.",
+    "picturesOwnerOnly": "Only the text was run, without the pictures: this is not a conversation you type in.",
     "connectTimeout": "WS connection timed out: {{url}}",
     "reconnected": "Reconnected to the gateway.",
     "lost": "Lost the gateway connection — reconnecting. Anything you type meanwhile is not delivered.",

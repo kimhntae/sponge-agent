@@ -5,11 +5,13 @@
 import { describe, expect, it } from "vitest";
 import type { BuiltinSkillItem } from "../../../src/contracts/skills/builtin-admin.js";
 import { ownerCommandText } from "../../../src/core/commands/owner-command-text.js";
-import { builtinStateLine, formatSkillSwitched } from "../../../src/core/skills/builtin-skill-report.js";
+import { builtinStateLine, formatSkillSwitched, listedAsUnused, unusedBuiltinLines } from "../../../src/core/skills/builtin-skill-report.js";
 
 const item = (name: string, over: Partial<BuiltinSkillItem> = {}): BuiltinSkillItem => ({
   name, enabled: true, missingBins: [], missingEnvs: [], ...over,
 });
+
+const GH = { missingBins: ["gh"], missingEnvs: [] as string[] };
 
 const EXPECTED = {
   ko: {
@@ -74,5 +76,73 @@ describe.each(["ko", "en"] as const)("T-2244 M2 내장 스킬 상태 문구 — 
     expect(builtinStateLine(item("a", { enabled: false, missingBins: ["gh"] }), text)).toEqual([want.lineOffUnmet]);
     expect(builtinStateLine(item("a", { missingEnvs: ["KEY"] }), text)).toEqual([want.lineUnmet]);
     expect(builtinStateLine(item("a", { missingEnvs: ["KEY"], shadowedBy: "user" }), text)).toEqual([]);
+  });
+});
+
+describe("T-2388 목록의 미사용 줄과 show 의 안내 줄", () => {
+  it("R1 판정은 모든 상태에서 목록 줄이 있는 것과 같다", () => {
+    const text = ownerCommandText("ko").skills.builtin;
+    for (const enabled of [true, false]) {
+      for (const lacking of [{}, { missingBins: ["gh"] }, { missingEnvs: ["KEY"] }]) {
+        for (const shadow of [
+          {}, { shadowedBy: "user" as const }, { shadowedBy: "project" as const },
+          { shadowedBy: "user" as const, shadowUnmet: GH }, { shadowedBy: "project" as const, shadowUnmet: GH },
+        ]) {
+          const skill = item("a", { enabled, ...lacking, ...shadow });
+          expect(listedAsUnused(skill)).toBe(builtinStateLine(skill, text).length > 0);
+          if ("shadowUnmet" in shadow) expect(listedAsUnused(skill)).toBe(true);
+        }
+      }
+    }
+    expect(listedAsUnused(item("a", { enabled: false, shadowedBy: "user" }))).toBe(true);
+    expect(listedAsUnused(item("a", { missingBins: ["gh"], shadowedBy: "user" }))).toBe(false);
+    expect(listedAsUnused(item("a"))).toBe(false);
+  });
+
+  it.each([
+    ["ko", "지금 쓰이지 않습니다 — 꺼져 있습니다. 켜기: /skills on a"],
+    ["en", "Not in use right now — it is turned off. Turn it on: /skills on a"],
+  ] as const)("R2~R5 %s 꺼짐 줄, 미충족 줄, 둘 다", (locale, off) => {
+    const text = ownerCommandText(locale).skills.builtin;
+    const state = { enabled: true, missingBins: [] as string[], missingEnvs: [] as string[] };
+    expect(unusedBuiltinLines("a", { ...state, enabled: false }, text)).toEqual([off]);
+    expect(unusedBuiltinLines("a", { ...state, missingBins: ["gh"], missingEnvs: ["KEY"] }, text)).toEqual([EXPECTED[locale].unmet]);
+    const both = unusedBuiltinLines("a", { ...state, enabled: false, missingBins: ["gh"] }, text);
+    expect(both).toHaveLength(2);
+    expect(both[0]).toBe(off);
+    expect(both[1]).toContain("gh");
+  });
+});
+
+describe.each([
+  ["ko", "user", "공용 스킬", "없는 실행 파일: gh"],
+  ["ko", "project", "프로젝트 스킬", "없는 실행 파일: gh"],
+  ["en", "user", "shared skill", "missing programs: gh"],
+  ["en", "project", "project skill", "missing programs: gh"],
+] as const)("T-2389 가린 스킬도 쓰이지 않을 때 — %s %s", (locale, shadowedBy, tier, missing) => {
+  const text = ownerCommandText(locale).skills.builtin;
+  const shadow = { shadowedBy, shadowUnmet: GH };
+  const line = locale === "ko"
+    ? `  ⚠ a (내장 · 같은 이름의 ${tier}에 가려졌지만 그 스킬은 조건이 맞지 않아 쓰이지 않음) — ${missing}`
+    : `  ⚠ a (bundled · replaced by the ${tier} of the same name, which is not used because a requirement is missing) — ${missing}`;
+
+  it("R2~R4 목록은 가려졌지만 쓰이지 않는다고 말하고, 꺼졌으면 꺼짐 줄 다음에 온다", () => {
+    expect(builtinStateLine(item("a", shadow), text)).toEqual([line]);
+    expect(builtinStateLine(item("a", { ...shadow, enabled: false }), text)).toEqual([EXPECTED[locale].lineOff, line]);
+    expect(builtinStateLine(item("a", { ...shadow, missingEnvs: ["KEY"] }), text)).toEqual([line]);
+  });
+
+  it("R6·R7 켜고 끈 답은 그대로 쓰인다고 하지 않고 가린 스킬이 못 갖춘 것만 말한다", () => {
+    const want = EXPECTED[locale];
+    const notice = locale === "ko"
+      ? `같은 이름의 ${tier} 'a' — 내장 스킬을 가리고 있지만 조건이 맞지 않아 쓰이지 않습니다. 켜고 끄기와 무관합니다 — ${missing}`
+      : `The ${tier} of the same name, 'a', replaces this one but is not used, because a requirement is missing. Turning this on or off does not change that — ${missing}`;
+    for (const [enabled, changed, first] of [
+      [true, true, want.on], [true, false, want.alreadyOn], [false, true, want.off], [false, false, want.alreadyOff],
+    ] as const) {
+      for (const own of [{}, { missingEnvs: ["KEY"] }]) {
+        expect(formatSkillSwitched("a", enabled, { ...item("a", { enabled, ...shadow, ...own }), changed }, text)).toBe(`${first}\n${notice}`);
+      }
+    }
   });
 });

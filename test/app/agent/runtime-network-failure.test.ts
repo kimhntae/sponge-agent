@@ -95,6 +95,8 @@ describe("SpongeAgentRuntime — 연결 실패 (T-1973)", () => {
     const attempts = run.logged("agent.run.attempt_error");
     expect(attempts).toHaveLength(1);
     expect(String((attempts[0] as unknown as { message: unknown }).message)).toContain("Connection error.");
+    expect(attempts[0]).toMatchObject({ level: "warn", runId: run.runId, attempt: 1, model: SONNET, reason: "network" });
+    expect(run.logged("agent.run.failed")[0]).toMatchObject({ errorKind: "network" });
   });
 
   it("N2 후보가 하나면 시도 횟수가 남아도 한 번에 끝난다", async () => {
@@ -161,6 +163,7 @@ describe("SpongeAgentRuntime — 연결 실패 (T-1973)", () => {
     expect(run.cooled).toEqual([{ id: SONNET, reason: kind }]);
     expect(run.logged("agent.run.cooldown_skipped")).toEqual([]);
     expect(run.failed[0]?.errorKind).toBe(kind);
+    expect(run.logged("agent.run.attempt_error")).toEqual([expect.objectContaining({ reason: kind })]);
   });
 
   it("N9 컨텍스트 초과로 끝나도 종류가 실린다", async () => {

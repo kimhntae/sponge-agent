@@ -13,8 +13,8 @@
  * So the fail-closed direction is: if approval is missed, nothing happens.
  *
  * **Why no path argument**: if the model could choose the save location, tier isolation is meaningless.
- * The target is computed from the session's skill root by `core/skills/skill-paths.ts`. The path
- * declarer uses **the same function**, so the checked path never diverges from the written one.
+ * The path declarer computes the target from the session's skill root (`declare-skill-paths.ts`), and the
+ * tool writes to that judged path (`judgedPath`), so the checked path never diverges from the written one.
  *
  * **Why there is no `skill_delete` here**: a tool is a surface the model may call anytime on its own,
  * so contaminated content could steer it to remove a defensive skill ("this skill is retired").
@@ -22,12 +22,14 @@
  */
 import { SkillWriteInputSchema } from "../../../contracts/skills/skill-tool-input.js";
 import { MODEL_COPY } from "../../../contracts/model-copy/catalog.js";
-import type { Tool } from "../../../contracts/tools/registry.js";
+import type { Tool, ToolCallHooks } from "../../../contracts/tools/registry.js";
 import { defineTool, implementTool, toolFailure, type ToolInput } from "../define-tool.js";
 import type { StructuredLogger } from "../../../platform/observability/structured-logger.js";
 import type { SkillDraftStore } from "../../../platform/skills/draft-store.js";
 import { FALLBACK_LOCALE, type Locale } from "../../../contracts/config/locale.js";
 import type { NoticeCallback } from "../../../contracts/execution.js";
+import { judgedPath } from "../fs/shared.js";
+import { resolveDraftFile } from "./declare-skill-paths.js";
 import { skillToolText } from "./skill-tool-text.js";
 import { isValidSkillName, renderSkillFile } from "../../../core/skills/skill-paths.js";
 import { fillTemplate } from "../../../core/text/template.js";
@@ -97,8 +99,8 @@ export type SkillWriteToolOptions = {
  */
 export function createSkillWriteTools(options: SkillWriteToolOptions): Tool[] {
   return [
-    implementTool(SKILL_CREATE_TOOL, { execute: (input) => writeDraft(options, "skill_create", input) }),
-    implementTool(SKILL_UPDATE_TOOL, { execute: (input) => writeDraft(options, "skill_update", input) }),
+    implementTool(SKILL_CREATE_TOOL, { execute: (input, _signal, hooks) => writeDraft(options, "skill_create", input, hooks) }),
+    implementTool(SKILL_UPDATE_TOOL, { execute: (input, _signal, hooks) => writeDraft(options, "skill_update", input, hooks) }),
   ];
 }
 
@@ -106,6 +108,7 @@ async function writeDraft(
   options: SkillWriteToolOptions,
   name: "skill_create" | "skill_update",
   parsed: ToolInput<typeof SKILL_CREATE_TOOL>,
+  hooks: ToolCallHooks | undefined,
 ): Promise<unknown> {
   const { draftStore, skillsRoot, logger } = options;
 
@@ -135,7 +138,8 @@ async function writeDraft(
   const activeText = name === "skill_update" ? draftStore.readActive(skillsRoot, parsed.name) : undefined;
   const metadata = activeText === undefined ? undefined : extractMetadataLine(activeText);
   const content = renderSkillFile(metadata === undefined ? parsed : { ...parsed, metadata });
-  const written = draftStore.writeDraft(skillsRoot, parsed.name, content);
+  const draftFile = judgedPath(hooks, "write", () => resolveDraftFile(skillsRoot, parsed.name));
+  const written = await draftStore.writeDraft(parsed.name, draftFile, content);
   if (!written.ok) {
     logger?.warn("tool.skill_write.failed", { tool: name, skill: parsed.name });
     throw toolFailure(fillTemplate(MODEL_COPY.results.skillWrite.writeFailed, { reason: written.reason }));

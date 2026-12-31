@@ -36,7 +36,7 @@ sponge chat
 
 > To run from a source checkout (development) instead, see [01-installation.md](01-installation.md).
 > A single `sponge chat` checks your settings, starts the Gateway automatically, and connects the CLI.
-> On first run, the setup wizard opens automatically if no usable provider environment variable (API key, etc.) is set and the settings are not complete.
+> On first run, the setup wizard opens automatically if no usable provider environment variable (API key, etc.) is set and the settings are not complete (a provider key stored with `sponge secret` counts them as complete).
 > For a production run from a repository checkout, run `pnpm build` and then use `node dist/entrypoints/gateway/index.js` / `node dist/entrypoints/cli/index.js`.
 
 If you are new, start with [01-installation.md](01-installation.md).

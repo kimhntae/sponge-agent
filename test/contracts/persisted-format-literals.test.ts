@@ -17,6 +17,7 @@
  * Not listed: `sessions.json` (no schema-level literals, open entries).
  * `skill-approvals.json` is listed (T-1657): its top level is an open name map, so its version field is `$version`.
  */
+import { SecretListFileSchema, SecretValuesFileSchema } from "../../src/contracts/secrets/secret-files.js";
 import { Type, type TSchema } from "@sinclair/typebox";
 import { describe, expect, it } from "vitest";
 import { knownVersionOf, versionKeyOf } from "../../src/contracts/persisted-format.js";
@@ -136,6 +137,8 @@ const FILES: readonly FileEntry[] = [
       },
     },
   },
+  { file: "secrets.json", schema: SecretListFileSchema, literals: { 1: { "/secrets/*/place": ["file", "keychain"] } } },
+  { file: "secret-values.json", schema: SecretValuesFileSchema, literals: { 1: {} } },
   { file: "projects.json", schema: ProjectRegistrySchema, literals: { 1: {} } },
   { file: "skill-approvals.json", schema: ApprovalManifestSchema, literals: { 1: {} } },
   {

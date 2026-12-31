@@ -5,7 +5,8 @@ import type { InjectionScanConfig } from "../../contracts/security/content-scan.
 import { evaluateSkillContent } from "../../core/skills/content-gate.js";
 import type { StructuredLogger } from "../observability/structured-logger.js";
 import { parseFrontmatter, type FrontmatterFailure } from "./frontmatter.js";
-import { isEligible } from "./gate.js";
+import { getMissingNames, isEligible } from "./gate.js";
+import type { MissingNames } from "../../contracts/skills/builtin-admin.js";
 import { readApprovalRecord, type ApprovalRecordRead } from "./approval-state.js";
 import { isSkillApproved } from "../../core/skills/skill-approval.js";
 import type { ApprovalManifest, SkillApprovalsLocator } from "../../contracts/skills/approval.js";
@@ -29,6 +30,9 @@ export type SkillLoaderOptions = {
    */
   disabledSkills?: () => Promise<ReadonlySet<string>>;
 };
+
+/** A skill the gate leaves out, with what it lacks. */
+export type UnmetSkillEntry = MissingNames & { readonly entry: SkillEntry };
 
 const isTurnedOff = (entry: SkillEntry, disabled: ReadonlySet<string>): boolean =>
   entry.source === "bundled" && disabled.has(entry.name);
@@ -121,6 +125,17 @@ export class SkillLoader {
     }
     this.options.logger?.info("skills.loaded", { count: eligible.length });
     return eligible;
+  }
+
+  /**
+   * The shared and project skills that passed the scan and are left out only because a requirement is missing — the
+   * complement of `loadEligibleSkills` in those two tiers. For the owner's screens: the model is never told that such
+   * a skill exists. Bundled ones are not here, because `BuiltinSkillAdmin.list` answers for that tier with its switch.
+   */
+  async unmetSkills(overrides?: { projectSkillsDir?: string }): Promise<UnmetSkillEntry[]> {
+    return (await this.scanSkills(overrides))
+      .filter((entry) => entry.source !== "bundled" && !isEligible(entry.metadata))
+      .map((entry) => ({ entry, ...getMissingNames(entry.metadata) }));
   }
 
   /**

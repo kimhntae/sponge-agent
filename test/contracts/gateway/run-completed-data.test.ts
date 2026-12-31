@@ -35,6 +35,13 @@ describe("parseRunCompletedData — 정상 입력", () => {
     expect(parseRunCompletedData(extended)).toEqual(extended);
   });
 
+  it("C1 대체 모델이 답한 run 의 substituted 를 그대로 읽고, 칸이 없는 옛 형태도 통과한다 (T-2408)", () => {
+    expect(parseRunCompletedData({ ...REAL_EMIT_SHAPE, substituted: true })?.substituted).toBe(true);
+    const old = parseRunCompletedData(REAL_EMIT_SHAPE);
+    expect(old).toBeDefined();
+    expect(old).not.toHaveProperty("substituted");
+  });
+
   it("fallback이 있었던 run(attempt >= 2)도 정상 파싱된다", () => {
     const fallback = { ...REAL_EMIT_SHAPE, attempt: 3, model: "gpt-5" };
     expect(parseRunCompletedData(fallback)?.attempt).toBe(3);

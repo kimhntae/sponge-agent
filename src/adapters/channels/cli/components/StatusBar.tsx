@@ -21,8 +21,8 @@ type Props = {
   sessionKey?: string;
   /** Model that the most recently completed run actually used */
   lastRunModel?: string;
-  /** Attempt count of the previous run. Two or more means fallback. */
-  lastRunAttempt?: number;
+  /** Whether that model ran in place of the one the run was meant for */
+  lastRunSubstituted?: boolean;
   /** Session trust coordinates decided by the server. Warning shows only when an axis is narrowed. */
   sessionTrust?: SessionTrust;
   /** Whether a Telegram channel is bound to the current project */
@@ -161,26 +161,25 @@ export type ModelSegment = { label: string; isFallback: boolean };
  * Prefers the model that was actually used. If the model the user picked is shown as-is,
  * the screen disagrees with the facts whenever a fallback occurs.
  *
- * Fallback is decided by a single criterion: `attempt > 1`, meaning an earlier attempt
- * failed and moved on to the next candidate. Comparing the used model against the selected
- * model must not be used: the selected model may legitimately differ from the used one
- * (a config default yielding to a cooled-down model, an explicit selection missing from the
- * catalog), which would keep the warning lit although no attempt failed.
+ * Fallback is what the runtime reports, by the same intended model its conversation notice uses (T-2408).
+ * Not the attempt number: a cooled-down default is skipped, so another model answers at attempt 1.
+ * Not a comparison with the selected model here: the runtime alone knows which model a run was meant for
+ * (a run sent without a model, one started from another seat, a selection missing from the catalog).
  */
 export function computeModelSegment(
   selectedModel: string | undefined,
   lastRunModel: string | undefined,
-  lastRunAttempt: number | undefined,
+  lastRunSubstituted: boolean | undefined,
 ): ModelSegment | null {
   const label = lastRunModel ?? selectedModel;
   if (!label) return null;
   return {
     label,
-    isFallback: lastRunModel !== undefined && (lastRunAttempt ?? 1) > 1,
+    isFallback: lastRunModel !== undefined && lastRunSubstituted === true,
   };
 }
 
-export const StatusBar = React.memo(function StatusBar({ tokenInput, tokenOutput, isRunning, runStartTime, activity, model, sessionKey, lastRunModel, lastRunAttempt, sessionTrust, telegramBound, cronJobs, systemJobs, bypassOn, text }: Props): React.ReactElement {
+export const StatusBar = React.memo(function StatusBar({ tokenInput, tokenOutput, isRunning, runStartTime, activity, model, sessionKey, lastRunModel, lastRunSubstituted, sessionTrust, telegramBound, cronJobs, systemJobs, bypassOn, text }: Props): React.ReactElement {
   const [elapsed, setElapsed] = useState(0);
   const [cronNow, setCronNow] = useState(() => Date.now());
 
@@ -202,7 +201,7 @@ export const StatusBar = React.memo(function StatusBar({ tokenInput, tokenOutput
   const tokenText = computeTokenText(tokenInput, tokenOutput);
   const projectLabel = computeProjectLabel(sessionKey);
   const bypassSeg = computeBypassSegment(bypassOn);
-  const modelSeg = computeModelSegment(model, lastRunModel, lastRunAttempt);
+  const modelSeg = computeModelSegment(model, lastRunModel, lastRunSubstituted);
   const trustSeg = computeTrustSegment(sessionTrust, text);
   const channelSeg = computeChannelPresenceSegment(telegramBound);
   const cronSeg = computeCronActivitySegment(cronJobs, sessionKey, cronNow, text);

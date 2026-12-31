@@ -29,6 +29,8 @@ import { WizardApp } from "../../../../../../src/adapters/channels/cli/setup-wiz
 import type { Locale } from "../../../../../../src/contracts/config/locale.js";
 import type { SetupEnvironment } from "../../../../../../src/core/setup/run-mode.js";
 import { createInitialState, reduce, type WizardState } from "../../../../../../src/core/setup/wizard-machine.js";
+import { SecretPlaceStep } from "../../../../../../src/adapters/channels/cli/components/setup/SecretPlaceStep.js";
+import { saveNotExpected } from "../../../../../helpers/open-setup.js";
 import { prefillFromRaw } from "../../../../../helpers/wizard-prefill.js";
 import { HANGUL } from "../../../../../helpers/copy-leaves.js";
 import { telegramSetupDescriptor } from "../../../../../../src/adapters/channels/telegram/setup-descriptor.js";
@@ -244,6 +246,19 @@ function fakeTerminal() {
 const DOWN = "\u001B[B";
 const ENTER = "\r";
 
+describe("보관 자리 화면 (T-2433)", () => {
+  it.each(["ko", "en"] as const)("B10 macOS 가 아니면 파일이 골라져 있고 키체인은 고를 수 없다고 말한다 (%s)", (locale) => {
+    const text = setupText(locale).secretPlace;
+    const shown = frame(SecretPlaceStep, {
+      selected: "file", keychainAvailable: false, names: ["provider.anthropic"], onSelect: noop, onNext: noop, onPrev: noop, text,
+    });
+    expect(shown).toContain(`(●) ${text.place.file}`);
+    expect(shown).toContain(text.keychainUnavailable);
+    expect(shown).toContain(text.fileWarning);
+    expect(shown).not.toContain(text.description.keychain);
+  });
+});
+
 describe("단계 머리줄", () => {
   it.each([[80, true], [60, false], [40, false]] as const)("폭 %i — 이름과 단계가 한 줄이고, 소개는 자리가 있을 때만 보인다", async (columns, shown) => {
     for (const locale of ["ko", "en"] as const) {
@@ -273,6 +288,7 @@ describe("위자드의 화면 언어 (D3)", () => {
         environment: env(false, true),
         gateway: { probe: async () => env(false, true), apply: vi.fn(), ...IDLE_CLAIM_PAUSE },
         prefill: prefillFromRaw({}, telegramSetupDescriptor),
+        saveSetup: saveNotExpected,
         channelSetup: telegramSetupDescriptor,
         // These cases never reach the owner-claim step; a call would mean the test left its path.
         createClaimBot: () => {

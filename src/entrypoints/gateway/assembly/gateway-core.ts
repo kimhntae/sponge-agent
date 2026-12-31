@@ -235,7 +235,7 @@ export function assembleGatewayCore(
   deps: Pick<Foundation, "env" | "logger" | "getLogWriteErrors" | "gatewayPidPath" | "usageAggregator" | "locale" | "configPath" | "dataLayoutPaths"> &
     Pick<
       State,
-      "prompts" | "runtime" | "sessionStore" | "projectStore" | "projectIsLive" | "deliverMissed" | "skillDraftService" | "builtinSkillService" | "skillLoader" | "transcriptWriter" | "profileStore" | "structureReviewService" | "structureReverted"
+      "prompts" | "runtime" | "sessionStore" | "projectStore" | "projectIsLive" | "deliverMissed" | "skillDraftService" | "builtinSkillService" | "skillLoader" | "transcriptWriter" | "profileStore" | "structureReviewService" | "structureReverted" | "turnPictures"
     > &
     Pick<ChannelsAndCron, "channels" | "cronScheduler" | "userCronJobs"> &
     Pick<SessionExecutorAssembly, "sessionExecutor" | "projectContextService"> &
@@ -294,6 +294,7 @@ export function assembleGatewayCore(
     transcriptWriter,
     profileStore,
     structureReverted,
+    turnPictures,
     agentService,
     modelProfiles,
     fetchProfiles,
@@ -454,6 +455,11 @@ export function assembleGatewayCore(
     // `chat.send`/`agent` on a deleted project's session answer instead of running (T-423) — the same predicate
     // the session store and the transcript writer refuse writes with.
     isProjectRegistered: projectIsLive,
+    // Pictures sent with `chat.send` (T-2394): the store Telegram saves to and the runtime reads from.
+    chatPictures: {
+      trustOf: (sessionKey) => sessionExecutor.connectionRunTrust(sessionKey),
+      save: (sessionKey, picture) => turnPictures.save(sessionKey, picture),
+    },
     // `/skills new`: the sentence names `skill_create`, filled with the default model's naming — the CLI sends no
     // model, so the run starts on the default, the same id the runtime puts at the head of its candidates.
     skillNewTurn: createSkillNewTurn({

@@ -42,6 +42,7 @@ import {
 import { parseConversationListFile } from "../../contracts/sessions/conversation-list-file.js";
 import { parseSessionStoreFile } from "../../contracts/sessions/session-store-file.js";
 import { newerApprovalManifestFormat } from "../../contracts/skills/approval.js";
+import { secretListFileFormat, secretValuesFileFormat } from "../../contracts/secrets/secret-files.js";
 import { systemJobStateFileFormat } from "../../contracts/system-jobs/job.js";
 import path from "node:path";
 import type { DataLayout, ProjectStateLayout, StructureReviewLayout } from "../../core/config/data-layout.js";
@@ -83,6 +84,8 @@ export const GLOBAL_PERSISTED_FILES: readonly PersistedFileEntry<DataLayout>[] =
   },
   { fileOf: (layout) => layout.profilesFile, newerOf: newerOfFormat(profileStateFileFormat) },
   { fileOf: (layout) => layout.systemJobsFile, newerOf: newerOfFormat(systemJobStateFileFormat) },
+  { fileOf: (layout) => layout.secretListFile, newerOf: newerOfFormat(secretListFileFormat) },
+  { fileOf: (layout) => layout.secretValuesFile, newerOf: newerOfFormat(secretValuesFileFormat) },
 ];
 
 /** The files under `state/projects/<name>/`. */

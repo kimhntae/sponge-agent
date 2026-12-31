@@ -31,6 +31,7 @@ import { createSkillsPromptSource } from "../../../app/bootstrap/skills.js";
 import { createRegistrationNotice } from "../keep-alive.js";
 import { createSessionAwareExecutor } from "../../../app/bootstrap/session-executor.js";
 import { createWebToolDeps } from "../../../adapters/tools/web/index.js";
+import { createPdfReader } from "../../../platform/pdf/pdf-reader.js";
 import { webFetchUserAgent } from "../../../adapters/tools/web/fetch-tool.js";
 import { createRobotsCheck } from "../../../adapters/tools/web/robots-check.js";
 import { hasChannelMessageOps, hasProjectTopicOpener, hasRunFileSender } from "../../../contracts/channels/capabilities.js";
@@ -92,6 +93,7 @@ export function assembleSessionExecutor(
       | "sandboxAvailability"
       | "transcriptWriter"
       | "turnPictures"
+      | "receivedFiles"
       | "webAddressGate"
     > &
     Pick<ChannelsAndCron, "channels" | "cronScheduler" | "cronRegistrar" | "userCronJobs" | "scheduledResultFiles"> &
@@ -100,7 +102,8 @@ export function assembleSessionExecutor(
       Approvals,
       "approvalRouter" | "grantStore" | "browserGrantStore" | "bypassStore" | "shellManager" | "bashGate" | "claimedByChannel"
     > &
-    { readonly browser: BrowserAssembly } &
+    Partial<Pick<Foundation, "storedSecrets">> &
+    { readonly browser: BrowserAssembly; readonly mcpPort: number } &
     Pick<SystemJobsAssembly, "projectDistillPort" | "dailySummaryPreparer" | "systemJobHistory"> &
     Pick<ModelCatalog, "resolveDefaultModel">,
   cells: Pick<GatewayCells, "sessionExecutor" | "ownerCommands">,
@@ -137,6 +140,7 @@ export function assembleSessionExecutor(
     sandboxAvailability,
     transcriptWriter,
     turnPictures,
+    receivedFiles,
     webAddressGate,
     channels,
     cronScheduler,
@@ -148,6 +152,7 @@ export function assembleSessionExecutor(
     grantStore,
     browserGrantStore,
     browser,
+    mcpPort,
     bypassStore,
     shellManager,
     bashGate,
@@ -219,6 +224,7 @@ export function assembleSessionExecutor(
       ),
     },
     deps.wakeSignal,
+    deps.storedSecrets,
   );
 
   /**
@@ -263,6 +269,7 @@ export function assembleSessionExecutor(
     // Provider-side web search backends (claude-native rides on claudecode) decide from the providers that are on.
     enabledProviders: new Set(PROVIDER_IDS.filter((id) => env.providers[id] !== undefined)),
     web: webToolDeps,
+    readPdf: createPdfReader(deps.wakeSignal ? { timer: deps.wakeSignal } : {}),
     // Asks before an address that first appeared after web text (spec PM-33) — web_fetch, the shell, schedules.
     webAddresses: webAddressGate,
     logger,
@@ -324,6 +331,8 @@ export function assembleSessionExecutor(
     conversationRecords: (sessionKey, sessionId) => transcriptWriter.loadWhole(sessionKey, sessionId),
     // The pictures the owner sent (picture_view): the same store the channel saves in and the runtime reads.
     turnPictures,
+    // The files the owner sent (received_file), likewise.
+    receivedFiles,
     // User profile tool (user_profile_update). Live-owner input sessions only (session-executor clamps
     // this, and the tool checks again).
     // The verifier's time limit counts awake time (T-1564).
@@ -406,6 +415,8 @@ export function assembleSessionExecutor(
       // The kernel blocks sandboxed processes from calling this gateway's RPC directly over loopback
       // (gateway-loopback-from-sandbox). WsServerAdapter also listens on the same env.port.
       gatewayPort: env.port,
+      // The same for sponge's MCP server, which listens on a port of its own (T-2361).
+      mcpPort,
       // Read-only guide path. It comes from the same single read as `guideToc` of the service above.
       guideDir: guide?.dir ?? null,
       // Read-only bundled skills path. The same variable the skills prompt source above scans, so the

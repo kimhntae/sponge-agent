@@ -13,6 +13,7 @@
  *
  * Handlers do not use React hooks — everything they need is received through `SlashActionContext`.
  */
+import { shownLine, type Outgoing } from "../outgoing.js";
 import type { Dispatch } from "react";
 import type { SlashHandleResult } from "../slash-handler.js";
 import type { ReplAction, ReplState } from "./repl-reducer.js";
@@ -38,9 +39,11 @@ export type SlashActionContext = {
   exitApp: () => void;
   fetchModels: () => void;
   sendMessage: SendMessageFn;
+  /** Puts the attached pictures with the words of a message to the agent (T-2395). */
+  compose?: (message: string) => Outgoing;
   /**
-   * The submitted message was not sent (no connection yet, or it dropped): the input box keeps it, so the user only
-   * presses Enter again. Nothing sends it later by itself — an old line must not go out long after it was typed.
+   * The submitted message or `/skills new` was not sent (no connection yet, or it dropped): the input box keeps it,
+   * so the user only presses Enter again. Nothing sends it later by itself — an old line must not go out long after it was typed.
    */
   keepInput: () => void;
   shellCommand: (cmd: string) => void;
@@ -57,7 +60,8 @@ export type SlashActionContext = {
    */
   resumeCommand?: (() => void) | undefined;
   projectCommand?: ((args: string) => void) | undefined;
-  skillCommand?: ((args: string) => void) | undefined;
+  /** `onNotSent` runs synchronously when `/skills new` could not be sent. */
+  skillCommand?: ((args: string, onNotSent?: () => void) => void) | undefined;
   /** `/usage` — after the gateway round trips, opens the full-screen overlay (measured usage + estimated context). */
   usageCommand?: (() => void) | undefined;
   /** `/context` — session-scoped temporary key-value store. */
@@ -137,7 +141,7 @@ export const SLASH_ACTIONS: { [K in SlashHandleResult["kind"]]: ActionFor<K> } =
   },
 
   skill: (r, ctx) => {
-    ctx.skillCommand?.(r.args);
+    ctx.skillCommand?.(r.args, ctx.keepInput);
   },
 
   abort: (_r, ctx) => {
@@ -212,8 +216,6 @@ export const SLASH_ACTIONS: { [K in SlashHandleResult["kind"]]: ActionFor<K> } =
 
   submit: (r, ctx) => {
     const message = r.message;
-    if (!message.trim()) return;
-
     // `!` prefix — sends to the local shell without going through the agent.
     if (message.startsWith("!")) {
       const cmd = message.slice(1).trim();
@@ -222,23 +224,27 @@ export const SLASH_ACTIONS: { [K in SlashHandleResult["kind"]]: ActionFor<K> } =
       return;
     }
 
+    // Attached pictures go with a message to the agent, never with a command (the `!` above included).
+    const outgoing = ctx.compose?.(message) ?? message;
+    if (typeof outgoing === "string" && !message.trim()) return;
+
     // Hold input while compacting or while held messages remain. Input sent before compaction ends would
     // be baked into the summary as "not yet run". Holding even while held messages remain keeps ordering.
     // Placed before the running branch: no run exists during compaction, but holding wins if both apply.
     if (ctx.state.isCompacting || ctx.state.heldMessages.length > 0) {
-      ctx.dispatch({ type: "HOLD_MESSAGE", text: message });
+      ctx.dispatch({ type: "HOLD_MESSAGE", text: outgoing });
       return;
     }
 
     // Running: queue mode — a sent message shows a pending marker instead of a user entry until its run starts.
     if (ctx.state.isRunning) {
-      sendQueued(message, { sendMessage: ctx.sendMessage, dispatch: ctx.dispatch, currentModel: ctx.state.currentModel }, ctx.keepInput);
+      sendQueued(outgoing, { sendMessage: ctx.sendMessage, dispatch: ctx.dispatch, pickedModel: ctx.state.pickedModel }, ctx.keepInput);
       return;
     }
 
-    ctx.dispatch({ type: "ADD_USER_ENTRY", text: message });
-    ctx.sendMessage(message, ctx.state.currentModel, () => {
-      ctx.dispatch({ type: "USER_ENTRY_NOT_SENT", text: message });
+    ctx.dispatch({ type: "ADD_USER_ENTRY", text: shownLine(outgoing) });
+    ctx.sendMessage(outgoing, ctx.state.pickedModel, () => {
+      ctx.dispatch({ type: "USER_ENTRY_NOT_SENT", text: shownLine(outgoing) });
       ctx.keepInput();
     });
   },

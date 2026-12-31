@@ -98,7 +98,7 @@ describe("상태바 렌더 (C-27)", () => {
       activity: "tool: bash",
       model: "claude-sonnet-5",
       lastRunModel: "gpt-5",
-      lastRunAttempt: 2,
+      lastRunSubstituted: true,
       sessionKey: KEY,
       sessionTrust: { reach: "owner-only", trust: "deferred-owner" },
       telegramBound: true,

@@ -241,3 +241,13 @@ describe("T-2104 project.pickHint", () => {
     expect(ownerCommandText("en").project.pickHint).toBe("Create: /project new <name> · Delete: /project delete");
   });
 });
+
+describe("T-2424 project.draftNotRequested", () => {
+  it("T2424-K0 ko·en 모두 있고, 초안을 쓰고 있다는 문구와 다르다", () => {
+    for (const locale of ["ko", "en"] as const) {
+      const text = ownerCommandText(locale).project;
+      expect(text.draftNotRequested.trim()).not.toBe("");
+      expect(text.draftNotRequested).not.toBe(text.drafting);
+    }
+  });
+});

@@ -97,6 +97,9 @@ export async function endProcessTree(
   root: { readonly pid: number; readonly ended: boolean },
   options: EndProcessTreeOptions = {},
 ): Promise<SignalledTree> {
+  // Every search in the table starts from the root or a member of its group. With neither left there is nothing to find,
+  // and a table that came too late would only make "nothing left" read as "not known".
+  if (root.ended && isGone(-root.pid)) return { pgid: null, pids: [], tableRead: true };
   const timeoutMs = options.tableTimeoutMs ?? PROCESS_TABLE_TIMEOUT_MS;
   const table = await readWithin(options.readTable ?? (() => readPs(timeoutMs)), timeoutMs);
   // Without a table the group is still ended: leaving the command running would be worse than missing who left it.

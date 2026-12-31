@@ -47,6 +47,7 @@ describe("PersistentBashToolRegistry — 커널 거부 안내 (T-1109)", () => {
         },
       }),
       consumeBoundaryRestart: () => false,
+      consumeWithdrawnRestart: () => false,
       consumeEndedRestart: () => ended,
       consumeClosedRestart: () => false,
       runOnce: async () => ({ stdout: "", stderr: "", exitCode: 0, cwd: f.projectDir }),

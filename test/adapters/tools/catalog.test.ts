@@ -84,9 +84,9 @@ describe("T1516 보안 사실은 모델에 광고되지 않는다", () => {
 });
 
 describe("줄머리를 붙이는 도구 표시 (T-2055)", () => {
-  it("LP-02 결과에 줄머리를 붙인다고 표시한 도구는 셋이다", async () => {
+  it("LP-02 결과에 줄머리를 붙인다고 표시한 도구는 넷이다", async () => {
     const tools = await createCanonicalToolRegistry().listTools();
-    expect(tools.filter((tool) => tool.attachesLineMarks === true).map((tool) => tool.name).sort()).toEqual(["grep", "read_file", "web_fetch"]);
+    expect(tools.filter((tool) => tool.attachesLineMarks === true).map((tool) => tool.name).sort()).toEqual(["grep", "read_file", "received_file", "web_fetch"]);
   });
 });
 

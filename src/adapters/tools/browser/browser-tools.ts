@@ -163,7 +163,8 @@ import {
   type ToggleState,
 } from "../../../contracts/tools/browser.js";
 import { comparePageReads } from "../../../core/browser/page-change.js";
-import { correctedTop, fitsBudget, nextScreenTop, pictureTokens } from "../../../core/browser/screen-walk.js";
+import { correctedTop, nextScreenTop } from "../../../core/browser/screen-walk.js";
+import { fitsBudget, pictureTokens } from "../../../core/tools/picture-tokens.js";
 import {
   parseDescribedNode,
   parseFrameTree,
@@ -662,9 +663,8 @@ class BrowserWindowTools {
       case "deny":
         return { refusal: COPY.denied, blocked: "user-denied" };
       case "unanswered":
-        // Refused like a denial, and the visit log keeps its value (no new persisted value); only the model's
-        // sentence says nobody answered (T-1929).
-        return { refusal: COPY.unanswered, blocked: "user-denied" };
+        // Refused like a denial, but the model's sentence (T-1929) and the visit log (T-1942) say nobody answered.
+        return { refusal: COPY.unanswered, blocked: "no-answer" };
       case "unavailable":
         return { refusal: COPY.noApproval, blocked: "approval-unavailable" };
       case "once":
